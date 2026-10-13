@@ -530,15 +530,17 @@ class QuantizationConformanceTest(testing.TestCase):
 
     @parameterized.named_parameters(CALIBRATED_PAIRS)
     def test_policy_setter_refuses_calibration_modes(self, mode_name, kind):
-        # Assigning a calibration policy raises and leaves the existing weight
-        # variables and values unchanged (policy rollback is handled in a
-        # follow-up PR).
+        # Assigning a calibration policy raises and leaves the layer float,
+        # with its existing weight variables, values, policy and mode
+        # unchanged.
         case = MODES[mode_name]
         layer = build_layer(kind)
         before = _snapshot(layer)
         with self.assertRaisesRegex(ValueError, "Implicitly enabling"):
             layer.dtype_policy = case.policy_name
         self._assert_unchanged(layer, before)
+        self.assertEqual(layer.dtype_policy.name, "float32")
+        self.assertIsNone(layer.quantization_mode)
 
     @parameterized.named_parameters(CALIBRATED_PAIRS)
     def test_layer_quantize_refuses_calibration_modes(self, mode_name, kind):
