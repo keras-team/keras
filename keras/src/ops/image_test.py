@@ -3323,6 +3323,113 @@ class ImageOpsCorrectnessTest(testing.TestCase):
             self.assertEqual(tuple(out.shape), shape)
             self.assertAllClose(out, x, atol=1e-6)
 
+    def test_reconstruct_patches_run_time_output_size(self):
+        # `output_size` entries may be scalar tensors, on both the tiled
+        # fast path (strides=None) and the conv_transpose path.
+        x = _bf16_exact((2, 13, 14, 3))
+        output_size = tuple(backend.ops.convert_to_tensor(o) for o in (13, 14))
+        for strides in (None, (2, 2)):
+            patches = kimage.extract_patches(
+                x, size=(3, 3), strides=strides, padding="same"
+            )
+            out = kimage.reconstruct_patches(
+                patches,
+                size=(3, 3),
+                output_size=output_size,
+                strides=strides,
+                padding="same",
+            )
+            self.assertEqual(tuple(out.shape), x.shape)
+            self.assertAllClose(out, x, atol=1e-6)
+
+    @pytest.mark.skipif(
+        config.backend() != "tensorflow",
+        reason="Dynamic shapes only exist in TensorFlow graph mode.",
+    )
+    def test_reconstruct_patches_run_time_sizes_tf_function(self):
+        # Under tf.function with unknown spatial dims the sizes are only
+        # known at run time: `padding="valid"` infers `output_size` from
+        # the run-time grid and `padding="same"` takes scalar tensors.
+        for shape, size, strides, dilation_rate in [
+            # Tiled fast path, overlapping, dilated.
+            ((2, 12, 15, 3), (3, 3), None, (1, 1)),
+            ((2, 19, 23, 3), (5, 5), (2, 3), (1, 1)),
+            ((2, 17, 19, 2), (3, 2), (1, 1), (2, 3)),
+            # 3D.
+            ((1, 6, 9, 6, 1), (3, 3, 2), None, (1, 1, 1)),
+            ((1, 7, 10, 6, 1), (2, 3, 2), (1, 1, 1), (3, 2, 2)),
+        ]:
+            n = len(size)
+            x = _bf16_exact(shape)
+            kwargs = dict(
+                size=size, strides=strides, dilation_rate=dilation_rate
+            )
+            signature = [
+                tf.TensorSpec([None] * (n + 1) + [shape[-1]], "float32")
+            ]
+
+            @tf.function(input_signature=signature)
+            def round_trip_valid(images):
+                patches = kimage.extract_patches(
+                    images, padding="valid", **kwargs
+                )
+                return kimage.reconstruct_patches(
+                    patches, padding="valid", **kwargs
+                )
+
+            @tf.function(input_signature=signature)
+            def round_trip_same(images):
+                patches = kimage.extract_patches(
+                    images, padding="same", **kwargs
+                )
+                output_size = tuple(tf.shape(images)[i + 1] for i in range(n))
+                return kimage.reconstruct_patches(
+                    patches, output_size=output_size, padding="same", **kwargs
+                )
+
+            for round_trip in (round_trip_valid, round_trip_same):
+                out = round_trip(tf.convert_to_tensor(x))
+                self.assertEqual(tuple(out.shape), shape)
+                self.assertAllClose(out, x, atol=1e-6)
+
+    @pytest.mark.skipif(
+        config.backend() != "tensorflow",
+        reason="Dynamic shapes only exist in TensorFlow graph mode.",
+    )
+    def test_reconstruct_patches_run_time_sizes_static_grid_tf_function(self):
+        # Scalar-tensor `output_size` entries cannot be checked against
+        # the grid at trace time, even when the grid itself is static.
+        x = _bf16_exact((2, 13, 14, 3))
+        for strides in (None, (2, 2)):
+
+            @tf.function
+            def round_trip(images):
+                patches = kimage.extract_patches(
+                    images, size=(3, 3), strides=strides, padding="same"
+                )
+                return kimage.reconstruct_patches(
+                    patches,
+                    size=(3, 3),
+                    output_size=(tf.shape(images)[1], tf.shape(images)[2]),
+                    strides=strides,
+                    padding="same",
+                )
+
+            self.assertAllClose(round_trip(tf.constant(x)), x, atol=1e-6)
+
+        # The operation reports unknown output dims for an unknown grid,
+        # so it must also run when the grid is only known at run time.
+        op = kimage.ReconstructPatches(size=(3, 3))
+        out = op.symbolic_call(KerasTensor([None, None, None, 27]))
+        self.assertEqual(out.shape, (None, None, None, 3))
+        x = _bf16_exact((2, 12, 15, 3))
+        patches = kimage.extract_patches(x, size=(3, 3))
+        run = tf.function(
+            lambda p: op(p),
+            input_signature=[tf.TensorSpec([None, None, None, 27], "float32")],
+        )
+        self.assertAllClose(run(tf.convert_to_tensor(patches)), x, atol=1e-6)
+
     def test_reconstruct_patches_overlapping_sum(self):
         # reduction="sum" adds overlapping values: on an all-ones image it
         # returns how many patches cover each pixel.

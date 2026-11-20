@@ -1,3 +1,5 @@
+import numpy as np
+
 from keras.src import backend
 from keras.src import ops
 from keras.src.api_export import keras_export
@@ -1136,6 +1138,10 @@ def reconstruct_patches(
             With `padding="same"` it is required: pass the original
             spatial shape so the padding added during extraction can be
             unambiguously removed.
+            Entries may be scalar integer tensors when a size is only
+            known at run time, for example `keras.ops.shape(images)[1]`
+            inside a `tf.function`. Such entries are not checked against
+            the patch grid.
         strides: Strides used for extraction, as an int or a tuple with
             one entry per spatial dim. Defaults to `size`
             (non-overlapping patches).
@@ -1321,13 +1327,14 @@ def _check_reconstruct_output_size(
 ):
     """Validates `output_size` against the statically known patch grid.
 
-    Grid dims that are not static Python ints are skipped.
+    Dims whose grid size or `output_size` entry is only known at run time
+    (anything but a static int) are skipped.
     """
     dim_names = ("depth", "height", "width")[-len(size) :]
     for g, k, s, d, o, dim_name in zip(
         grid, size, strides, dilation_rate, output_size, dim_names
     ):
-        if not isinstance(g, int):
+        if not isinstance(g, int) or not isinstance(o, (int, np.integer)):
             continue
         if padding == "valid":
             if (g - 1) * s + (k - 1) * d + 1 != o:
@@ -1448,9 +1455,8 @@ def _infer_output_size_valid(
     The forward `extract_patches` with `padding='valid'` produces a grid of
     `g = (input - effective_size) // stride + 1`, where `effective_size`
     is `(size - 1) * dilation_rate + 1`, so the smallest input that yields
-    grid `g` is `(g - 1) * stride + effective_size`. Requires
-    statically-known grid dims; raises otherwise so the caller can pass
-    `output_size` explicitly.
+    grid `g` is `(g - 1) * stride + effective_size`. Grid dims that are
+    only known at run time yield scalar tensors instead of Python ints.
     """
     rank = len(patches.shape)
     n = len(size)
@@ -1458,13 +1464,7 @@ def _infer_output_size_valid(
         grid_start = 0 if rank == n + 1 else 1
     else:
         grid_start = 1 if rank == n + 1 else 2
-    grid = patches.shape[grid_start : grid_start + n]
-    if any(not isinstance(g, int) for g in grid):
-        raise ValueError(
-            "Cannot auto-infer `output_size` for `padding='valid'`: at "
-            "least one patch-grid dimension is unknown "
-            f"(patches.shape={patches.shape}). Pass `output_size` explicitly."
-        )
+    grid = backend.ops.shape(patches)[grid_start : grid_start + n]
     effective_size = _effective_patch_size(size, dilation_rate)
     return tuple(
         (g - 1) * s + k for g, s, k in zip(grid, strides, effective_size)
