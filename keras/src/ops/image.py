@@ -707,8 +707,7 @@ def extract_patches(
             3D patches.
         strides: Strides for patch extraction. If not specified, defaults
             to `size` (non-overlapping patches).
-        dilation_rate: Dilation rate for patch extraction. Note that
-            `dilation_rate > 1` is not supported with `strides > 1`.
+        dilation_rate: Dilation rate for patch extraction.
         padding: The type of padding algorithm to use: `"same"` or `"valid"`.
         data_format: A string specifying the data format of the input tensor.
             It can be either `"channels_last"` or `"channels_first"`.
@@ -907,9 +906,7 @@ def extract_patches_3d(
         strides: strides along depth, height, and width. If not specified, or
             if `None`, it defaults to the same value as `size`.
         dilation_rate: This is the input stride, specifying how far two
-            consecutive patch samples are in the input. Note that using
-            `dilation_rate > 1` is not supported in conjunction with
-            `strides > 1` on the TensorFlow backend.
+            consecutive patch samples are in the input.
         padding: The type of padding algorithm to use: `"same"` or `"valid"`.
         data_format: A string specifying the data format of the input tensor.
             It can be either `"channels_last"` or `"channels_first"`.
@@ -965,6 +962,7 @@ class ReconstructPatches(Operation):
         padding="valid",
         data_format=None,
         reduction="mean",
+        dilation_rate=1,
         *,
         name=None,
     ):
@@ -977,6 +975,9 @@ class ReconstructPatches(Operation):
         )
         self.is_3d = len(self.size) == 3
         self.strides = _standardize_reconstruct_strides(self.size, strides)
+        self.dilation_rate = _standardize_reconstruct_arg(
+            self.size, dilation_rate, "dilation_rate"
+        )
         self.padding = padding
         self.data_format = standardize_data_format(data_format)
         self.reduction = _validate_reconstruct_reduction(reduction)
@@ -996,6 +997,7 @@ class ReconstructPatches(Operation):
             padding=self.padding,
             data_format=self.data_format,
             reduction=self.reduction,
+            dilation_rate=self.dilation_rate,
         )
 
     def compute_output_spec(self, patches):
@@ -1050,14 +1052,22 @@ class ReconstructPatches(Operation):
         # the grid — `__init__` guarantees `padding="valid"` when
         # `output_size` is None. Unknown grid dims stay None.
         if self.output_size is None:
+            effective_size = _effective_patch_size(
+                self.size, self.dilation_rate
+            )
             spatial = tuple(
                 (g - 1) * s + k if isinstance(g, int) else None
-                for g, s, k in zip(grid, self.strides, self.size)
+                for g, s, k in zip(grid, self.strides, effective_size)
             )
         else:
             spatial = self.output_size
             _check_reconstruct_output_size(
-                grid, self.size, self.strides, self.output_size, self.padding
+                grid,
+                self.size,
+                self.strides,
+                self.output_size,
+                self.padding,
+                self.dilation_rate,
             )
 
         if self.data_format == "channels_last":
@@ -1079,6 +1089,7 @@ class ReconstructPatches(Operation):
             "padding": self.padding,
             "data_format": self.data_format,
             "reduction": self.reduction,
+            "dilation_rate": self.dilation_rate,
         }
 
 
@@ -1091,14 +1102,16 @@ def reconstruct_patches(
     padding="valid",
     data_format=None,
     reduction="mean",
+    dilation_rate=1,
 ):
     """Reconstructs image(s) or volume(s) from patches.
 
     Inverse of `keras.ops.image.extract_patches`. Pass the same `size`,
-    `strides` and `padding` that were used for extraction. Where patches
-    overlap (`strides < size`), the overlapping values are combined
-    according to `reduction`. Where they leave gaps (`strides > size`),
-    the pixels were never extracted and are returned as zeros.
+    `strides`, `dilation_rate` and `padding` that were used for extraction.
+    Where patches overlap (for example `strides < size`), the overlapping
+    values are combined according to `reduction`. Where they leave gaps
+    (for example `strides > size`), the pixels were never extracted and
+    are returned as zeros.
 
     Args:
         patches: Patches tensor as produced by `extract_patches`.
@@ -1116,9 +1129,10 @@ def reconstruct_patches(
             tuple `(H, W)` for 2D, length 3 tuple `(D, H, W)` for 3D. With
             `padding="valid"` this may be omitted (`None`) and is then
             inferred from the patch grid; if given, it must equal
-            `(grid - 1) * stride + size` per dim — the region covered by
-            the extracted patches, i.e. the original size cropped down to
-            a multiple of `size` in the non-overlapping case.
+            `(grid - 1) * stride + (size - 1) * dilation_rate + 1` per
+            dim — the region covered by the extracted patches, i.e. the
+            original size cropped down to a multiple of `size` in the
+            non-overlapping case.
             With `padding="same"` it is required: pass the original
             spatial shape so the padding added during extraction can be
             unambiguously removed.
@@ -1136,6 +1150,10 @@ def reconstruct_patches(
             exactly recovers the image the patches were extracted from.
             `"sum"` adds them up, like `keras.ops.fold`. Has no effect
             when patches do not overlap.
+        dilation_rate: Dilation rate used for extraction, as an int or a
+            tuple with one entry per spatial dim. Defaults to `1`. A
+            dilated patch samples every `dilation_rate`-th pixel, so it
+            spans `(size - 1) * dilation_rate + 1` pixels per dim.
 
     Returns:
         Reconstructed image/volume:
@@ -1175,6 +1193,19 @@ def reconstruct_patches(
     ... )
     >>> recon.shape
     (2, 21, 21, 3)
+
+    >>> # Dilated patches: pass the extraction `dilation_rate`
+    >>> image = np.random.random((2, 20, 20, 3)).astype("float32")
+    >>> patches = keras.ops.image.extract_patches(
+    ...     image, (3, 3), strides=(1, 1), dilation_rate=2
+    ... )
+    >>> patches.shape
+    (2, 16, 16, 27)
+    >>> recon = keras.ops.image.reconstruct_patches(
+    ...     patches, size=(3, 3), strides=(1, 1), dilation_rate=2
+    ... )
+    >>> recon.shape
+    (2, 20, 20, 3)
     """
     if not isinstance(size, int):
         if not isinstance(size, (tuple, list)):
@@ -1203,6 +1234,7 @@ def reconstruct_patches(
             padding=padding,
             data_format=data_format,
             reduction=reduction,
+            dilation_rate=dilation_rate,
         ).symbolic_call(patches)
 
     return _reconstruct_patches(
@@ -1213,6 +1245,7 @@ def reconstruct_patches(
         padding,
         data_format=data_format,
         reduction=reduction,
+        dilation_rate=dilation_rate,
     )
 
 
@@ -1224,6 +1257,7 @@ def _reconstruct_patches(
     padding="valid",
     data_format=None,
     reduction="mean",
+    dilation_rate=1,
 ):
     if not isinstance(size, int) and len(size) == 3:
         return _reconstruct_patches_3d(
@@ -1234,6 +1268,7 @@ def _reconstruct_patches(
             padding,
             data_format,
             reduction,
+            dilation_rate,
         )
     return _reconstruct_patches_2d(
         patches,
@@ -1243,22 +1278,33 @@ def _reconstruct_patches(
         padding,
         data_format,
         reduction,
+        dilation_rate,
     )
+
+
+def _standardize_reconstruct_arg(size, value, name):
+    """Standardizes `strides` / `dilation_rate` to one int per spatial dim."""
+    if isinstance(value, int):
+        value = (value,) * len(size)
+    value = tuple(value)
+    if len(value) != len(size) or any(v < 1 for v in value):
+        raise ValueError(
+            f"Invalid `{name}`. Expected a positive int or a tuple of "
+            f"{len(size)} positive ints (one per spatial dim of `size`). "
+            f"Received: {name}={value}, size={tuple(size)}"
+        )
+    return value
 
 
 def _standardize_reconstruct_strides(size, strides):
     if strides is None:
         return tuple(size)
-    if isinstance(strides, int):
-        strides = (strides,) * len(size)
-    strides = tuple(strides)
-    if len(strides) != len(size) or any(s < 1 for s in strides):
-        raise ValueError(
-            "Invalid `strides`. Expected a positive int or a tuple of "
-            f"{len(size)} positive ints (one per spatial dim of `size`). "
-            f"Received: strides={strides}, size={tuple(size)}"
-        )
-    return strides
+    return _standardize_reconstruct_arg(size, strides, "strides")
+
+
+def _effective_patch_size(size, dilation_rate):
+    """Extent of a dilated patch: `size` taps `dilation_rate` pixels apart."""
+    return tuple((k - 1) * d + 1 for k, d in zip(size, dilation_rate))
 
 
 def _validate_reconstruct_reduction(reduction):
@@ -1270,24 +1316,27 @@ def _validate_reconstruct_reduction(reduction):
     return reduction
 
 
-def _check_reconstruct_output_size(grid, size, strides, output_size, padding):
+def _check_reconstruct_output_size(
+    grid, size, strides, output_size, padding, dilation_rate
+):
     """Validates `output_size` against the statically known patch grid.
 
     Grid dims that are not static Python ints are skipped.
     """
     dim_names = ("depth", "height", "width")[-len(size) :]
-    for g, k, s, o, dim_name in zip(
-        grid, size, strides, output_size, dim_names
+    for g, k, s, d, o, dim_name in zip(
+        grid, size, strides, dilation_rate, output_size, dim_names
     ):
         if not isinstance(g, int):
             continue
         if padding == "valid":
-            if (g - 1) * s + k != o:
+            if (g - 1) * s + (k - 1) * d + 1 != o:
                 raise ValueError(
                     "`padding='valid'` requires output_size to equal "
-                    "(grid - 1) * stride + size. Got "
-                    f"output_size={tuple(output_size)}, grid "
-                    f"{dim_name}={g}, stride={s}, size={k}."
+                    "(grid - 1) * stride + (size - 1) * dilation_rate + 1. "
+                    f"Got output_size={tuple(output_size)}, grid "
+                    f"{dim_name}={g}, stride={s}, size={k}, "
+                    f"dilation_rate={d}."
                 )
         elif not ((g - 1) * s < o <= g * s):
             raise ValueError(
@@ -1299,17 +1348,25 @@ def _check_reconstruct_output_size(grid, size, strides, output_size, padding):
 
 
 def _reconstruct_overlapping_patches(
-    patches, size, output_size, strides, padding, reduction, channels
+    patches,
+    size,
+    output_size,
+    strides,
+    padding,
+    reduction,
+    channels,
+    dilation_rate,
 ):
-    """Reconstructs batched, channels_last patches when `strides != size`.
+    """Reconstructs batched, channels_last patches off the tiled fast path.
 
-    `extract_patches` is a convolution with an identity kernel, so its
-    adjoint, `conv_transpose` with the same kernel, writes every patch
-    element back to the pixel it was read from and sums the values where
-    patches overlap. Dividing by the number of patches covering each pixel
-    (the same `conv_transpose` applied to ones) turns the sum into the
-    mean, which exactly inverts the extraction. Pixels that no patch
-    covers (`strides > size`) come back as zeros.
+    Used when `strides != size` or `dilation_rate > 1`. `extract_patches`
+    is a convolution with an identity kernel, so its adjoint,
+    `conv_transpose` with the same kernel, strides and dilation, writes
+    every patch element back to the pixel it was read from and sums the
+    values where patches overlap. Dividing by the number of patches
+    covering each pixel (the same `conv_transpose` applied to ones) turns
+    the sum into the mean, which exactly inverts the extraction. Pixels
+    that no patch covers (e.g. `strides > size`) come back as zeros.
     """
     n = len(size)
     patch_volume = 1
@@ -1333,7 +1390,12 @@ def _reconstruct_overlapping_patches(
     kernel = backend.ops.numpy.eye(patch_volume, dtype=compute_dtype)
     kernel = backend.ops.numpy.reshape(kernel, (*size, 1, patch_volume))
     summed = backend.ops.nn.conv_transpose(
-        x, kernel, strides=strides, padding="valid", data_format="channels_last"
+        x,
+        kernel,
+        strides=strides,
+        padding="valid",
+        data_format="channels_last",
+        dilation_rate=dilation_rate,
     )
     if reduction == "mean":
         # Coverage counts depend only on the grid, so one sample suffices.
@@ -1343,6 +1405,7 @@ def _reconstruct_overlapping_patches(
             strides=strides,
             padding="valid",
             data_format="channels_last",
+            dilation_rate=dilation_rate,
         )
         summed = backend.ops.numpy.divide(
             summed, backend.ops.numpy.maximum(counts, 1)
@@ -1354,10 +1417,11 @@ def _reconstruct_overlapping_patches(
     x = backend.ops.numpy.transpose(x, (0, *range(2, n + 2), 1))
 
     # Crop the canvas to `output_size`. With `padding="same"`, extraction
-    # padded max((grid - 1) * stride + size - output_size, 0) in total,
-    # with the smaller half on the leading side.
+    # padded max((grid - 1) * stride + effective_size - output_size, 0) in
+    # total, with the smaller half on the leading side.
+    effective_size = _effective_patch_size(size, dilation_rate)
     begin = [0]
-    for g, k, s, o in zip(grid, size, strides, output_size):
+    for g, k, s, o in zip(grid, effective_size, strides, output_size):
         if padding == "valid":
             begin.append(0)
             continue
@@ -1376,13 +1440,17 @@ def _reconstruct_overlapping_patches(
     return x
 
 
-def _infer_output_size_valid(patches, size, strides, data_format):
+def _infer_output_size_valid(
+    patches, size, strides, data_format, dilation_rate
+):
     """Infer `output_size` from the patch grid for `padding='valid'`.
 
     The forward `extract_patches` with `padding='valid'` produces a grid of
-    `g = (input - size) // stride + 1`, so the smallest input that yields
-    grid `g` is `(g - 1) * stride + size`. Requires statically-known grid
-    dims; raises otherwise so the caller can pass `output_size` explicitly.
+    `g = (input - effective_size) // stride + 1`, where `effective_size`
+    is `(size - 1) * dilation_rate + 1`, so the smallest input that yields
+    grid `g` is `(g - 1) * stride + effective_size`. Requires
+    statically-known grid dims; raises otherwise so the caller can pass
+    `output_size` explicitly.
     """
     rank = len(patches.shape)
     n = len(size)
@@ -1397,7 +1465,10 @@ def _infer_output_size_valid(patches, size, strides, data_format):
             "least one patch-grid dimension is unknown "
             f"(patches.shape={patches.shape}). Pass `output_size` explicitly."
         )
-    return tuple((g - 1) * s + k for g, s, k in zip(grid, strides, size))
+    effective_size = _effective_patch_size(size, dilation_rate)
+    return tuple(
+        (g - 1) * s + k for g, s, k in zip(grid, strides, effective_size)
+    )
 
 
 def _reconstruct_patches_2d(
@@ -1408,6 +1479,7 @@ def _reconstruct_patches_2d(
     padding="valid",
     data_format=None,
     reduction="mean",
+    dilation_rate=1,
 ):
     if isinstance(size, int):
         size = (size, size)
@@ -1427,6 +1499,9 @@ def _reconstruct_patches_2d(
             f"Received shape: {patches.shape}"
         )
     strides = _standardize_reconstruct_strides(size, strides)
+    dilation_rate = _standardize_reconstruct_arg(
+        size, dilation_rate, "dilation_rate"
+    )
     data_format = standardize_data_format(data_format)
     if output_size is None:
         if padding != "valid":
@@ -1436,7 +1511,7 @@ def _reconstruct_patches_2d(
                 "size is ambiguous from patches alone — pass `output_size`."
             )
         output_size = _infer_output_size_valid(
-            patches, size, strides, data_format
+            patches, size, strides, data_format, dilation_rate
         )
     if len(output_size) != 2:
         raise ValueError(
@@ -1458,6 +1533,7 @@ def _reconstruct_patches_2d(
             padding,
             "channels_last",
             reduction,
+            dilation_rate,
         )
         if len(result.shape) == 3:
             return backend.ops.numpy.transpose(result, axes=(2, 0, 1))
@@ -1484,12 +1560,19 @@ def _reconstruct_patches_2d(
             )
         C = static_flat // (pH * pW)
     _check_reconstruct_output_size(
-        patches.shape[1:3], size, strides, output_size, padding
+        patches.shape[1:3], size, strides, output_size, padding, dilation_rate
     )
 
-    if tuple(strides) != tuple(size):
+    if tuple(strides) != tuple(size) or any(d != 1 for d in dilation_rate):
         x = _reconstruct_overlapping_patches(
-            patches, size, output_size, strides, padding, reduction, C
+            patches,
+            size,
+            output_size,
+            strides,
+            padding,
+            reduction,
+            C,
+            dilation_rate,
         )
     else:
         x = backend.ops.numpy.reshape(patches, (B, gH, gW, pH, pW, C))
@@ -1514,6 +1597,7 @@ def _reconstruct_patches_3d(
     padding="valid",
     data_format=None,
     reduction="mean",
+    dilation_rate=1,
 ):
     if padding not in ("same", "valid"):
         raise ValueError(
@@ -1526,6 +1610,9 @@ def _reconstruct_patches_3d(
             f"Received shape: {patches.shape}"
         )
     strides = _standardize_reconstruct_strides(size, strides)
+    dilation_rate = _standardize_reconstruct_arg(
+        size, dilation_rate, "dilation_rate"
+    )
     data_format = standardize_data_format(data_format)
     if output_size is None:
         if padding != "valid":
@@ -1535,7 +1622,7 @@ def _reconstruct_patches_3d(
                 "size is ambiguous from patches alone — pass `output_size`."
             )
         output_size = _infer_output_size_valid(
-            patches, size, strides, data_format
+            patches, size, strides, data_format, dilation_rate
         )
     if len(output_size) != 3:
         raise ValueError(
@@ -1557,6 +1644,7 @@ def _reconstruct_patches_3d(
             padding,
             "channels_last",
             reduction,
+            dilation_rate,
         )
         if len(result.shape) == 4:
             return backend.ops.numpy.transpose(result, axes=(3, 0, 1, 2))
@@ -1584,12 +1672,19 @@ def _reconstruct_patches_3d(
             )
         C = static_flat // (pD * pH * pW)
     _check_reconstruct_output_size(
-        patches.shape[1:4], size, strides, output_size, padding
+        patches.shape[1:4], size, strides, output_size, padding, dilation_rate
     )
 
-    if tuple(strides) != tuple(size):
+    if tuple(strides) != tuple(size) or any(d != 1 for d in dilation_rate):
         x = _reconstruct_overlapping_patches(
-            patches, size, output_size, strides, padding, reduction, C
+            patches,
+            size,
+            output_size,
+            strides,
+            padding,
+            reduction,
+            C,
+            dilation_rate,
         )
     else:
         x = backend.ops.numpy.reshape(patches, (B, gD, gH, gW, pD, pH, pW, C))
