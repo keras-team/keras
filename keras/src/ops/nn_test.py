@@ -2629,6 +2629,110 @@ class NNOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(result, [0.001822, 0.000459, 0.169846])
 
     @parameterized.named_parameters(
+        named_product(
+            target_dtype=[
+                "int32",
+                "bool",
+                "float64",
+                "float32",
+                "float16",
+                "bfloat16",
+            ],
+            output_dtype=["float32", "float16", "bfloat16"],
+            from_logits=[True, False],
+        )
+    )
+    def test_categorical_crossentropy_target_dtype(
+        self, target_dtype, output_dtype, from_logits
+    ):
+        target_np = np.array([[0, 1, 0], [1, 0, 0]])
+        output_np = np.array([[0.2, 0.7, 0.1], [0.6, 0.3, 0.1]])
+        target = knp.array(target_np, dtype=target_dtype)
+        output = knp.array(output_np, dtype=output_dtype)
+        result = knn.categorical_crossentropy(
+            target, output, from_logits=from_logits
+        )
+        t = target_np.astype("float64")
+        o = output_np.astype("float64")
+        if from_logits:
+            shifted = o - np.max(o, axis=-1, keepdims=True)
+            log_probs = shifted - np.log(
+                np.sum(np.exp(shifted), axis=-1, keepdims=True)
+            )
+        else:
+            probs = o / np.sum(o, axis=-1, keepdims=True)
+            probs = np.clip(probs, config.epsilon(), 1.0 - config.epsilon())
+            log_probs = np.log(probs)
+        expected = -np.sum(t * log_probs, axis=-1)
+        tol = {"float32": 1e-6, "float16": 1e-3, "bfloat16": 1e-2}[output_dtype]
+        self.assertAllClose(result, expected, atol=tol, rtol=tol)
+        self.assertEqual(standardize_dtype(result.dtype), output_dtype)
+
+    @parameterized.named_parameters(
+        named_product(
+            output_dtype=["float32", "float16", "bfloat16"],
+            from_logits=[True, False],
+        )
+    )
+    def test_sparse_categorical_crossentropy_output_dtype(
+        self, output_dtype, from_logits
+    ):
+        target_np = np.array([1, 0])
+        output_np = np.array([[0.2, 0.7, 0.1], [0.6, 0.3, 0.1]])
+        target = knp.array(target_np, dtype="int32")
+        output = knp.array(output_np, dtype=output_dtype)
+        result = knn.sparse_categorical_crossentropy(
+            target, output, from_logits=from_logits
+        )
+        o = output_np.astype("float64")
+        if from_logits:
+            shifted = o - np.max(o, axis=-1, keepdims=True)
+            log_probs = shifted - np.log(
+                np.sum(np.exp(shifted), axis=-1, keepdims=True)
+            )
+        else:
+            probs = o / np.sum(o, axis=-1, keepdims=True)
+            probs = np.clip(probs, config.epsilon(), 1.0 - config.epsilon())
+            log_probs = np.log(probs)
+        expected = -log_probs[np.arange(len(target_np)), target_np]
+        tol = {"float32": 1e-6, "float16": 1e-3, "bfloat16": 1e-2}[output_dtype]
+        self.assertAllClose(result, expected, atol=tol, rtol=tol)
+        self.assertEqual(standardize_dtype(result.dtype), output_dtype)
+
+    @parameterized.named_parameters(
+        named_product(
+            target_dtype=["int32", "float32", "float64"],
+            output_dtype=["int32", "uint8", "bool"],
+            from_logits=[True, False],
+        )
+    )
+    def test_crossentropy_non_float_output(
+        self, target_dtype, output_dtype, from_logits
+    ):
+        target = knp.array([[1, 0, 0]], dtype=target_dtype)
+        labels = knp.array([0], dtype="int32")
+        output = knp.array([[0, 1, 0]], dtype=output_dtype)
+        expected_dtype = config.floatx()
+        if from_logits:
+            expected = [np.log(2.0 + np.e)]
+        else:
+            expected = [-np.log(config.epsilon())]
+
+        for fn, op, t in (
+            (knn.categorical_crossentropy, knn.CategoricalCrossentropy, target),
+            (
+                knn.sparse_categorical_crossentropy,
+                knn.SparseCategoricalCrossentropy,
+                labels,
+            ),
+        ):
+            result = fn(t, output, from_logits=from_logits)
+            self.assertEqual(standardize_dtype(result.dtype), expected_dtype)
+            self.assertAllClose(result, expected, atol=1e-5, rtol=1e-5)
+            symbolic = op(from_logits=from_logits).symbolic_call(t, output)
+            self.assertEqual(standardize_dtype(symbolic.dtype), expected_dtype)
+
+    @parameterized.named_parameters(
         [
             {"testcase_name": "dense", "sparse": False},
             {"testcase_name": "sparse", "sparse": True},
@@ -3211,6 +3315,63 @@ class NNOpsDtypeTest(testing.TestCase):
         INT_DTYPES = [x for x in INT_DTYPES if x not in ("uint16", "uint32")]
     elif config.backend() == "tensorflow":
         INT_DTYPES = [x for x in INT_DTYPES if x not in ("uint32",)]
+
+    @parameterized.named_parameters(
+        named_product(
+            target_dtype=["int32", "bool", "float64"] + FLOAT_DTYPES,
+            output_dtype=FLOAT_DTYPES + ["int32", "uint8", "bool"],
+            from_logits=[True, False],
+        )
+    )
+    def test_categorical_crossentropy_dtype(
+        self, target_dtype, output_dtype, from_logits
+    ):
+        output = knp.ones((2, 3), dtype=output_dtype)
+        target = knp.ones((2, 3), dtype=target_dtype)
+        expected_dtype = (
+            output_dtype
+            if output_dtype in self.FLOAT_DTYPES
+            else config.floatx()
+        )
+
+        result = knn.categorical_crossentropy(
+            target, output, from_logits=from_logits
+        )
+        symbolic_result = knn.CategoricalCrossentropy(
+            from_logits=from_logits
+        ).symbolic_call(target, output)
+        self.assertEqual(standardize_dtype(result.dtype), expected_dtype)
+        self.assertEqual(
+            standardize_dtype(symbolic_result.dtype), expected_dtype
+        )
+
+    @parameterized.named_parameters(
+        named_product(
+            output_dtype=FLOAT_DTYPES + ["int32", "uint8", "bool"],
+            from_logits=[True, False],
+        )
+    )
+    def test_sparse_categorical_crossentropy_dtype(
+        self, output_dtype, from_logits
+    ):
+        output = knp.ones((2, 3), dtype=output_dtype)
+        target = knp.zeros((2,), dtype="int32")
+        expected_dtype = (
+            output_dtype
+            if output_dtype in self.FLOAT_DTYPES
+            else config.floatx()
+        )
+
+        result = knn.sparse_categorical_crossentropy(
+            target, output, from_logits=from_logits
+        )
+        symbolic_result = knn.SparseCategoricalCrossentropy(
+            from_logits=from_logits
+        ).symbolic_call(target, output)
+        self.assertEqual(standardize_dtype(result.dtype), expected_dtype)
+        self.assertEqual(
+            standardize_dtype(symbolic_result.dtype), expected_dtype
+        )
 
     @parameterized.named_parameters(named_product(dtype=FLOAT_DTYPES))
     def test_elu(self, dtype):
