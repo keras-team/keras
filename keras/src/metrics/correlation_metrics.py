@@ -23,11 +23,15 @@ def pearson_correlation(y_true, y_pred, axis=-1):
     Returns:
         Pearson Correlation Coefficient tensor.
 
+    Note: Pearson correlation is undefined for a row with zero variance in
+    `y_true` or `y_pred`. Such a row gives 0, not NaN, so in a running mean
+    (as in `PearsonCorrelation`) it moves the mean toward 0.
+
     Example:
 
     >>> y_true = [[0, 1, 0.5], [1, 1, 0.2]]
     >>> y_pred = [[0.1, 0.9, 0.5], [1, 0.9, 0.2]]
-    >>> loss = keras.losses.concordance_correlation(
+    >>> loss = keras.metrics.pearson_correlation(
     ...     y_true, y_pred, axis=-1
     ... ).numpy()
     [1.         0.99339927]
@@ -42,15 +46,9 @@ def pearson_correlation(y_true, y_pred, axis=-1):
     y_true_std = ops.std(y_true_norm, axis=axis, keepdims=True)
     y_pred_std = ops.std(y_pred_norm, axis=axis, keepdims=True)
 
-    # Force-finite: Pearson correlation is undefined when either
-    # side has zero variance along `axis`; rather than propagate that as
-    # NaN (which poisons any Mean-based aggregation it later feeds into),
-    # explicitly branch on the exact zero-variance condition -- matching
-    # sklearn.feature_selection.r_regression's `force_finite=True` default
-    # (which sets a NaN correlation, e.g. from a constant feature, to 0.0)
-    # and this file's own `concordance_correlation`, and the same
-    # explicit-branch style (not a blanket epsilon) used to fix R2Score's
-    # analogous zero-variance case (#23420).
+    # Pearson correlation is undefined for a constant row (zero std).
+    # Return 0 for that row instead of NaN, so that one constant row does
+    # not make the running mean of `PearsonCorrelation` NaN.
     is_degenerate = ops.logical_or(
         ops.equal(y_true_std, 0.0), ops.equal(y_pred_std, 0.0)
     )
@@ -123,6 +121,9 @@ class PearsonCorrelation(reduction_metrics.MeanMetricWrapper):
     This metric is widely used in regression tasks where the strength of the
     linear relationship between predictions and true labels is an
     important evaluation criterion.
+
+    Note: a row with zero variance in `y_true` or `y_pred` gives 0, not NaN,
+    so such a row moves the running mean toward 0.
 
     Args:
         name: (Optional) string name of the metric instance.
