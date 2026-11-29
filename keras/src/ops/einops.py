@@ -310,11 +310,12 @@ def rearrange(tensor, pattern, **axes_lengths):
     axes_map, resolved_axes_lengths = _create_axes_map(
         input_axes, input_shape, axes_lengths
     )
+    grouped_input_axes = _create_grouped_axes(input_axes)
     grouped_output_axes = _create_grouped_axes(output_axes)
     flattened_output_axes = _flatten_group(grouped_output_axes)
 
     # 1. Axes decomposition
-    if any("(" in axis for axis in input_axes):
+    if any(len(group) > 1 for group in grouped_input_axes):
         decomposed_shapes = _compute_decomposed_shape(
             input_axes, resolved_axes_lengths, axes_map
         )
