@@ -1696,3 +1696,35 @@ def space_to_depth(x, block_size, data_format="channels_last"):
         # Reshape: -> (N, C*bH*bW, new_H, new_W)
         x = np.reshape(x, (n, c * block_size**2, new_h, new_w))
     return x
+
+
+def ragged_dot(lhs, rhs, group_sizes):
+    from keras.src.backend.numpy.ops.numpy import matmul as np_matmul
+
+    lhs = convert_to_tensor(lhs)
+    rhs = convert_to_tensor(rhs)
+    group_sizes = np.asarray(convert_to_tensor(group_sizes), dtype=np.int64)
+
+    lhs_dtype = standardize_dtype(lhs.dtype)
+    rhs_dtype = standardize_dtype(rhs.dtype)
+    if lhs_dtype == "int8" and rhs_dtype == "int8":
+        out_dtype = "int32"
+    else:
+        out_dtype = result_type(lhs_dtype, rhs_dtype)
+
+    m = lhs.shape[0]
+    n = rhs.shape[2]
+    out = np.zeros((m, n), dtype=out_dtype)
+    if m == 0 or rhs.shape[0] == 0:
+        return out
+
+    cur = 0
+    for g_idx, size in enumerate(group_sizes):
+        sz = int(size)
+        if sz <= 0 or cur >= m:
+            cur += max(sz, 0)
+            continue
+        end = min(cur + sz, m)
+        out[cur:end] = np_matmul(lhs[cur:end], rhs[g_idx])
+        cur = end
+    return out

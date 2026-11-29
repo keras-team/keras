@@ -2095,3 +2095,53 @@ def space_to_depth(x, block_size, data_format="channels_last"):
         # Reshape: -> (N, C*bH*bW, new_H, new_W)
         x = jnp.reshape(x, (n, c * block_size**2, new_h, new_w))
     return x
+
+
+def ragged_dot(lhs, rhs, group_sizes):
+    lhs = convert_to_tensor(lhs)
+    rhs = convert_to_tensor(rhs)
+    group_sizes = convert_to_tensor(group_sizes)
+
+    lhs_dtype = standardize_dtype(lhs.dtype)
+    rhs_dtype = standardize_dtype(rhs.dtype)
+    if lhs_dtype == "int8" and rhs_dtype == "int8":
+        out_dtype = "int32"
+        preferred_element_type = "int32"
+    else:
+        out_dtype = result_type(lhs_dtype, rhs_dtype)
+        preferred_element_type = None
+
+    m = lhs.shape[0]
+    g = rhs.shape[0]
+    n = rhs.shape[2]
+    if m == 0 or g == 0:
+        return jnp.zeros((m, n), dtype=out_dtype)
+
+    if standardize_dtype(group_sizes.dtype) != "int32":
+        group_sizes = cast(group_sizes, "int32")
+
+    # TPU Mosaic ragged_dot fails to legalize float16 subelement packing.
+    if jax.devices()[0].platform == "tpu" and (
+        lhs_dtype == "float16" or rhs_dtype == "float16"
+    ):
+        compute_dtype = "float64" if out_dtype == "float64" else "float32"
+        lhs = cast(lhs, compute_dtype)
+        rhs = cast(rhs, compute_dtype)
+        preferred_element_type = compute_dtype
+
+    # Zero out rows past sum(group_sizes) so TPU uninitialized tail rows
+    # match zero semantics in both forward and backward passes.
+    valid = jnp.expand_dims(
+        jnp.arange(m, dtype=jnp.int32) < jnp.sum(group_sizes), axis=-1
+    )
+    lhs = jnp.where(valid, lhs, jnp.zeros((), dtype=lhs.dtype))
+    out = lax.ragged_dot(
+        lhs,
+        rhs,
+        group_sizes,
+        preferred_element_type=preferred_element_type,
+    )
+    out = jnp.where(valid, out, jnp.zeros((), dtype=out.dtype))
+    if standardize_dtype(out.dtype) != out_dtype:
+        out = cast(out, out_dtype)
+    return out

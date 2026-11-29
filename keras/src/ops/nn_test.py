@@ -46,10 +46,40 @@ from keras.src.layers.pooling.max_pooling_test import np_maxpool1d
 from keras.src.layers.pooling.max_pooling_test import np_maxpool2d
 from keras.src.ops import nn as knn
 from keras.src.ops import numpy as knp
+from keras.src.testing.op_test_case import OpTest
 from keras.src.testing.op_test_case import UnaryOpTest
 from keras.src.testing.op_test_case import X
 from keras.src.testing.op_test_case import Z
 from keras.src.testing.test_utils import named_product
+
+
+def _np_ragged_dot(lhs, rhs, group_sizes):
+    lhs_arr = np.asarray(lhs)
+    rhs_arr = np.asarray(rhs)
+    gs_arr = np.asarray(group_sizes, dtype="int64")
+    if lhs_arr.dtype == np.int8 and rhs_arr.dtype == np.int8:
+        out_dtype = np.int32
+    else:
+        out_dtype = np.result_type(
+            standardize_dtype(lhs_arr.dtype),
+            standardize_dtype(rhs_arr.dtype),
+        )
+    m, _ = lhs_arr.shape
+    _, _, n = rhs_arr.shape
+    out = np.zeros((m, n), dtype=out_dtype)
+    cur = 0
+    for g_idx, size in enumerate(gs_arr):
+        sz = int(size)
+        if sz <= 0 or cur >= m:
+            cur += max(sz, 0)
+            continue
+        end = min(cur + sz, m)
+        out[cur:end] = np.matmul(
+            lhs_arr[cur:end].astype(out_dtype),
+            rhs_arr[g_idx].astype(out_dtype),
+        ).astype(out_dtype)
+        cur = end
+    return out
 
 
 def _dot_product_attention(
@@ -903,6 +933,74 @@ class NNOpsDynamicShapeTest(testing.TestCase):
         out = knn.layer_normalization(x, gamma, beta)
         self.assertEqual(out.shape, x.shape)
 
+    def test_ragged_dot(self):
+        lhs = KerasTensor([None, 4])
+        rhs = KerasTensor([3, 4, None])
+        group_sizes = KerasTensor([3], dtype="int32")
+        out = knn.ragged_dot(lhs, rhs, group_sizes)
+        self.assertEqual(out.shape, (None, None))
+        self.assertEqual(out.dtype, "float32")
+
+        lhs = KerasTensor([None, None], dtype="bfloat16")
+        rhs = KerasTensor([None, None, 5], dtype="bfloat16")
+        group_sizes = KerasTensor([None], dtype="int64")
+        out = knn.ragged_dot(lhs, rhs, group_sizes)
+        self.assertEqual(out.shape, (None, 5))
+        self.assertEqual(out.dtype, "bfloat16")
+
+        # Python list group_sizes with symbolic tensors
+        out = knn.ragged_dot(
+            KerasTensor([None, 4]), KerasTensor([2, 4, 6]), [1, 2]
+        )
+        self.assertEqual(out.shape, (None, 6))
+
+        # int8 x int8 -> int32 output dtype
+        out = knn.ragged_dot(
+            KerasTensor([4, 8], dtype="int8"),
+            KerasTensor([2, 8, 5], dtype="int8"),
+            KerasTensor([2], dtype="int32"),
+        )
+        self.assertEqual(out.shape, (4, 5))
+        self.assertEqual(out.dtype, "int32")
+
+        # Validation errors
+        with self.assertRaisesRegex(ValueError, "2-D"):
+            knn.ragged_dot(
+                KerasTensor([2, 3, 4]),
+                KerasTensor([2, 4, 5]),
+                KerasTensor([2], dtype="int32"),
+            )
+        with self.assertRaisesRegex(ValueError, "3-D"):
+            knn.ragged_dot(
+                KerasTensor([3, 4]),
+                KerasTensor([4, 5]),
+                KerasTensor([2], dtype="int32"),
+            )
+        with self.assertRaisesRegex(ValueError, "1-D"):
+            knn.ragged_dot(
+                KerasTensor([3, 4]),
+                KerasTensor([2, 4, 5]),
+                KerasTensor([2, 1], dtype="int32"),
+            )
+        with self.assertRaisesRegex(ValueError, "integer dtype"):
+            knn.ragged_dot(
+                KerasTensor([3, 4]),
+                KerasTensor([2, 4, 5]),
+                KerasTensor([2], dtype="float32"),
+            )
+        with self.assertRaisesRegex(ValueError, "Contracting dimension"):
+            knn.ragged_dot(
+                KerasTensor([3, 4]),
+                KerasTensor([2, 5, 6]),
+                KerasTensor([2], dtype="int32"),
+            )
+        with self.assertRaisesRegex(ValueError, "Number of groups"):
+            knn.ragged_dot(
+                KerasTensor([3, 4]),
+                KerasTensor([2, 4, 6]),
+                KerasTensor([3], dtype="int32"),
+            )
+
 
 class NNOpsStaticShapeTest(testing.TestCase):
     def test_relu(self):
@@ -1525,6 +1623,14 @@ class NNOpsStaticShapeTest(testing.TestCase):
         # `polar` broadcasts its two inputs against each other.
         out = knn.polar(KerasTensor([2, 1]), KerasTensor([1, 3]))
         self.assertEqual(out.shape, (2, 3))
+
+    def test_ragged_dot(self):
+        lhs = KerasTensor([6, 4])
+        rhs = KerasTensor([3, 4, 5])
+        group_sizes = KerasTensor([3], dtype="int32")
+        out = knn.ragged_dot(lhs, rhs, group_sizes)
+        self.assertEqual(out.shape, (6, 5))
+        self.assertEqual(out.dtype, "float32")
 
 
 class NNOpsCorrectnessTest(testing.TestCase):
@@ -3201,6 +3307,221 @@ class NNOpsCorrectnessTest(testing.TestCase):
             atol=1e-5,
         )
 
+    @parameterized.named_parameters(
+        named_product(backend_agnostic_ops=[False, True])
+    )
+    def test_ragged_dot(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
+
+        rng = np.random.RandomState(0)
+        lhs = rng.uniform(-1.0, 1.0, size=(7, 4)).astype("float32")
+        rhs = rng.uniform(-1.0, 1.0, size=(4, 4, 5)).astype("float32")
+
+        # Non-uniform groups with leading/middle zero groups and trailing rows
+        for gs in ([2, 0, 3, 2], [0, 2, 0, 3], [0, 0, 0, 0]):
+            group_sizes = np.array(gs, dtype="int32")
+            expected = _np_ragged_dot(lhs, rhs, group_sizes)
+            self.assertAllClose(
+                knn.ragged_dot(lhs, rhs, group_sizes),
+                expected,
+                atol=1e-5,
+                tpu_atol=1e-2,
+                tpu_rtol=1e-2,
+            )
+            self.assertAllClose(
+                knn.RaggedDot()(lhs, rhs, group_sizes),
+                expected,
+                atol=1e-5,
+                tpu_atol=1e-2,
+                tpu_rtol=1e-2,
+            )
+
+        # 16-byte aligned bfloat16 shapes (exercises torch.nn.functional)
+        lhs_bf16 = rng.uniform(-1.0, 1.0, size=(10, 16)).astype("bfloat16")
+        rhs_bf16 = rng.uniform(-1.0, 1.0, size=(3, 16, 16)).astype("bfloat16")
+        gs_bf16 = np.array([3, 0, 5], dtype="int32")
+        expected_bf16 = _np_ragged_dot(lhs_bf16, rhs_bf16, gs_bf16)
+        self.assertAllClose(
+            knn.ragged_dot(lhs_bf16, rhs_bf16, gs_bf16),
+            expected_bf16,
+            atol=5e-2,
+            rtol=5e-2,
+        )
+
+        # Compiled / JIT bfloat16 aligned execution + gradients
+        if not backend_agnostic_ops and config.backend() in ("jax", "torch"):
+            if config.backend() == "jax":
+                import jax
+
+                out_jit = jax.jit(knn.ragged_dot)(lhs_bf16, rhs_bf16, gs_bf16)
+            else:
+                import torch
+
+                torch._dynamo.reset()
+                compiled_fn = torch.compile(knn.ragged_dot, fullgraph=True)
+                out_jit = compiled_fn(
+                    ops.convert_to_tensor(lhs_bf16),
+                    ops.convert_to_tensor(rhs_bf16),
+                    ops.convert_to_tensor(gs_bf16),
+                )
+            self.assertAllClose(out_jit, expected_bf16, atol=5e-2, rtol=5e-2)
+
+        # Eager validation errors
+        with self.assertRaisesRegex(ValueError, "Contracting dimension"):
+            knn.ragged_dot(
+                lhs, np.ones((4, 5, 5), dtype="float32"), [1, 1, 1, 1]
+            )
+        with self.assertRaisesRegex(ValueError, "integer dtype"):
+            knn.ragged_dot(lhs, rhs, np.array([1.0, 2.0, 3.0, 1.0]))
+
+        # TF @tf.function dynamic M=None, G=None, and runtime M=0
+        if config.backend() == "tensorflow":
+            import tensorflow as tf
+
+            for specs in (
+                [
+                    tf.TensorSpec((None, 4), tf.float32),
+                    tf.TensorSpec((4, 4, 5), tf.float32),
+                    tf.TensorSpec((4,), tf.int32),
+                ],
+                [
+                    tf.TensorSpec((None, 4), tf.float32),
+                    tf.TensorSpec((None, 4, 5), tf.float32),
+                    tf.TensorSpec((None,), tf.int32),
+                ],
+            ):
+                fn = tf.function(
+                    lambda l, r, g: knn.ragged_dot(l, r, g),
+                    input_signature=specs,
+                )
+                gs_tf = tf.constant([2, 0, 3, 2], dtype=tf.int32)
+                self.assertAllClose(
+                    fn(tf.constant(lhs), tf.constant(rhs), gs_tf),
+                    _np_ragged_dot(lhs, rhs, gs_tf.numpy()),
+                    atol=1e-5,
+                )
+                empty_out = fn(
+                    tf.zeros((0, 4), tf.float32),
+                    tf.constant(rhs),
+                    tf.zeros((4,), tf.int32),
+                )
+                self.assertEqual(empty_out.shape, (0, 5))
+
+            # Empty static dim paired with unknown dim in the other operand
+            fn_m_none_g0 = tf.function(
+                lambda l, r, g: knn.ragged_dot(l, r, g),
+                input_signature=[
+                    tf.TensorSpec((None, 4), tf.float32),
+                    tf.TensorSpec((0, 4, 5), tf.float32),
+                    tf.TensorSpec((0,), tf.int32),
+                ],
+            )
+            self.assertEqual(
+                fn_m_none_g0(
+                    tf.constant(lhs),
+                    tf.zeros((0, 4, 5), tf.float32),
+                    tf.zeros((0,), tf.int32),
+                ).shape,
+                (7, 5),
+            )
+            fn_m0_n_none = tf.function(
+                lambda l, r, g: knn.ragged_dot(l, r, g),
+                input_signature=[
+                    tf.TensorSpec((0, 4), tf.float32),
+                    tf.TensorSpec((4, 4, None), tf.float32),
+                    tf.TensorSpec((4,), tf.int32),
+                ],
+            )
+            self.assertEqual(
+                fn_m0_n_none(
+                    tf.zeros((0, 4), tf.float32),
+                    tf.constant(rhs),
+                    tf.zeros((4,), tf.int32),
+                ).shape,
+                (0, 5),
+            )
+
+        # Torch CUDA SM>=80 / bfloat16 guard
+        if not backend_agnostic_ops and config.backend() == "torch":
+            import torch
+
+            from keras.src.backend.torch.ops.nn import _can_use_torch_grouped_mm
+
+            l_bf16 = torch.zeros((8, 16), dtype=torch.bfloat16)
+            r_bf16 = torch.zeros((2, 16, 16), dtype=torch.bfloat16)
+            l_f32 = torch.zeros((8, 16), dtype=torch.float32)
+            r_f32 = torch.zeros((2, 16, 16), dtype=torch.float32)
+            gs_t = torch.tensor([4, 4], dtype=torch.int32)
+            with mock.patch.object(
+                torch.Tensor,
+                "device",
+                new_callable=mock.PropertyMock,
+                return_value=torch.device("cuda", 0),
+            ):
+                with mock.patch("torch.cuda.is_available", return_value=True):
+                    with mock.patch(
+                        "torch.cuda.get_device_capability", return_value=(8, 9)
+                    ):
+                        self.assertTrue(
+                            _can_use_torch_grouped_mm(
+                                l_bf16, r_bf16, gs_t, "bfloat16"
+                            )
+                        )
+                        self.assertFalse(
+                            _can_use_torch_grouped_mm(
+                                l_f32, r_f32, gs_t, "float32"
+                            )
+                        )
+                    with mock.patch(
+                        "torch.cuda.get_device_capability", return_value=(7, 5)
+                    ):
+                        self.assertFalse(
+                            _can_use_torch_grouped_mm(
+                                l_bf16, r_bf16, gs_t, "bfloat16"
+                            )
+                        )
+
+        # int8 x int8 -> int32
+        lhs_i8 = rng.randint(-4, 5, size=(6, 8), dtype="int8")
+        rhs_i8 = rng.randint(-4, 5, size=(3, 8, 4), dtype="int8")
+        gs_i8 = np.array([2, 1, 2], dtype="int32")
+        out_i8 = knn.ragged_dot(lhs_i8, rhs_i8, gs_i8)
+        self.assertDType(out_i8, "int32")
+        self.assertAllEqual(out_i8, _np_ragged_dot(lhs_i8, rhs_i8, gs_i8))
+
+        # Zero-sized token or group dimensions
+        out_empty_m = knn.ragged_dot(
+            np.zeros((0, 4), dtype="float32"),
+            rhs,
+            np.zeros((4,), dtype="int32"),
+        )
+        self.assertEqual(out_empty_m.shape, (0, 5))
+        out_empty_g = knn.ragged_dot(
+            lhs,
+            np.zeros((0, 4, 5), dtype="float32"),
+            np.zeros((0,), dtype="int32"),
+        )
+        self.assertAllEqual(out_empty_g, np.zeros((7, 5), dtype="float32"))
+
+        # Gradients wrt lhs and rhs (including zero tail rows when sum < M)
+        if backend.SUPPORTS_GRADIENT:
+            lhs_t = ops.convert_to_tensor(lhs)
+            rhs_t = ops.convert_to_tensor(rhs)
+            gs_t = ops.convert_to_tensor([2, 0, 3, 0], dtype="int32")
+
+            def loss_fn(l, r):
+                return ops.sum(knn.ragged_dot(l, r, gs_t))
+
+            grad_lhs, grad_rhs = ops.grad(loss_fn, argnums=(0, 1))(lhs_t, rhs_t)
+            grad_lhs_np = ops.convert_to_numpy(grad_lhs)
+            grad_rhs_np = ops.convert_to_numpy(grad_rhs)
+            self.assertTrue(np.isfinite(grad_lhs_np).all())
+            self.assertTrue(np.isfinite(grad_rhs_np).all())
+            self.assertAllClose(grad_lhs_np[5:], np.zeros((2, 4)), atol=1e-6)
+            self.assertAllClose(grad_rhs_np[1], np.zeros((4, 5)), atol=1e-6)
+            self.assertAllClose(grad_rhs_np[3], np.zeros((4, 5)), atol=1e-6)
+
 
 class NNOpsDtypeTest(testing.TestCase):
     """Test the floating dtype to verify that the behavior matches JAX."""
@@ -3797,6 +4118,33 @@ class NNOpsDtypeTest(testing.TestCase):
         self.assertDType(knn.normalize(x, order=order), expected_dtype)
         self.assertDType(
             knn.Normalize(order=order).symbolic_call(x), expected_dtype
+        )
+
+    @parameterized.named_parameters(
+        named_product(
+            dtypes=list(combinations(FLOAT_DTYPES, 2))
+            + [(dtype, dtype) for dtype in FLOAT_DTYPES]
+            + [("int8", "int8")],
+            backend_agnostic_ops=[False, True],
+        )
+    )
+    def test_ragged_dot(self, dtypes, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
+
+        lhs_dtype, rhs_dtype = dtypes
+        lhs = knp.ones((4, 8), dtype=lhs_dtype)
+        rhs = knp.ones((2, 8, 4), dtype=rhs_dtype)
+        group_sizes = knp.array([1, 2], dtype="int32")
+        if lhs_dtype == "int8" and rhs_dtype == "int8":
+            expected_dtype = "int32"
+        else:
+            expected_dtype = result_type(lhs_dtype, rhs_dtype)
+
+        self.assertDType(knn.ragged_dot(lhs, rhs, group_sizes), expected_dtype)
+        self.assertDType(
+            knn.RaggedDot().symbolic_call(lhs, rhs, group_sizes),
+            expected_dtype,
         )
 
 
@@ -4465,6 +4813,37 @@ class TorchNNDistributedTest(TorchDistributedTestMixin, testing.TestCase):
         )
         self.assertAllClose(result_mask, expected_mask)
 
+    @pytest.mark.skipif(config.backend() != "torch", reason="Torch only")
+    def test_ragged_dot_dtensor(self):
+        import torch
+
+        device_type = get_device().split(":")[0]
+        if device_type == "mps":
+            self.skipTest("DTensor is not supported on MPS")
+        mesh = DeviceMesh(
+            shape=(1,), axis_names=("data",), devices=[f"{device_type}:0"]
+        )
+        layout = TensorLayout(axes=(None, None), device_mesh=mesh)
+        rhs_layout = TensorLayout(axes=(None, None, None), device_mesh=mesh)
+        gs_layout = TensorLayout(axes=(None,), device_mesh=mesh)
+
+        lhs_local = torch.rand((6, 4), device="cpu")
+        rhs_local = torch.rand((3, 4, 5), device="cpu")
+        gs_local = torch.tensor([2, 1, 2], dtype=torch.int32, device="cpu")
+
+        lhs = distribute_data_input(lhs_local, layout)
+        rhs = distribute_data_input(rhs_local, rhs_layout)
+        gs = distribute_data_input(gs_local, gs_layout)
+
+        result = knn.ragged_dot(lhs, rhs, gs)
+        self.assertTrue(hasattr(result, "to_local"))
+        expected = knn.ragged_dot(
+            lhs_local.to(get_device()),
+            rhs_local.to(get_device()),
+            gs_local.to(get_device()),
+        )
+        self.assertAllClose(result, expected)
+
 
 def np_softmax(x, axis=-1):
     """`scipy.special.softmax` in float64, with Keras's default `axis`.
@@ -4516,3 +4895,55 @@ class LogSoftmaxTest(SoftmaxTest):
     def test_invalid_axis(self):
         with self.assertRaises(ValueError):
             knn.log_softmax(KerasTensor((None, 2, 3)), axis=3)
+
+
+class RaggedDotTest(OpTest):
+    op, op_class = knn.ragged_dot, knn.RaggedDot
+    reference_fn = staticmethod(_np_ragged_dot)
+    atol = 1e-2 if testing.jax_uses_tpu() else 1e-5
+    rtol = 1e-2 if testing.jax_uses_tpu() else 1e-5
+    cases = {
+        "standard": (
+            (
+                np.arange(24, dtype="float32").reshape(6, 4) * 0.25,
+                np.arange(60, dtype="float32").reshape(3, 4, 5) * 0.1,
+                np.array([2, 1, 3], dtype="int32"),
+            ),
+            {},
+        ),
+        "empty_group_and_tail": (
+            (
+                np.arange(32, dtype="float32").reshape(8, 4) * 0.25,
+                np.arange(48, dtype="float32").reshape(4, 4, 3) * 0.1,
+                np.array([0, 3, 0, 2], dtype="int32"),
+            ),
+            {},
+        ),
+        "aligned_moe": (
+            (
+                np.linspace(-1.0, 1.0, 12 * 16, dtype="float32").reshape(
+                    12, 16
+                ),
+                np.linspace(-0.5, 0.5, 3 * 16 * 16, dtype="float32").reshape(
+                    3, 16, 16
+                ),
+                np.array([4, 0, 6], dtype="int32"),
+            ),
+            {},
+        ),
+    }
+
+    def test_gradients(self):
+        if not backend.SUPPORTS_GRADIENT:
+            self.skipTest(f"No gradients on the {config.backend()} backend")
+        (lhs_np, rhs_np, gs_np), _ = self._first_case()
+        lhs = ops.convert_to_tensor(lhs_np, dtype="float32")
+        rhs = ops.convert_to_tensor(rhs_np, dtype="float32")
+        gs = ops.convert_to_tensor(gs_np, dtype="int32")
+
+        def fn(l, r):
+            return ops.sum(knn.ragged_dot(l, r, gs))
+
+        grads = ops.grad(fn, argnums=(0, 1))(lhs, rhs)
+        for grad in grads:
+            self.assertTrue(np.isfinite(ops.convert_to_numpy(grad)).all())
