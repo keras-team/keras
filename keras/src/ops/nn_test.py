@@ -2955,6 +2955,18 @@ class NNOpsCorrectnessTest(testing.TestCase):
             [[1e-1, 1e-3]],
         )
 
+    @parameterized.named_parameters(
+        named_product(
+            dtype=["float16", "bfloat16"], value=[0.0, 1e-4, 1e-3, 1.0]
+        )
+    )
+    def test_normalize_l2_half_precision(self, dtype, value):
+        x = knp.array([[value, value]], dtype=dtype)
+        expected = [[0.0, 0.0]] if value == 0.0 else [[0.7071, 0.7071]]
+        out = knn.normalize(x)
+        self.assertDType(out, dtype)
+        self.assertAllClose(out, expected, atol=1e-2, rtol=1e-2)
+
     @pytest.mark.skipif(
         not backend.SUPPORTS_GRADIENT,
         reason="Backend does not support gradients.",

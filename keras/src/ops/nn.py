@@ -2671,13 +2671,18 @@ def _normalize(x, axis=-1, order=2, epsilon=None):
         # A special case: L2 normalization with `x * rsqrt(...)`
         # instead of `x / sqrt(...)`. Clamp the squared norm before the
         # rsqrt so zero vectors get a finite gradient.
+        # Half precision underflows here: `x * x` and `epsilon * epsilon`
+        # become 0, so compute the squared norm in float32.
+        dtype = standardize_dtype(x.dtype)
+        if dtype in ("float16", "bfloat16"):
+            x = backend.ops.cast(x, "float32")
         square_sum = backend.ops.numpy.sum(
             backend.ops.numpy.square(x), axis=axis, keepdims=True
         )
         inv_norm = backend.ops.math.rsqrt(
             backend.ops.numpy.maximum(square_sum, epsilon * epsilon)
         )
-        return x * inv_norm
+        return backend.ops.cast(x * inv_norm, dtype)
     norm = backend.ops.linalg.norm(x, ord=order, axis=axis, keepdims=True)
     denom = backend.ops.numpy.maximum(norm, epsilon)
     return backend.ops.numpy.divide(x, denom)
