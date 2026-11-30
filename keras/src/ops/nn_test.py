@@ -1905,6 +1905,21 @@ class NNOpsCorrectnessTest(testing.TestCase):
         )
         self.assertEqual(y_cf.shape, (2, 3, 32, 32))
 
+    @parameterized.named_parameters(
+        named_product(
+            pool_type=["max", "average"],
+            data_format=["channels_last", "channels_first"],
+        )
+    )
+    def test_pool_default_strides(self, pool_type, data_format):
+        # `strides` defaults to `pool_size`.
+        shape = (2, 6, 4, 3) if data_format == "channels_last" else (2, 3, 6, 4)
+        x = np.arange(144, dtype="float32").reshape(shape)
+        pool = knn.max_pool if pool_type == "max" else knn.average_pool
+        default = pool(x, 2, data_format=data_format)
+        explicit = pool(x, 2, strides=2, data_format=data_format)
+        self.assertAllClose(default, explicit)
+
     def test_average_pool_valid_padding(self):
         data_format = config.image_data_format()
         # Test 1D average pooling.
