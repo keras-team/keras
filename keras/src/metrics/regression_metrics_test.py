@@ -287,7 +287,6 @@ class RootMeanSquaredErrorTest(testing.TestCase):
             [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]],
             140045 / 21,
         ),
-        # The unmasked errors are [1, 2] and [3].
         ("masked", True, None, 14 / 3),
         ("masked_sample_weight", True, [[1.0], [2.0]], 23 / 4),
         (
