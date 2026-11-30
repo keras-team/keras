@@ -1013,6 +1013,30 @@ class MathOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(imag_output, imag_ref, atol=1e-5, rtol=1e-5)
 
     @parameterized.parameters(
+        [(32, 8, 32, True), (32, 8, 64, True), (32, 8, 48, False)]
+    )
+    def test_stft_no_window_equals_ones_window(
+        self, sequence_length, sequence_stride, fft_length, center
+    ):
+        x = np.random.default_rng(0).normal(size=(2, 128)).astype("float32")
+        ones = np.ones((sequence_length,), "float32")
+        args = (sequence_length, sequence_stride, fft_length)
+        real_none, imag_none = kmath.stft(x, *args, window=None, center=center)
+        real_ones, imag_ones = kmath.stft(x, *args, window=ones, center=center)
+        self.assertAllClose(real_none, real_ones, atol=1e-5, rtol=1e-5)
+        self.assertAllClose(imag_none, imag_ones, atol=1e-5, rtol=1e-5)
+
+    def test_istft_no_window_independent_of_fft_length(self):
+        x = np.random.default_rng(0).normal(size=(2, 128)).astype("float32")
+        outputs = []
+        for fft_length in (32, 64):
+            spectrum = kmath.stft(x, 32, 8, fft_length, window=None)
+            outputs.append(
+                kmath.istft(spectrum, 32, 8, fft_length, window=None)[:, :128]
+            )
+        self.assertAllClose(outputs[0], outputs[1], atol=1e-4, rtol=1e-4)
+
+    @parameterized.parameters(
         [
             (32, 8, 32, "hann", True),
             (8, 8, 16, "hann", True),

@@ -232,7 +232,13 @@ def stft(
             return win_array
 
     else:
-        win = None
+        # No windowing is the same as a window of ones of `sequence_length`.
+        win_array = tf.pad(
+            tf.ones((sequence_length,), dtype=x.dtype), [[l_pad, r_pad]]
+        )
+
+        def win(frame_step, dtype):
+            return win_array
 
     result = tf.signal.stft(
         x,
