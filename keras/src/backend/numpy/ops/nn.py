@@ -1508,9 +1508,13 @@ def dot_product_attention(
     if num_query_heads != num_kv_heads:
         if num_query_heads % num_kv_heads != 0:
             raise ValueError(
-                "`dot_product_attention` requires the number of query heads "
-                "to be a multiple of the number of key/value heads. "
-                f"Received: query.shape={query.shape}, key.shape={key.shape}."
+                "In `dot_product_attention`, the number of query heads must "
+                "be a multiple of the number of key/value heads "
+                "(grouped-query attention). Received query heads: "
+                f"{num_query_heads} (from query shape {query.shape}) and "
+                f"key/value heads: {num_kv_heads} (from key shape "
+                f"{key.shape}). Expected "
+                "`num_query_heads % num_kv_heads == 0`."
             )
         repeats = num_query_heads // num_kv_heads
         key = np.repeat(key, repeats, axis=2)

@@ -4436,8 +4436,14 @@ class DotProductAttentionGQATest(testing.TestCase):
     def test_gqa_invalid_head_count(self):
         query = np.ones((1, 3, 5, 4), "float32")
         key = np.ones((1, 3, 2, 4), "float32")
-        with self.assertRaises(Exception):
-            knn.dot_product_attention(query, key, key)
+        if backend.backend() == "numpy":
+            with self.assertRaisesRegex(
+                ValueError, "multiple of the number of key/value heads"
+            ):
+                knn.dot_product_attention(query, key, key)
+        else:
+            with self.assertRaises(Exception):
+                knn.dot_product_attention(query, key, key)
 
 
 @pytest.mark.no_pytest_xdist
