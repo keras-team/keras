@@ -795,8 +795,9 @@ def _is_integer(a):
 
 
 def _nearest_indices_and_weights(coordinate):
+    # Round half up like NumPy, JAX and SciPy, not half to even.
     coordinate = (
-        coordinate if _is_integer(coordinate) else torch.round(coordinate)
+        coordinate if _is_integer(coordinate) else torch.floor(coordinate + 0.5)
     )
     index = coordinate.to(torch.int32)
     return [(index, 1)]
