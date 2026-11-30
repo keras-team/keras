@@ -190,12 +190,12 @@ def shuffle(x, axis=0, seed=None):
     # Draw one permutation of the axis so that whole slices stay together.
     # Do not use generator during symbolic execution.
     if get_device() == "meta":
-        perm = torch.rand(x.shape[axis], device=get_device()).argsort()
+        perm = torch.randperm(x.shape[axis], device=get_device())
     else:
         generator = torch_seed_generator(seed)
-        perm = torch.rand(
+        perm = torch.randperm(
             x.shape[axis], generator=generator, device=get_device()
-        ).argsort()
+        )
     return x.index_select(axis, perm)
 
 
