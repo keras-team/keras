@@ -1730,7 +1730,7 @@ def _stack_inputs(xs, ndim):
         xs = [convert_to_tensor(x) for x in xs]
     out = []
     for x in xs:
-        rank = len(x.shape)
+        rank = x.shape.rank
         if rank == 0:
             x = tf.reshape(x, (1,) * ndim)
         elif rank == 1 and ndim == 2:
@@ -1741,7 +1741,7 @@ def _stack_inputs(xs, ndim):
 
 def hstack(xs):
     xs = _stack_inputs(xs, 1)
-    if len(xs[0].shape) == 1:
+    if xs[0].shape.rank == 1:
         return tf.concat(xs, axis=0)
     return tf.concat(xs, axis=1)
 
@@ -4068,8 +4068,8 @@ def column_stack(xs):
     if len(dtype_set) > 1:
         dtype = dtypes.result_type(*dtype_set)
         xs = [tf.cast(x, dtype) for x in xs]
-    xs = [tf.reshape(x, (1, 1)) if len(x.shape) == 0 else x for x in xs]
-    xs = [tf.expand_dims(x, axis=-1) if len(x.shape) == 1 else x for x in xs]
+    xs = [tf.reshape(x, (1, 1)) if x.shape.rank == 0 else x for x in xs]
+    xs = [tf.expand_dims(x, axis=-1) if x.shape.rank == 1 else x for x in xs]
     return tf.concat(xs, axis=1)
 
 
