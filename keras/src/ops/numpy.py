@@ -486,7 +486,8 @@ def _angle(x):
         dtype = dtypes.result_type(dtype, float)
     x = backend.ops.cast(x, dtype)
     x_angle = backend.ops.numpy.multiply(
-        backend.ops.cast(backend.ops.numpy.signbit(x), dtype), python_math.pi
+        backend.ops.cast(backend.ops.numpy.signbit(x), dtype),
+        backend.ops.numpy.full((), python_math.pi, dtype=dtype),
     )
     return backend.ops.numpy.where(backend.ops.numpy.isnan(x), x, x_angle)
 
