@@ -935,6 +935,8 @@ def _nan_first_index(x, y, axis):
     # NumPy, JAX and PyTorch treat NaN as the extreme value in `argmax` and
     # `argmin` and return the index of the first NaN, but TensorFlow ignores
     # it.
+    if axis is None:
+        axis = 0
     is_nan = tf.math.is_nan(x)
     first_nan = tf.argmax(
         tf.cast(is_nan, "int32"), axis=axis, output_type="int32"
@@ -1022,11 +1024,11 @@ def argsort(x, axis=-1):
     x = tf.where(is_nan, tf.constant(np.inf, x.dtype), x)
     order = tf.argsort(x, axis=axis, stable=True)
     nan_flags = tf.cast(
-        tf.experimental.numpy.take_along_axis(is_nan, order, axis=axis),
+        take_along_axis(is_nan, order, axis=axis),
         "int32",
     )
     nan_order = tf.argsort(nan_flags, axis=axis, stable=True)
-    return tf.experimental.numpy.take_along_axis(order, nan_order, axis=axis)
+    return take_along_axis(order, nan_order, axis=axis)
 
 
 def array(x, dtype=None):

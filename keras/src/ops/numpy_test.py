@@ -5536,11 +5536,18 @@ class NumpyTwoInputOpsCorrectnessTest(testing.TestCase):
 
 class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
     @parameterized.named_parameters(
-        named_product(dtype=["float32", "float16", "bfloat16"])
+        named_product(
+            dtype=["float32", "float16", "bfloat16"],
+            axis=[0, 1, -1, None],
+            op=["sort", "argsort", "argmax", "argmin"],
+            keepdims=[False, True],
+        )
     )
-    def test_sort_and_arg_ops_with_nan(self, dtype):
+    def test_sort_and_arg_ops_with_nan(self, dtype, axis, op, keepdims):
         if dtype == "bfloat16" and backend.backend() == "numpy":
             self.skipTest("NumPy doesn't order NaN of bfloat16 correctly.")
+        if keepdims and op in ("sort", "argsort"):
+            self.skipTest("`keepdims` only applies to `argmax` and `argmin`.")
         x = np.array(
             [
                 [1.0, np.nan, 3.0, np.inf, np.nan],
@@ -5551,14 +5558,11 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
         # NumPy has no bfloat16, and the values are exact in float16.
         expected = x.astype("float16")
         x = knp.array(x, dtype=dtype)
-        for axis in (0, 1, -1, None):
-            for op in ("sort", "argsort", "argmax", "argmin"):
-                with self.subTest(op=op, axis=axis):
-                    self.assertAllClose(
-                        ops.cast(getattr(knp, op)(x, axis=axis), "float32"),
-                        getattr(np, op)(expected, axis=axis).astype("float32"),
-                    )
-        self.assertAllClose(knp.argmax(x, axis=1, keepdims=True), [[1], [0]])
+        kwargs = {"keepdims": keepdims} if op in ("argmax", "argmin") else {}
+        self.assertAllClose(
+            ops.cast(getattr(knp, op)(x, axis=axis, **kwargs), "float32"),
+            getattr(np, op)(expected, axis=axis, **kwargs).astype("float32"),
+        )
 
     @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
     def test_array_split(self, backend_agnostic_ops):
