@@ -1501,6 +1501,21 @@ def dot_product_attention(
     if bias is not None:
         bias = convert_to_tensor(bias, dtype=compute_dtype)
 
+    # Grouped-query attention: repeat the key and value heads to match the
+    # number of query heads.
+    num_query_heads = query.shape[2]
+    num_kv_heads = key.shape[2]
+    if num_query_heads != num_kv_heads:
+        if num_query_heads % num_kv_heads != 0:
+            raise ValueError(
+                "`dot_product_attention` requires the number of query heads "
+                "to be a multiple of the number of key/value heads. "
+                f"Received: query.shape={query.shape}, key.shape={key.shape}."
+            )
+        repeats = num_query_heads // num_kv_heads
+        key = np.repeat(key, repeats, axis=2)
+        value = np.repeat(value, repeats, axis=2)
+
     _, _, _, H = key.shape
     scale = (1.0 / np.sqrt(H)) if scale is None else scale
     return _dot_product_attention_xla(
