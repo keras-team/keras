@@ -787,12 +787,14 @@ def concatenate(xs, axis=0):
 def conjugate(x):
     if not isinstance(x, torch.Tensor):
         x = torch.from_numpy(x)  # needed for complex type conversion
+    x = convert_to_tensor(x)
     return torch.conj(x).resolve_conj()
 
 
 def conj(x):
     if not isinstance(x, torch.Tensor):
         x = torch.from_numpy(x)  # needed for complex type conversion
+    x = convert_to_tensor(x)
     return torch.conj(x).resolve_conj()
 
 
@@ -1079,7 +1081,7 @@ def full(shape, fill_value, dtype=None):
 
 
 def full_like(x, fill_value, dtype=None):
-    dtype = dtype or x.dtype
+    dtype = dtype or dtypes.canonicalize_dtype(x.dtype)
     return full(shape=x.shape, fill_value=fill_value, dtype=dtype)
 
 
@@ -1937,6 +1939,7 @@ def unravel_index(indices, shape):
 def real(x):
     if not isinstance(x, torch.Tensor):
         x = torch.from_numpy(x)  # needed for complex type conversion
+    x = convert_to_tensor(x)
     return torch.real(x)
 
 

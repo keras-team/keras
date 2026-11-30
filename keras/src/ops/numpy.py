@@ -3889,7 +3889,7 @@ class GetItem(Operation):
     def call(self, x, key):
         if isinstance(key, list):
             key = tuple(key)
-        return x[key]
+        return backend.ops.convert_to_tensor(x)[key]
 
     def compute_output_spec(self, x, key):
         remaining_shape = list(x.shape)
@@ -3963,7 +3963,7 @@ def get_item(x, key):
     """Return `x[key]`."""
     if any_symbolic_tensors((x,)):
         return GetItem().symbolic_call(x, key)
-    return x[key]
+    return backend.ops.convert_to_tensor(x)[key]
 
 
 class Geomspace(Operation):

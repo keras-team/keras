@@ -624,6 +624,7 @@ def _adaptive_pool3d_impl(inputs, output_size, mode, data_format):
 
 
 def adaptive_average_pool(inputs, output_size, data_format=None):
+    inputs = convert_to_tensor(inputs)
     data_format = standardize_data_format(data_format)
     dims = inputs.ndim - 2
     if dims == 1:
@@ -642,6 +643,7 @@ def adaptive_average_pool(inputs, output_size, data_format=None):
 
 
 def adaptive_max_pool(inputs, output_size, data_format=None):
+    inputs = convert_to_tensor(inputs)
     data_format = standardize_data_format(data_format)
     dims = inputs.ndim - 2
     if dims == 1:
@@ -914,8 +916,8 @@ def multi_hot(x, num_classes, axis=-1, dtype=None, sparse=False):
 
 
 def categorical_crossentropy(target, output, from_logits=False, axis=-1):
-    target = np.array(target)
-    output = np.array(output)
+    target = convert_to_tensor(target)
+    output = convert_to_tensor(output)
 
     if target.shape != output.shape:
         raise ValueError(
@@ -941,7 +943,7 @@ def categorical_crossentropy(target, output, from_logits=False, axis=-1):
 
 def sparse_categorical_crossentropy(target, output, from_logits=False, axis=-1):
     target = np.array(target, dtype="int32")
-    output = np.array(output)
+    output = convert_to_tensor(output)
     if len(target.shape) == len(output.shape) and target.shape[-1] == 1:
         target = np.squeeze(target, axis=-1)
 
@@ -968,8 +970,8 @@ def sparse_categorical_crossentropy(target, output, from_logits=False, axis=-1):
 
 
 def binary_crossentropy(target, output, from_logits=False):
-    target = np.array(target)
-    output = np.array(output)
+    target = convert_to_tensor(target)
+    output = convert_to_tensor(output)
     if not is_float_dtype(output.dtype):
         output = cast(output, config.floatx())
     target = cast(target, output.dtype)
@@ -996,6 +998,7 @@ def moments(x, axes, keepdims=False, synchronized=False):
         raise NotImplementedError(
             "Argument synchronized=True is not supported with NumPy."
         )
+    x = convert_to_tensor(x)
     axes = tuple(axes) if isinstance(axes, list) else axes
     # The dynamic range of float16 is too limited for statistics. As a
     # workaround, we simply perform the operations on float32 and convert back
@@ -1026,6 +1029,9 @@ def moments(x, axes, keepdims=False, synchronized=False):
 def batch_normalization(
     x, mean, variance, axis, offset=None, scale=None, epsilon=1e-3
 ):
+    x = convert_to_tensor(x)
+    mean = convert_to_tensor(mean)
+    variance = convert_to_tensor(variance)
     shape = [1] * len(x.shape)
     shape[axis] = mean.shape[0]
     mean = np.reshape(mean, shape)
@@ -1033,12 +1039,12 @@ def batch_normalization(
 
     inv = 1.0 / np.sqrt(variance + epsilon)
     if scale is not None:
-        scale = np.reshape(scale, shape)
+        scale = np.reshape(convert_to_tensor(scale), shape)
         inv = inv * scale
 
     res = -mean * inv
     if offset is not None:
-        offset = np.reshape(offset, shape)
+        offset = np.reshape(convert_to_tensor(offset), shape)
         res = res + offset
 
     return x * inv + res
@@ -1399,6 +1405,8 @@ def ctc_decode(
 
 
 def psnr(x1, x2, max_val):
+    x1 = convert_to_tensor(x1)
+    x2 = convert_to_tensor(x2)
     if x1.shape != x2.shape:
         raise ValueError(
             f"Input shapes {x1.shape} and {x2.shape} must "
@@ -1522,6 +1530,7 @@ def unfold(input, kernel_size, dilation=1, padding=0, stride=1):
     Returns:
         3-D tensor, shape (N, C*kH*kW, L)
     """
+    input = convert_to_tensor(input)
 
     def _pair(x):
         return (x, x) if isinstance(x, int) else x
@@ -1576,6 +1585,7 @@ def fold(x, output_size, kernel_size, dilation=1, padding=0, stride=1):
     Returns:
         4-D tensor, shape (N, C, oH, oW)
     """
+    x = convert_to_tensor(x)
 
     def _pair(val):
         return (val, val) if isinstance(val, int) else val
@@ -1634,6 +1644,7 @@ def depth_to_space(x, block_size, data_format="channels_last"):
         for channels_last or (N, C/block_size**2, H*block_size, W*block_size)
         for channels_first.
     """
+    x = convert_to_tensor(x)
     if data_format == "channels_last":
         # NHWC format
         n, h, w, c = x.shape
@@ -1673,6 +1684,7 @@ def space_to_depth(x, block_size, data_format="channels_last"):
         for channels_last or (N, C*block_size**2, H/block_size, W/block_size)
         for channels_first.
     """
+    x = convert_to_tensor(x)
     if data_format == "channels_last":
         # NHWC format
         n, h, w, c = x.shape
