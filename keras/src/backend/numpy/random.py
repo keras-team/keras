@@ -24,7 +24,15 @@ def uniform(shape, minval=0.0, maxval=1.0, dtype=None, seed=None):
     dtype = dtype or floatx()
     seed = draw_seed(seed)
     rng = np.random.default_rng(seed)
-    return rng.uniform(size=shape, low=minval, high=maxval).astype(dtype)
+    output = rng.uniform(size=shape, low=minval, high=maxval).astype(dtype)
+    # Casting to a lower precision can round a value just below `maxval` up to
+    # `maxval`, but `maxval` is excluded. Clamp to the largest value below it.
+    max_value = np.nextafter(
+        np.array(maxval, dtype=dtype), np.array(-np.inf, dtype=dtype)
+    )
+    return np.minimum(
+        output, np.maximum(max_value, np.array(minval, dtype=dtype))
+    )
 
 
 def categorical(logits, num_samples, dtype="int64", seed=None):
