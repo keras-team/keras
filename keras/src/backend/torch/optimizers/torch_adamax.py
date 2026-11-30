@@ -39,14 +39,14 @@ class Adamax(
         torch._foreach_mul_(u_list, self.beta_2)
         torch._foreach_maximum_(u_list, torch._foreach_abs(grads))
 
+        # Fold the bias correction into the step size. Multiplying it into the
+        # denominator underflows to zero in half precision when `u` is zero.
+        alpha = lr / (1 - beta_1_power)
         torch._foreach_add_(
             variables,
             torch._foreach_div(
-                torch._foreach_mul(m_list, lr),
-                torch._foreach_mul(
-                    torch._foreach_add(u_list, self.epsilon),
-                    1 - beta_1_power,
-                ),
+                torch._foreach_mul(m_list, alpha),
+                torch._foreach_add(u_list, self.epsilon),
             ),
             alpha=-1,
         )
