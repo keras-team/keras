@@ -4385,10 +4385,6 @@ class NNOpsBehaviorTest(testing.TestCase):
             knn.space_to_depth(x, block_size=-1)
 
 
-@pytest.mark.skipif(
-    config.backend() == "numpy",
-    reason="Key/Value broadcasting is not supported on the numpy backend.",
-)
 class DotProductAttentionGQATest(testing.TestCase):
     def test_gqa_broadcasting(self):
         batch_size = 2
