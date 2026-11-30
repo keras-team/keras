@@ -22,9 +22,6 @@ class ArrayLike:
         return np.array(self.values, dtype=dtype)
 
 
-@pytest.mark.skipif(
-    config.backend() == "numpy", reason="Broken with NumPy backend."
-)
 class HashingTest(testing.TestCase):
     def test_config(self):
         layer = layers.Hashing(
@@ -32,6 +29,13 @@ class HashingTest(testing.TestCase):
             output_mode="int",
         )
         self.run_class_serialization_test(layer)
+
+    def test_numpy_string_array_input(self):
+        layer = layers.Hashing(num_bins=3)
+        inp = np.array([["A"], ["B"], ["C"], ["D"], ["E"]])
+        output = layer(inp)
+        self.assertTrue(backend.ops.is_tensor(output))
+        self.assertAllClose(output, np.array([[1], [0], [1], [1], [2]]))
 
     def test_correctness(self):
         layer = layers.Hashing(num_bins=3)
