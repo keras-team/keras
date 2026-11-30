@@ -333,7 +333,7 @@ def resize(
     # `F.interpolate` uses the cubic convolution coefficient -0.75 for
     # `bicubic`, while the other backends use the Keys kernel (-0.5). Resize
     # with the kernel implemented here so that all backends agree.
-    if interpolation == "bicubic" or interpolation in LANCZOS_INTERPOLATIONS:
+    if interpolation in ("bicubic",) + LANCZOS_INTERPOLATIONS:
         shape = images.shape
         height, width = shape[-2], shape[-1]
         target_height, target_width = size
