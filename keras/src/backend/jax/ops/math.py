@@ -286,7 +286,7 @@ def istft(
     )[-1]
 
     # scale
-    x = x / win.sum() if window is not None else x / sequence_stride
+    x = x / win.sum()
 
     start = 0 if center is False else fft_length // 2
     if length is not None:

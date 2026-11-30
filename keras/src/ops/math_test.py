@@ -79,6 +79,9 @@ def _istft(
 
     expected_output_len = fft_length + sequence_stride * (x.shape[-2] - 1)
 
+    if window is None:
+        # No windowing is the same as a window of ones.
+        window = np.ones((sequence_length,))
     if window is not None:
         if isinstance(window, str):
             win = np.array(
@@ -1034,7 +1037,13 @@ class MathOpsCorrectnessTest(testing.TestCase):
             outputs.append(
                 kmath.istft(spectrum, 32, 8, fft_length, window=None)[:, :128]
             )
-        self.assertAllClose(outputs[0], outputs[1], atol=1e-4, rtol=1e-4)
+        # Compare away from the edges, where the frames only partly overlap.
+        self.assertAllClose(
+            outputs[0][:, 8:-8], outputs[1][:, 8:-8], atol=1e-4, rtol=1e-4
+        )
+        self.assertAllClose(
+            outputs[0][:, 8:-8], x[:, 8:-8], atol=1e-4, rtol=1e-4
+        )
 
     @parameterized.parameters(
         [

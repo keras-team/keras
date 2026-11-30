@@ -286,11 +286,14 @@ def istft(
                 f"Received: window shape={win_array.shape}"
             )
         win_array = tf.pad(win_array, [[l_pad, r_pad]])
-        win = tf.signal.inverse_stft_window_fn(
-            sequence_stride, lambda frame_step, dtype: win_array
-        )
     else:
-        win = None
+        # No windowing is the same as a window of ones of `sequence_length`.
+        win_array = tf.pad(
+            tf.ones((sequence_length,), dtype=dtype), [[l_pad, r_pad]]
+        )
+    win = tf.signal.inverse_stft_window_fn(
+        sequence_stride, lambda frame_step, dtype: win_array
+    )
 
     x = tf.signal.inverse_stft(
         complex_input,
