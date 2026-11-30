@@ -1,5 +1,7 @@
 """Utilities for distribution strategy with JAX backend."""
 
+import math
+
 import jax
 import numpy as np
 
@@ -126,7 +128,7 @@ def _replicate_if_indivisible(layout, batch):
             continue
         if not isinstance(axes, (tuple, list)):
             axes = (axes,)
-        num_shards = int(np.prod([layout.mesh.shape[axis] for axis in axes]))
+        num_shards = math.prod(layout.mesh.shape[axis] for axis in axes)
         if shape[dim] % num_shards != 0:
             return jax.sharding.NamedSharding(
                 layout.mesh, jax.sharding.PartitionSpec()
