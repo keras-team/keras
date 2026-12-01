@@ -75,14 +75,14 @@ def manage_venv_installs(whl_path):
         pkg for name, (pkg, _) in BACKEND_REQ.items() if name != backend_name
     ]
     install_setup = [
+        # Install `.whl` package. Pluggable backends need it first.
+        f"pip install {whl_path}",
         # Installs the backend's package and common requirements
         f"pip install {backend_extra_url}{backend_pkg}",
         "pip install -r requirements-common.txt",
         "pip install pytest",
         # Ensure other backends are uninstalled
         "pip uninstall -y " + " ".join(other_backends),
-        # Install `.whl` package
-        f"pip install {whl_path}",
     ]
     # Install flax for JAX when NNX is enabled
     if backend.backend() == "jax" and config.is_nnx_enabled():
