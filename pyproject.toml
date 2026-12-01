@@ -40,6 +40,8 @@ dependencies = [
 # Remote file access (e.g. saving to / loading from `gs://`) without
 # TensorFlow.
 gcs = ["etils[epath-gcs]"]
+openvino = ["keras-openvino~=3.16.0"]
+mlx = ["keras-mlx~=3.16.0"]
 
 [project.urls]
 Home = "https://keras.io/"
