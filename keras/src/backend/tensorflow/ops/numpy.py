@@ -1209,7 +1209,9 @@ def clip(x, x_min, x_max):
     dtype = standardize_dtype(x.dtype)
     if dtype == "bool":
         x = tf.cast(x, "int32")
-    return tf.clip_by_value(x, x_min, x_max)
+    # `tf.clip_by_value` returns `x_min` when `x_min > x_max`, whereas NumPy,
+    # JAX and PyTorch return `x_max`.
+    return tf.minimum(tf.maximum(x, x_min), x_max)
 
 
 def concatenate(xs, axis=0):
