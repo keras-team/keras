@@ -1,3 +1,7 @@
+import json
+import os
+import subprocess
+import sys
 import warnings
 
 import pytest
@@ -86,3 +90,47 @@ class X64ModeTest(testing.TestCase):
         finally:
             jax.config.update(flag, previous)
             config.set_x64_mode("off")
+
+
+class IntxTest(testing.TestCase):
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(config.set_intx, config.intx())
+
+    def test_default(self):
+        self.assertEqual(config.intx(), "int32")
+
+    def test_set_intx(self):
+        config.set_intx("int64")
+        self.assertEqual(config.intx(), "int64")
+
+    def test_unknown_value_raises(self):
+        with self.assertRaisesRegex(ValueError, "Unknown `intx` value"):
+            config.set_intx("int16")
+
+    @pytest.mark.skipif(not X64_SUPPORTED, reason="Unsupported backend.")
+    def test_keras_json(self):
+        keras_home = self.get_temp_dir()
+        with open(os.path.join(keras_home, "keras.json"), "w") as f:
+            json.dump(
+                {
+                    "backend": config.backend(),
+                    "intx": "int64",
+                    "x64_mode": "explicit_x64",
+                },
+                f,
+            )
+        env = {**os.environ, "KERAS_HOME": keras_home}
+        env.pop("KERAS_X64_MODE", None)  # It takes precedence over the file.
+        code = (
+            "from keras.src.backend import config; "
+            "print(config.intx(), config.x64_mode())"
+        )
+        output = subprocess.run(
+            [sys.executable, "-c", code],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        self.assertEqual(output.split()[-2:], ["int64", "explicit_x64"])
