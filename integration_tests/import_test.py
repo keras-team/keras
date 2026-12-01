@@ -92,8 +92,10 @@ def manage_venv_installs(whl_path):
 
 def run_keras_flow():
     test_script = [
-        # Runs the example script
-        "python -m pytest integration_tests/basic_full_flow.py",
+        # Runs the example script against the installed package. `-I` and
+        # `--import-mode=importlib` keep the checkout off `sys.path`.
+        "python -I -m pytest --import-mode=importlib "
+        "integration_tests/basic_full_flow.py",
     ]
     run_commands_venv(test_script)
 
