@@ -400,16 +400,19 @@ def _adaptive_average_pool1d(inputs, output_size, data_format="channels_first"):
         padding="VALID",
         data_format="NWC",
     )
-    big_pool_l = tf.nn.pool(
-        inputs,
-        window_shape=(big_l,),
-        pooling_type="AVG",
-        strides=(1,),
-        padding="VALID",
-        data_format="NWC",
-    )
-
-    combined_l = tf.concat([small_pool_l, big_pool_l], axis=1)
+    if big_l <= l_static:
+        big_pool_l = tf.nn.pool(
+            inputs,
+            window_shape=(big_l,),
+            pooling_type="AVG",
+            strides=(1,),
+            padding="VALID",
+            data_format="NWC",
+        )
+        combined_l = tf.concat([small_pool_l, big_pool_l], axis=1)
+    else:
+        # The big window never fits, and no output uses it.
+        combined_l = small_pool_l
     pooled_l = tf.gather(combined_l, gather_l, axis=1)
 
     if data_format == "channels_first":
@@ -443,16 +446,19 @@ def _adaptive_max_pool1d(inputs, output_size, data_format="channels_first"):
         padding="VALID",
         data_format="NWC",
     )
-    big_pool_l = tf.nn.pool(
-        inputs,
-        window_shape=(big_l,),
-        pooling_type="MAX",
-        strides=(1,),
-        padding="VALID",
-        data_format="NWC",
-    )
-
-    combined_l = tf.concat([small_pool_l, big_pool_l], axis=1)
+    if big_l <= l_static:
+        big_pool_l = tf.nn.pool(
+            inputs,
+            window_shape=(big_l,),
+            pooling_type="MAX",
+            strides=(1,),
+            padding="VALID",
+            data_format="NWC",
+        )
+        combined_l = tf.concat([small_pool_l, big_pool_l], axis=1)
+    else:
+        # The big window never fits, and no output uses it.
+        combined_l = small_pool_l
     pooled_l = tf.gather(combined_l, gather_l, axis=1)
 
     if data_format == "channels_first":
@@ -492,16 +498,19 @@ def _adaptive_average_pool2d(inputs, output_size, data_format="channels_first"):
         padding="VALID",
         data_format="NHWC",
     )
-    big_pool_h = tf.nn.pool(
-        inputs,
-        window_shape=(big_h, 1),
-        pooling_type="AVG",
-        strides=(1, 1),
-        padding="VALID",
-        data_format="NHWC",
-    )
-
-    combined_h = tf.concat([small_pool_h, big_pool_h], axis=1)
+    if big_h <= h_static:
+        big_pool_h = tf.nn.pool(
+            inputs,
+            window_shape=(big_h, 1),
+            pooling_type="AVG",
+            strides=(1, 1),
+            padding="VALID",
+            data_format="NHWC",
+        )
+        combined_h = tf.concat([small_pool_h, big_pool_h], axis=1)
+    else:
+        # The big window never fits, and no output uses it.
+        combined_h = small_pool_h
     pooled_h = tf.gather(combined_h, gather_h, axis=1)
 
     small_pool_w = tf.nn.pool(
@@ -512,16 +521,19 @@ def _adaptive_average_pool2d(inputs, output_size, data_format="channels_first"):
         padding="VALID",
         data_format="NHWC",
     )
-    big_pool_w = tf.nn.pool(
-        pooled_h,
-        window_shape=(1, big_w),
-        pooling_type="AVG",
-        strides=(1, 1),
-        padding="VALID",
-        data_format="NHWC",
-    )
-
-    combined_w = tf.concat([small_pool_w, big_pool_w], axis=2)
+    if big_w <= w_static:
+        big_pool_w = tf.nn.pool(
+            pooled_h,
+            window_shape=(1, big_w),
+            pooling_type="AVG",
+            strides=(1, 1),
+            padding="VALID",
+            data_format="NHWC",
+        )
+        combined_w = tf.concat([small_pool_w, big_pool_w], axis=2)
+    else:
+        # The big window never fits, and no output uses it.
+        combined_w = small_pool_w
     pooled_w = tf.gather(combined_w, gather_w, axis=2)
 
     if data_format == "channels_first":
@@ -563,16 +575,19 @@ def _adaptive_max_pool2d(inputs, output_size, data_format="channels_first"):
         padding="VALID",
         data_format="NHWC",
     )
-    big_pool_h = tf.nn.pool(
-        inputs,
-        window_shape=(big_h, 1),
-        pooling_type="MAX",
-        strides=(1, 1),
-        padding="VALID",
-        data_format="NHWC",
-    )
-
-    combined_h = tf.concat([small_pool_h, big_pool_h], axis=1)
+    if big_h <= h_static:
+        big_pool_h = tf.nn.pool(
+            inputs,
+            window_shape=(big_h, 1),
+            pooling_type="MAX",
+            strides=(1, 1),
+            padding="VALID",
+            data_format="NHWC",
+        )
+        combined_h = tf.concat([small_pool_h, big_pool_h], axis=1)
+    else:
+        # The big window never fits, and no output uses it.
+        combined_h = small_pool_h
     pooled_h = tf.gather(combined_h, gather_h, axis=1)
 
     small_pool_w = tf.nn.pool(
@@ -583,16 +598,19 @@ def _adaptive_max_pool2d(inputs, output_size, data_format="channels_first"):
         padding="VALID",
         data_format="NHWC",
     )
-    big_pool_w = tf.nn.pool(
-        pooled_h,
-        window_shape=(1, big_w),
-        pooling_type="MAX",
-        strides=(1, 1),
-        padding="VALID",
-        data_format="NHWC",
-    )
-
-    combined_w = tf.concat([small_pool_w, big_pool_w], axis=2)
+    if big_w <= w_static:
+        big_pool_w = tf.nn.pool(
+            pooled_h,
+            window_shape=(1, big_w),
+            pooling_type="MAX",
+            strides=(1, 1),
+            padding="VALID",
+            data_format="NHWC",
+        )
+        combined_w = tf.concat([small_pool_w, big_pool_w], axis=2)
+    else:
+        # The big window never fits, and no output uses it.
+        combined_w = small_pool_w
     pooled_w = tf.gather(combined_w, gather_w, axis=2)
 
     if data_format == "channels_first":
@@ -636,16 +654,19 @@ def _adaptive_average_pool3d(inputs, output_size, data_format="channels_first"):
         padding="VALID",
         data_format="NDHWC",
     )
-    big_pool_d = tf.nn.pool(
-        inputs,
-        window_shape=(big_d, 1, 1),
-        pooling_type="AVG",
-        strides=(1, 1, 1),
-        padding="VALID",
-        data_format="NDHWC",
-    )
-
-    combined_d = tf.concat([small_pool_d, big_pool_d], axis=1)
+    if big_d <= d_static:
+        big_pool_d = tf.nn.pool(
+            inputs,
+            window_shape=(big_d, 1, 1),
+            pooling_type="AVG",
+            strides=(1, 1, 1),
+            padding="VALID",
+            data_format="NDHWC",
+        )
+        combined_d = tf.concat([small_pool_d, big_pool_d], axis=1)
+    else:
+        # The big window never fits, and no output uses it.
+        combined_d = small_pool_d
     pooled_d = tf.gather(combined_d, gather_d, axis=1)
 
     small_pool_h = tf.nn.pool(
@@ -656,16 +677,19 @@ def _adaptive_average_pool3d(inputs, output_size, data_format="channels_first"):
         padding="VALID",
         data_format="NDHWC",
     )
-    big_pool_h = tf.nn.pool(
-        pooled_d,
-        window_shape=(1, big_h, 1),
-        pooling_type="AVG",
-        strides=(1, 1, 1),
-        padding="VALID",
-        data_format="NDHWC",
-    )
-
-    combined_h = tf.concat([small_pool_h, big_pool_h], axis=2)
+    if big_h <= h_static:
+        big_pool_h = tf.nn.pool(
+            pooled_d,
+            window_shape=(1, big_h, 1),
+            pooling_type="AVG",
+            strides=(1, 1, 1),
+            padding="VALID",
+            data_format="NDHWC",
+        )
+        combined_h = tf.concat([small_pool_h, big_pool_h], axis=2)
+    else:
+        # The big window never fits, and no output uses it.
+        combined_h = small_pool_h
     pooled_h = tf.gather(combined_h, gather_h, axis=2)
 
     small_pool_w = tf.nn.pool(
@@ -676,16 +700,19 @@ def _adaptive_average_pool3d(inputs, output_size, data_format="channels_first"):
         padding="VALID",
         data_format="NDHWC",
     )
-    big_pool_w = tf.nn.pool(
-        pooled_h,
-        window_shape=(1, 1, big_w),
-        pooling_type="AVG",
-        strides=(1, 1, 1),
-        padding="VALID",
-        data_format="NDHWC",
-    )
-
-    combined_w = tf.concat([small_pool_w, big_pool_w], axis=3)
+    if big_w <= w_static:
+        big_pool_w = tf.nn.pool(
+            pooled_h,
+            window_shape=(1, 1, big_w),
+            pooling_type="AVG",
+            strides=(1, 1, 1),
+            padding="VALID",
+            data_format="NDHWC",
+        )
+        combined_w = tf.concat([small_pool_w, big_pool_w], axis=3)
+    else:
+        # The big window never fits, and no output uses it.
+        combined_w = small_pool_w
     pooled_w = tf.gather(combined_w, gather_w, axis=3)
 
     if data_format == "channels_first":
@@ -730,16 +757,19 @@ def _adaptive_max_pool3d(inputs, output_size, data_format="channels_first"):
         padding="VALID",
         data_format="NDHWC",
     )
-    big_pool_d = tf.nn.pool(
-        inputs,
-        window_shape=(big_d, 1, 1),
-        pooling_type="MAX",
-        strides=(1, 1, 1),
-        padding="VALID",
-        data_format="NDHWC",
-    )
-
-    combined_d = tf.concat([small_pool_d, big_pool_d], axis=1)
+    if big_d <= d_static:
+        big_pool_d = tf.nn.pool(
+            inputs,
+            window_shape=(big_d, 1, 1),
+            pooling_type="MAX",
+            strides=(1, 1, 1),
+            padding="VALID",
+            data_format="NDHWC",
+        )
+        combined_d = tf.concat([small_pool_d, big_pool_d], axis=1)
+    else:
+        # The big window never fits, and no output uses it.
+        combined_d = small_pool_d
     pooled_d = tf.gather(combined_d, gather_d, axis=1)
 
     small_pool_h = tf.nn.pool(
@@ -750,16 +780,19 @@ def _adaptive_max_pool3d(inputs, output_size, data_format="channels_first"):
         padding="VALID",
         data_format="NDHWC",
     )
-    big_pool_h = tf.nn.pool(
-        pooled_d,
-        window_shape=(1, big_h, 1),
-        pooling_type="MAX",
-        strides=(1, 1, 1),
-        padding="VALID",
-        data_format="NDHWC",
-    )
-
-    combined_h = tf.concat([small_pool_h, big_pool_h], axis=2)
+    if big_h <= h_static:
+        big_pool_h = tf.nn.pool(
+            pooled_d,
+            window_shape=(1, big_h, 1),
+            pooling_type="MAX",
+            strides=(1, 1, 1),
+            padding="VALID",
+            data_format="NDHWC",
+        )
+        combined_h = tf.concat([small_pool_h, big_pool_h], axis=2)
+    else:
+        # The big window never fits, and no output uses it.
+        combined_h = small_pool_h
     pooled_h = tf.gather(combined_h, gather_h, axis=2)
 
     small_pool_w = tf.nn.pool(
@@ -770,16 +803,19 @@ def _adaptive_max_pool3d(inputs, output_size, data_format="channels_first"):
         padding="VALID",
         data_format="NDHWC",
     )
-    big_pool_w = tf.nn.pool(
-        pooled_h,
-        window_shape=(1, 1, big_w),
-        pooling_type="MAX",
-        strides=(1, 1, 1),
-        padding="VALID",
-        data_format="NDHWC",
-    )
-
-    combined_w = tf.concat([small_pool_w, big_pool_w], axis=3)
+    if big_w <= w_static:
+        big_pool_w = tf.nn.pool(
+            pooled_h,
+            window_shape=(1, 1, big_w),
+            pooling_type="MAX",
+            strides=(1, 1, 1),
+            padding="VALID",
+            data_format="NDHWC",
+        )
+        combined_w = tf.concat([small_pool_w, big_pool_w], axis=3)
+    else:
+        # The big window never fits, and no output uses it.
+        combined_w = small_pool_w
     pooled_w = tf.gather(combined_w, gather_w, axis=3)
 
     if data_format == "channels_first":

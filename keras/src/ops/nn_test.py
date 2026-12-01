@@ -1892,6 +1892,17 @@ class NNOpsCorrectnessTest(testing.TestCase):
         )
         self.assertEqual(y_cf.shape, (2, 3, 32, 32))
 
+    def test_adaptive_pool_output_size_one(self):
+        # Regression test: used to crash the process on the TF backend.
+        rng = np.random.RandomState(0)
+        for shape in [(2, 7, 3), (2, 7, 5, 3), (2, 7, 5, 4, 3)]:
+            x = rng.rand(*shape).astype("float32")
+            axes = tuple(range(1, len(shape) - 1))
+            out = knn.adaptive_max_pool(x, 1, data_format="channels_last")
+            self.assertAllClose(out, x.max(axis=axes, keepdims=True))
+            out = knn.adaptive_average_pool(x, 1, data_format="channels_last")
+            self.assertAllClose(out, x.mean(axis=axes, keepdims=True))
+
     def test_adaptive_average_pool(self):
         x = np.ones((2, 64, 64, 3), dtype="float32")
         y = knn.adaptive_average_pool(
