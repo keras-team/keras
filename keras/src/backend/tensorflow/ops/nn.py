@@ -1889,7 +1889,6 @@ def dot_product_attention(
         num_query_heads is not None
         and num_kv_heads is not None
         and num_query_heads > num_kv_heads
-        and num_kv_heads > 1
     ):
         groups = num_query_heads // num_kv_heads
         key = tf.repeat(key, repeats=groups, axis=2)

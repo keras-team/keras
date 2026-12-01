@@ -4414,6 +4414,22 @@ class DotProductAttentionGQATest(testing.TestCase):
             output.shape, (batch_size, q_len, num_q_heads, head_dim)
         )
 
+    def test_mqa_single_kv_head(self):
+        rng = np.random.RandomState(0)
+        query = rng.rand(1, 6, 4, 4).astype("float32")
+        key = rng.rand(1, 6, 1, 4).astype("float32")
+        value = rng.rand(1, 6, 1, 4).astype("float32")
+
+        output = knn.dot_product_attention(query, key, value, is_causal=True)
+        expected = knn.dot_product_attention(
+            query,
+            np.repeat(key, 4, axis=2),
+            np.repeat(value, 4, axis=2),
+            is_causal=True,
+        )
+        self.assertEqual(output.shape, (1, 6, 4, 4))
+        self.assertAllClose(output, expected)
+
 
 @pytest.mark.no_pytest_xdist
 class TorchNNDistributedTest(TorchDistributedTestMixin, testing.TestCase):
