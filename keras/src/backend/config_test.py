@@ -89,14 +89,11 @@ class X64ModeTest(testing.TestCase):
 
 
 class IntxTest(testing.TestCase):
-    def setUp(self):
-        super().setUp()
-        self.addCleanup(config.set_intx, config.intx())
-
     def test_default(self):
         self.assertEqual(config.intx(), "int32")
 
     def test_set_intx(self):
+        self.addCleanup(config.set_intx, config.intx())
         config.set_intx("int64")
         self.assertEqual(config.intx(), "int64")
 
