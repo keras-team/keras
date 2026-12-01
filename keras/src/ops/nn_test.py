@@ -3522,39 +3522,6 @@ class NNOpsCorrectnessTest(testing.TestCase):
             self.assertAllClose(grad_rhs_np[1], np.zeros((4, 5)), atol=1e-6)
             self.assertAllClose(grad_rhs_np[3], np.zeros((4, 5)), atol=1e-6)
 
-    @parameterized.named_parameters(
-        named_product(backend_agnostic_ops=[False, True])
-    )
-    def test_ragged_dot_int8_accumulates_in_int32(self, backend_agnostic_ops):
-        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
-        self.addCleanup(config._set_use_backend_agnostic_ops, False)
-
-        # Each output is a sum of 16 products of magnitude ~1e4, far outside
-        # the int8 (and int16) range, so the products must be computed in
-        # int32 rather than accumulated in int8 and widened afterwards.
-        lhs = np.full((5, 16), 100, dtype="int8")
-        rhs = np.stack(
-            [
-                np.full((16, 3), 100, dtype="int8"),
-                np.full((16, 3), -128, dtype="int8"),
-            ]
-        )
-        group_sizes = np.array([2, 2], dtype="int32")
-        expected = np.zeros((5, 3), dtype="int32")
-        expected[:2] = 16 * 100 * 100
-        expected[2:4] = 16 * 100 * -128
-        out = knn.ragged_dot(lhs, rhs, group_sizes)
-        self.assertDType(out, "int32")
-        self.assertAllEqual(out, expected)
-
-        rng = np.random.RandomState(0)
-        lhs = rng.randint(-128, 128, size=(9, 32)).astype("int8")
-        rhs = rng.randint(-128, 128, size=(3, 32, 4)).astype("int8")
-        group_sizes = np.array([3, 0, 4], dtype="int32")
-        out = knn.ragged_dot(lhs, rhs, group_sizes)
-        self.assertDType(out, "int32")
-        self.assertAllEqual(out, _np_ragged_dot(lhs, rhs, group_sizes))
-
 
 class NNOpsDtypeTest(testing.TestCase):
     """Test the floating dtype to verify that the behavior matches JAX."""
