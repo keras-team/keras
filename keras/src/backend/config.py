@@ -7,6 +7,9 @@ from keras.src.api_export import keras_export
 # The type of float to use throughout a session.
 _FLOATX = "float32"
 
+# The type of integer that ops return when not given a dtype.
+_INTX = "int32"
+
 # Epsilon fuzz factor used throughout the codebase.
 _EPSILON = 1e-7
 
@@ -141,6 +144,56 @@ def set_floatx(value):
             f"Expected one of {accepted_dtypes}"
         )
     _FLOATX = str(value)
+
+
+@keras_export("keras.config.intx")
+def intx():
+    """Returns the default integer dtype, as a string.
+
+    Ops that return integers without being given a dtype use it, for example
+    for the indices from `argmax` or the sum of `int8` values.
+
+    Returns:
+        String, `"int32"` (the default) or `"int64"`.
+
+    Example:
+
+    >>> keras.config.intx()
+    'int32'
+
+    """
+    return _INTX
+
+
+@keras_export("keras.config.set_intx")
+def set_intx(value):
+    """Sets the default integer dtype.
+
+    It can also be set with the `"intx"` field of `~/.keras/keras.json`. On
+    the JAX backend, `"int64"` needs
+    `keras.config.set_x64_mode("explicit_x64")`: in `"off"`, JAX computes in
+    32 bits.
+
+    Args:
+        value: String; `"int32"` or `"int64"`.
+
+    Example:
+
+    >>> keras.config.set_intx("int64")
+    >>> keras.config.intx()
+    'int64'
+    >>> # Set it back to int32
+    >>> keras.config.set_intx("int32")
+
+    Raises:
+        ValueError: In case of invalid value.
+    """
+    global _INTX
+    if value not in ("int32", "int64"):
+        raise ValueError(
+            f"Unknown `intx` value: {value!r}. Expected 'int32' or 'int64'."
+        )
+    _INTX = value
 
 
 @keras_export("keras.config.x64_mode")
@@ -470,6 +523,7 @@ def keras_home():
 
 # Attempt to read Keras config file.
 _config_path = os.path.expanduser(os.path.join(_KERAS_DIR, "keras.json"))
+_x64_mode_config = None
 if os.path.exists(_config_path):
     try:
         with open(_config_path) as f:
@@ -499,12 +553,14 @@ if os.path.exists(_config_path):
             f"Received: image_data_format={_image_data_format}"
         )
     _nnx_enabled_config = _config.get("nnx_enabled", _NNX_ENABLED)
-    _x64_mode_config = _config.get("x64_mode", _X64_MODE)
+    # Applied with `set_x64_mode` at the end of this file, once the backend
+    # is known.
+    _x64_mode_config = _config.get("x64_mode")
 
     # Apply basic configs that don't cause circular import
     set_floatx(_floatx)
+    set_intx(_config.get("intx", intx()))
     _NNX_ENABLED = _nnx_enabled_config
-    _X64_MODE = _x64_mode_config
     set_epsilon(_epsilon)
     set_image_data_format(_image_data_format)
     _BACKEND = _backend
@@ -644,12 +700,11 @@ if "KERAS_NNX_ENABLED" in os.environ:
 
 set_nnx_enabled(_NNX_ENABLED)
 
-if os.environ.get("KERAS_X64_MODE"):
-    _X64_MODE = os.environ["KERAS_X64_MODE"]
-if _X64_MODE is None:
-    _X64_MODE = "explicit_x64" if backend() == "tensorflow" else "off"
+_x64_mode = os.environ.get("KERAS_X64_MODE") or _x64_mode_config
+if _x64_mode is None:
+    _x64_mode = "explicit_x64" if backend() == "tensorflow" else "off"
 
-set_x64_mode(_X64_MODE)  # Validates the configured mode and syncs JAX.
+set_x64_mode(_x64_mode)  # Validates the configured mode and syncs JAX.
 
 if "KERAS_USE_BACKEND_AGNOSTIC_OPS" in os.environ:
     env_val = os.environ["KERAS_USE_BACKEND_AGNOSTIC_OPS"].lower()

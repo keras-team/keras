@@ -144,8 +144,10 @@ def bincount(x, weights=None, minlength=0, sparse=False):
 
             bincounts = list(map(bincount_fn, zip(x, weights)))
 
-        return jnp.stack(bincounts)
-    return jnp.bincount(x, weights=weights, minlength=minlength)
+        counts = jnp.stack(bincounts)
+    else:
+        counts = jnp.bincount(x, weights=weights, minlength=minlength)
+    return counts if weights is not None else cast(counts, config.intx())
 
 
 def _one_row_int8_einsum_subscripts(subscripts, x1, x2):
@@ -500,7 +502,7 @@ def argmax(x, axis=None, keepdims=False):
     x = convert_to_tensor(x)
     dtype = standardize_dtype(x.dtype)
     if "float" not in dtype or x.ndim == 0 or not _uses_cpu(x):
-        return jnp.argmax(x, axis=axis, keepdims=keepdims)
+        return cast(jnp.argmax(x, axis=axis, keepdims=keepdims), config.intx())
 
     # Fix the flush-to-zero (FTZ) issue based on this issue:
     # https://github.com/jax-ml/jax/issues/24280
@@ -508,14 +510,14 @@ def argmax(x, axis=None, keepdims=False):
     x = cast(x, dtype)
     is_negative_zero = (x == 0.0) & jnp.signbit(x)
     x = jnp.where(is_negative_zero, -jnp.finfo(x.dtype).tiny, x)
-    return jnp.argmax(x, axis=axis, keepdims=keepdims)
+    return cast(jnp.argmax(x, axis=axis, keepdims=keepdims), config.intx())
 
 
 def argmin(x, axis=None, keepdims=False):
     x = convert_to_tensor(x)
     dtype = standardize_dtype(x.dtype)
     if "float" not in dtype or x.ndim == 0 or not _uses_cpu(x):
-        return jnp.argmin(x, axis=axis, keepdims=keepdims)
+        return cast(jnp.argmin(x, axis=axis, keepdims=keepdims), config.intx())
 
     # Fix the flush-to-zero (FTZ) issue based on this issue:
     # https://github.com/jax-ml/jax/issues/24280
@@ -523,14 +525,14 @@ def argmin(x, axis=None, keepdims=False):
     x = cast(x, dtype)
     is_negative_zero = (x == 0.0) & jnp.signbit(x)
     x = jnp.where(is_negative_zero, -jnp.finfo(x.dtype).tiny, x)
-    return jnp.argmin(x, axis=axis, keepdims=keepdims)
+    return cast(jnp.argmin(x, axis=axis, keepdims=keepdims), config.intx())
 
 
 def argsort(x, axis=-1):
     x = convert_to_tensor(x)
     if x.ndim == 0:
-        return jnp.argsort(x, axis=None)
-    return jnp.argsort(x, axis=axis)
+        return cast(jnp.argsort(x, axis=None), config.intx())
+    return cast(jnp.argsort(x, axis=axis), config.intx())
 
 
 def array(x, dtype=None):
@@ -701,7 +703,7 @@ def cosh(x):
 
 
 def count_nonzero(x, axis=None):
-    return cast(jnp.count_nonzero(x, axis=axis), "int32")
+    return cast(jnp.count_nonzero(x, axis=axis), config.intx())
 
 
 def cross(x1, x2, axisa=-1, axisb=-1, axisc=-1, axis=None):
@@ -755,11 +757,15 @@ def cross(x1, x2, axisa=-1, axisb=-1, axisc=-1, axis=None):
 
 def cumprod(x, axis=None, dtype=None):
     x = convert_to_tensor(x)
+    if dtype is None and standardize_dtype(x.dtype) == "bool":
+        dtype = config.intx()
     return jnp.cumprod(x, axis=axis, dtype=dtype)
 
 
 def cumsum(x, axis=None, dtype=None):
     x = convert_to_tensor(x)
+    if dtype is None and standardize_dtype(x.dtype) == "bool":
+        dtype = config.intx()
     return jnp.cumsum(x, axis=axis, dtype=dtype)
 
 
@@ -1200,21 +1206,25 @@ def moveaxis(x, source, destination):
 
 def nanargmax(x, axis=None, keepdims=False):
     x = convert_to_tensor(x)
-    return jnp.nanargmax(x, axis=axis, keepdims=keepdims)
+    return cast(jnp.nanargmax(x, axis=axis, keepdims=keepdims), config.intx())
 
 
 def nanargmin(x, axis=None, keepdims=False):
     x = convert_to_tensor(x)
-    return jnp.nanargmin(x, axis=axis, keepdims=keepdims)
+    return cast(jnp.nanargmin(x, axis=axis, keepdims=keepdims), config.intx())
 
 
 def nancumsum(x, axis=None, dtype=None):
     x = convert_to_tensor(x)
+    if dtype is None and standardize_dtype(x.dtype) == "bool":
+        dtype = config.intx()
     return jnp.nancumsum(x, axis=axis, dtype=dtype)
 
 
 def nancumprod(x, axis=None, dtype=None):
     x = convert_to_tensor(x)
+    if dtype is None and standardize_dtype(x.dtype) == "bool":
+        dtype = config.intx()
     return jnp.nancumprod(x, axis=axis, dtype=dtype)
 
 
@@ -1249,7 +1259,8 @@ def nanpercentile(x, q, axis=None, method="linear", keepdims=False):
 
 def nanprod(x, axis=None, keepdims=False):
     x = convert_to_tensor(x)
-    return jnp.nanprod(x, axis=axis, keepdims=keepdims)
+    dtype = dtypes.accumulator_dtype(x.dtype)
+    return jnp.nanprod(x, axis=axis, keepdims=keepdims, dtype=dtype)
 
 
 def nanquantile(x, q, axis=None, method="linear", keepdims=False):
@@ -1267,7 +1278,8 @@ def nanstd(x, axis=None, keepdims=False):
 
 def nansum(x, axis=None, keepdims=False):
     x = convert_to_tensor(x)
-    return jnp.nansum(x, axis=axis, keepdims=keepdims)
+    dtype = dtypes.accumulator_dtype(x.dtype)
+    return jnp.nansum(x, axis=axis, keepdims=keepdims, dtype=dtype)
 
 
 def nanvar(x, axis=None, keepdims=False):
@@ -1286,7 +1298,7 @@ def ndim(x):
 
 
 def nonzero(x):
-    return jnp.nonzero(x)
+    return tuple(cast(indices, config.intx()) for indices in jnp.nonzero(x))
 
 
 def not_equal(x1, x2):
@@ -1330,6 +1342,7 @@ def percentile(x, q, axis=None, method="linear", keepdims=False):
 
 def prod(x, axis=None, keepdims=False, dtype=None):
     x = convert_to_tensor(x)
+    dtype = dtype or dtypes.accumulator_dtype(x.dtype)
     return jnp.prod(x, axis=axis, keepdims=keepdims, dtype=dtype)
 
 
@@ -1542,7 +1555,8 @@ def tile(x, repeats):
 
 def trace(x, offset=0, axis1=0, axis2=1):
     x = convert_to_tensor(x)
-    return jnp.trace(x, offset=offset, axis1=axis1, axis2=axis2)
+    dtype = dtypes.accumulator_dtype(x.dtype)
+    return jnp.trace(x, offset=offset, axis1=axis1, axis2=axis2, dtype=dtype)
 
 
 def tri(N, M=None, k=0, dtype=None):
@@ -1760,7 +1774,8 @@ def sum(x, axis=None, keepdims=False):
                 broadcast_dimensions=broadcast_dimensions,
             )
         return output
-    return jnp.sum(x, axis=axis, keepdims=keepdims)
+    dtype = dtypes.accumulator_dtype(x.dtype)
+    return jnp.sum(x, axis=axis, keepdims=keepdims, dtype=dtype)
 
 
 def eye(N, M=None, k=0, dtype=None):
@@ -1828,7 +1843,7 @@ def unique(
     size=None,
     fill_value=None,
 ):
-    return jnp.unique(
+    output = jnp.unique(
         x,
         return_index=return_index,
         return_inverse=return_inverse,
@@ -1839,6 +1854,9 @@ def unique(
         sorted=sorted,
         fill_value=fill_value,
     )
+    if return_index or return_inverse or return_counts:
+        output = (output[0], *(cast(i, config.intx()) for i in output[1:]))
+    return output
 
 
 def dsplit(x, indices_or_sections):
