@@ -5564,6 +5564,23 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
             getattr(np, op)(expected, axis=axis, **kwargs).astype("float32"),
         )
 
+    def test_unique_with_nan(self):
+        # NaN is sorted last and each NaN is kept, as in NumPy-like backends.
+        x = np.array([3.0, np.nan, 1.0, np.nan, 2.0, 1.0], dtype="float32")
+        values, index, inverse, counts = knp.unique(
+            x, return_index=True, return_inverse=True, return_counts=True
+        )
+        self.assertAllClose(values, [1.0, 2.0, 3.0, np.nan, np.nan])
+        self.assertAllClose(index, [2, 4, 0, 1, 3])
+        self.assertAllClose(inverse, [2, 3, 0, 4, 1, 0])
+        self.assertAllClose(counts, [2, 1, 1, 1, 1])
+
+        # Along an axis.
+        x = np.array([[1.0, np.nan], [0.0, 1.0], [1.0, np.nan]], "float32")
+        self.assertAllClose(
+            knp.unique(x, axis=0), [[0.0, 1.0], [1.0, np.nan], [1.0, np.nan]]
+        )
+
     @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
     def test_array_split(self, backend_agnostic_ops):
         config._set_use_backend_agnostic_ops(backend_agnostic_ops)

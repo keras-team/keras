@@ -787,6 +787,18 @@ class MathOpsCorrectnessTest(testing.TestCase):
         self.assertEqual(values.shape, (500,))
         self.assertEqual(indices.shape, (500,))
 
+    def test_top_k_with_nan(self):
+        # NaN ranks above every value, including `inf`.
+        x = np.array([np.inf, 3.0, np.nan, 1.0, np.nan, 2.0], dtype="float32")
+        values, indices = kmath.top_k(x, k=4)
+        self.assertAllClose(values, [np.nan, np.nan, np.inf, 3.0])
+        self.assertAllClose(indices, [2, 4, 0, 1])
+
+        x = np.array([[1.0, np.nan, 3.0], [np.nan, 2.0, 5.0]], dtype="float32")
+        values, indices = kmath.top_k(x, k=2)
+        self.assertAllClose(values, [[np.nan, 3.0], [np.nan, 5.0]])
+        self.assertAllClose(indices, [[1, 2], [0, 2]])
+
     def test_in_top_k(self):
         targets = np.array([1, 0, 2])
         predictions = np.array(

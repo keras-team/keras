@@ -1004,6 +1004,23 @@ def argmin(x, axis=None, keepdims=False):
     return y
 
 
+def _argsort_nan_last(x, axis=-1):
+    # `tf.argsort` doesn't order NaN. Sort stably by value, then stably move
+    # the NaN to the end, as NumPy, JAX and PyTorch do.
+    x = convert_to_tensor(x)
+    if "float" not in standardize_dtype(x.dtype):
+        return tf.argsort(x, axis=axis, stable=True)
+    is_nan = tf.math.is_nan(x)
+    x = tf.where(is_nan, tf.constant(np.inf, x.dtype), x)
+    order = tf.argsort(x, axis=axis, stable=True)
+    nan_flags = tf.cast(
+        take_along_axis(is_nan, order, axis=axis),
+        "int32",
+    )
+    nan_order = tf.argsort(nan_flags, axis=axis, stable=True)
+    return take_along_axis(order, nan_order, axis=axis)
+
+
 def argsort(x, axis=-1):
     x = convert_to_tensor(x)
     if standardize_dtype(x.dtype) == "bool":
@@ -1018,17 +1035,7 @@ def argsort(x, axis=-1):
         axis = 0
     if "float" not in standardize_dtype(x.dtype):
         return tf.argsort(x, axis=axis)
-    # `tf.argsort` doesn't order NaN. Sort stably by value, then stably move
-    # the NaN to the end, as NumPy, JAX and PyTorch do.
-    is_nan = tf.math.is_nan(x)
-    x = tf.where(is_nan, tf.constant(np.inf, x.dtype), x)
-    order = tf.argsort(x, axis=axis, stable=True)
-    nan_flags = tf.cast(
-        take_along_axis(is_nan, order, axis=axis),
-        "int32",
-    )
-    nan_order = tf.argsort(nan_flags, axis=axis, stable=True)
-    return take_along_axis(order, nan_order, axis=axis)
+    return _argsort_nan_last(x, axis=axis)
 
 
 def array(x, dtype=None):
@@ -3996,7 +4003,7 @@ def unique(
     if sorted:
         num_unique = tf.shape(y)[axis]
         if is_flatten or y.shape.rank == 1:
-            sort_order = tf.argsort(y)
+            sort_order = _argsort_nan_last(y)
         else:
             # Multi-D lexicographical sort
             perm = list(range(y.shape.rank))
@@ -4009,7 +4016,7 @@ def unique(
 
             def body(i, current_indices):
                 col = tf.gather(y_2d[:, i], current_indices)
-                perm_sort = tf.argsort(col, stable=True)
+                perm_sort = _argsort_nan_last(col)
                 return i - 1, tf.gather(current_indices, perm_sort)
 
             def cond(i, current_indices):
