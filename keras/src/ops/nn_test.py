@@ -1679,6 +1679,26 @@ class NNOpsCorrectnessTest(testing.TestCase):
             [-0.63212055, 0.0, 1.0, 2.0, 3.0],
         )
 
+    def test_conv_ops_with_empty_batch(self):
+        x = np.zeros((0, 6, 6, 3), dtype="float32")
+        out = knn.conv(x, np.zeros((2, 2, 3, 4), dtype="float32"))
+        self.assertEqual(tuple(out.shape), (0, 5, 5, 4))
+        out = knn.conv(
+            x,
+            np.zeros((2, 2, 3, 4), dtype="float32"),
+            strides=2,
+            padding="same",
+        )
+        self.assertEqual(tuple(out.shape), (0, 3, 3, 4))
+        out = knn.depthwise_conv(x, np.zeros((3, 3, 3, 2), dtype="float32"))
+        self.assertEqual(tuple(out.shape), (0, 4, 4, 6))
+        out = knn.separable_conv(
+            x,
+            np.zeros((3, 3, 3, 2), dtype="float32"),
+            np.zeros((1, 1, 6, 5), dtype="float32"),
+        )
+        self.assertEqual(tuple(out.shape), (0, 4, 4, 5))
+
     def test_glu(self):
         x = np.array([-1, 0, 1, 2, 3, 4], dtype=np.float32)
         self.assertAllClose(

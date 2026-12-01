@@ -925,6 +925,8 @@ def conv(
     else:
         channels = inputs.shape[1]
     needs_xla = needs_xla or channels != kernel.shape[-2]
+    # The TF CPU kernel returns a wrongly shaped output for an empty batch.
+    needs_xla = needs_xla or _has_empty_batch(inputs)
     if needs_xla:
         return _conv_xla()
     else:
@@ -1086,6 +1088,27 @@ def _conv_stride_dilation_decomposition(
     return outputs
 
 
+def _has_empty_batch(inputs):
+    shape = inputs.shape
+    return shape.rank is not None and shape.rank > 0 and shape[0] == 0
+
+
+def _compile_for_empty_batch(fn):
+    # `tf.nn.depthwise_conv2d` and `tf.nn.separable_conv2d` return a wrongly
+    # shaped output for an empty batch on CPU. XLA computes it correctly.
+    @functools.wraps(fn)
+    def wrapper(inputs, *args, **kwargs):
+        inputs = convert_to_tensor(inputs)
+        if _has_empty_batch(inputs):
+            return tf.function(jit_compile=True)(
+                lambda: fn(inputs, *args, **kwargs)
+            )()
+        return fn(inputs, *args, **kwargs)
+
+    return wrapper
+
+
+@_compile_for_empty_batch
 def depthwise_conv(
     inputs,
     kernel,
@@ -1178,6 +1201,7 @@ def depthwise_conv(
     return outputs
 
 
+@_compile_for_empty_batch
 def separable_conv(
     inputs,
     depthwise_kernel,
