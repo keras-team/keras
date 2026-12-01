@@ -983,7 +983,14 @@ def binary_crossentropy(target, output, from_logits=False):
         )
 
     if from_logits:
-        output = sigmoid(output)
+        # Numerically stable form of the sigmoid cross-entropy. Applying the
+        # sigmoid and clipping saturates the loss for large logits.
+        bce = (
+            np.maximum(output, 0.0)
+            - output * target
+            + np.log1p(np.exp(-np.abs(output)))
+        )
+        return bce.astype(dtype)
 
     output = np.clip(output, config.epsilon(), 1.0 - config.epsilon())
     bce = target * np.log(output)
