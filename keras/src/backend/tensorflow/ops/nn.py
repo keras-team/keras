@@ -929,8 +929,9 @@ def conv(
     needs_xla = needs_xla or _has_empty_batch(inputs)
     if needs_xla:
         return _conv_xla()
-    else:
-        return _conv()
+    if _has_dynamic_batch(inputs):
+        return tf.cond(tf.equal(tf.shape(inputs)[0], 0), _conv_xla, _conv)
+    return _conv()
 
 
 def _needs_depthwise_stride_dilation_decomposition(strides, dilation_rate):
@@ -1093,16 +1094,31 @@ def _has_empty_batch(inputs):
     return shape.rank is not None and shape.rank > 0 and shape[0] == 0
 
 
+def _has_dynamic_batch(inputs):
+    shape = inputs.shape
+    return shape.rank is not None and shape.rank > 0 and shape[0] is None
+
+
 def _compile_for_empty_batch(fn):
     # `tf.nn.depthwise_conv2d` and `tf.nn.separable_conv2d` return a wrongly
     # shaped output for an empty batch on CPU. XLA computes it correctly.
     @functools.wraps(fn)
     def wrapper(inputs, *args, **kwargs):
         inputs = convert_to_tensor(inputs)
-        if _has_empty_batch(inputs):
+
+        def compiled():
             return tf.function(jit_compile=True)(
                 lambda: fn(inputs, *args, **kwargs)
             )()
+
+        if _has_empty_batch(inputs):
+            return compiled()
+        if _has_dynamic_batch(inputs):
+            return tf.cond(
+                tf.equal(tf.shape(inputs)[0], 0),
+                compiled,
+                lambda: fn(inputs, *args, **kwargs),
+            )
         return fn(inputs, *args, **kwargs)
 
     return wrapper

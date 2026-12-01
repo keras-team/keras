@@ -1699,6 +1699,37 @@ class NNOpsCorrectnessTest(testing.TestCase):
         )
         self.assertEqual(tuple(out.shape), (0, 4, 4, 5))
 
+    def test_conv_ops_with_empty_batch_dynamic(self):
+        if backend.backend() != "tensorflow":
+            self.skipTest("Dynamic batch test is TensorFlow-specific.")
+        import tensorflow as tf
+
+        kernel = np.zeros((2, 2, 3, 4), dtype="float32")
+        dw_kernel = np.zeros((3, 3, 3, 2), dtype="float32")
+        pw_kernel = np.zeros((1, 1, 6, 5), dtype="float32")
+        spec = [tf.TensorSpec((None, 6, 6, 3), tf.float32)]
+
+        @tf.function(input_signature=spec)
+        def run_conv(x):
+            return knn.conv(x, kernel)
+
+        @tf.function(input_signature=spec)
+        def run_depthwise(x):
+            return knn.depthwise_conv(x, dw_kernel)
+
+        @tf.function(input_signature=spec)
+        def run_separable(x):
+            return knn.separable_conv(x, dw_kernel, pw_kernel)
+
+        empty = tf.zeros((0, 6, 6, 3))
+        self.assertEqual(tuple(run_conv(empty).shape), (0, 5, 5, 4))
+        self.assertEqual(tuple(run_depthwise(empty).shape), (0, 4, 4, 6))
+        self.assertEqual(tuple(run_separable(empty).shape), (0, 4, 4, 5))
+        full = tf.ones((2, 6, 6, 3))
+        self.assertEqual(tuple(run_conv(full).shape), (2, 5, 5, 4))
+        self.assertEqual(tuple(run_depthwise(full).shape), (2, 4, 4, 6))
+        self.assertEqual(tuple(run_separable(full).shape), (2, 4, 4, 5))
+
     def test_glu(self):
         x = np.array([-1, 0, 1, 2, 3, 4], dtype=np.float32)
         self.assertAllClose(
