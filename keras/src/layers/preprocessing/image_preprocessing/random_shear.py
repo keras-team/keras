@@ -5,12 +5,6 @@ from keras.src.layers.preprocessing.image_preprocessing.base_image_preprocessing
 from keras.src.layers.preprocessing.image_preprocessing.base_image_preprocessing_layer import (  # noqa: E501
     base_image_preprocessing_transform_example,
 )
-from keras.src.layers.preprocessing.image_preprocessing.bounding_boxes.converters import (  # noqa: E501
-    clip_to_image_size,
-)
-from keras.src.layers.preprocessing.image_preprocessing.bounding_boxes.converters import (  # noqa: E501
-    convert_format,
-)
 from keras.src.random.seed_generator import SeedGenerator
 from keras.src.utils import backend_utils
 
@@ -224,23 +218,27 @@ class RandomShear(BaseImagePreprocessingLayer):
         return outputs
 
     def _get_shear_matrix(self, shear_factors):
-        num_shear_factors = self.backend.ops.shape(shear_factors)[0]
+        ops = self.backend.ops
+        if backend_utils.in_tf_graph() and self.backend.name != "tensorflow":
+            ops = backend_utils.DynamicBackend("tensorflow").ops
+        shear_factors = ops.convert_to_tensor(
+            shear_factors, dtype=self.compute_dtype
+        )
+        batch_size = ops.shape(shear_factors)[0]
+        ones = ops.numpy.ones((batch_size,))
+        zeros = ops.numpy.zeros((batch_size,))
 
-        # The shear matrix looks like:
-        # [[1   s_x  0]
-        #  [s_y  1   0]
-        #  [0    0   1]]
-
-        return self.backend.ops.numpy.stack(
+        # The image transform maps output pixels to input pixels.
+        return ops.numpy.stack(
             [
-                self.backend.ops.numpy.ones((num_shear_factors,)),
+                ones,
                 shear_factors[:, 0],
-                self.backend.ops.numpy.zeros((num_shear_factors,)),
+                zeros,
                 shear_factors[:, 1],
-                self.backend.ops.numpy.ones((num_shear_factors,)),
-                self.backend.ops.numpy.zeros((num_shear_factors,)),
-                self.backend.ops.numpy.zeros((num_shear_factors,)),
-                self.backend.ops.numpy.zeros((num_shear_factors,)),
+                ones,
+                zeros,
+                zeros,
+                zeros,
             ],
             axis=1,
         )
@@ -294,110 +292,18 @@ class RandomShear(BaseImagePreprocessingLayer):
         transformation,
         training=True,
     ):
-        def _get_height_width(transformation):
-            if self.data_format == "channels_first":
-                height_axis = -2
-                width_axis = -1
-            else:
-                height_axis = -3
-                width_axis = -2
-            input_height, input_width = (
-                transformation["input_shape"][height_axis],
-                transformation["input_shape"][width_axis],
-            )
-            return input_height, input_width
+        if not training:
+            return bounding_boxes
 
-        if training:
-            if backend_utils.in_tf_graph():
-                self.backend.set_backend("tensorflow")
-
-            input_height, input_width = _get_height_width(transformation)
-
-            bounding_boxes = convert_format(
-                bounding_boxes,
-                source=self.bounding_box_format,
-                target="rel_xyxy",
-                height=input_height,
-                width=input_width,
-                dtype=self.compute_dtype,
-            )
-
-            bounding_boxes = self._shear_bboxes(bounding_boxes, transformation)
-
-            bounding_boxes = clip_to_image_size(
-                bounding_boxes=bounding_boxes,
-                height=input_height,
-                width=input_width,
-                bounding_box_format="rel_xyxy",
-            )
-
-            bounding_boxes = convert_format(
-                bounding_boxes,
-                source="rel_xyxy",
-                target=self.bounding_box_format,
-                height=input_height,
-                width=input_width,
-                dtype=self.compute_dtype,
-            )
-
-            self.backend.reset()
-
-        return bounding_boxes
-
-    def _shear_bboxes(self, bounding_boxes, transformation):
-        shear_factor = self.backend.ops.cast(
-            transformation["shear_factor"], dtype=self.compute_dtype
-        )
-        shear_x_amount, shear_y_amount = self.backend.ops.numpy.split(
-            shear_factor, 2, axis=-1
+        shape = transformation["input_shape"]
+        height, width = (
+            shape[-2:] if self.data_format == "channels_first" else shape[-3:-1]
         )
 
-        x1, y1, x2, y2 = self.backend.ops.numpy.split(
-            bounding_boxes["boxes"], 4, axis=-1
+        matrix = self._get_shear_matrix(transformation["shear_factor"])
+        return self._transform_bounding_boxes_with_affine(
+            bounding_boxes, matrix, height, width, dtype=self.compute_dtype
         )
-        x1 = self.backend.ops.numpy.squeeze(x1, axis=-1)
-        y1 = self.backend.ops.numpy.squeeze(y1, axis=-1)
-        x2 = self.backend.ops.numpy.squeeze(x2, axis=-1)
-        y2 = self.backend.ops.numpy.squeeze(y2, axis=-1)
-
-        if shear_x_amount is not None:
-            x1_top = x1 - (shear_x_amount * y1)
-            x1_bottom = x1 - (shear_x_amount * y2)
-            x1 = self.backend.ops.numpy.where(
-                shear_x_amount < 0, x1_top, x1_bottom
-            )
-
-            x2_top = x2 - (shear_x_amount * y1)
-            x2_bottom = x2 - (shear_x_amount * y2)
-            x2 = self.backend.ops.numpy.where(
-                shear_x_amount < 0, x2_bottom, x2_top
-            )
-
-        if shear_y_amount is not None:
-            y1_left = y1 - (shear_y_amount * x1)
-            y1_right = y1 - (shear_y_amount * x2)
-            y1 = self.backend.ops.numpy.where(
-                shear_y_amount > 0, y1_right, y1_left
-            )
-
-            y2_left = y2 - (shear_y_amount * x1)
-            y2_right = y2 - (shear_y_amount * x2)
-            y2 = self.backend.ops.numpy.where(
-                shear_y_amount > 0, y2_left, y2_right
-            )
-
-        boxes = self.backend.ops.numpy.concatenate(
-            [
-                self.backend.ops.numpy.expand_dims(x1, axis=-1),
-                self.backend.ops.numpy.expand_dims(y1, axis=-1),
-                self.backend.ops.numpy.expand_dims(x2, axis=-1),
-                self.backend.ops.numpy.expand_dims(y2, axis=-1),
-            ],
-            axis=-1,
-        )
-        bounding_boxes["boxes"] = boxes
-
-        return bounding_boxes
 
     def get_config(self):
         base_config = super().get_config()
