@@ -480,16 +480,19 @@ def _angle(x):
     x = backend.ops.convert_to_tensor(x)
     dtype = standardize_dtype(x.dtype)
     if dtype in dtypes.COMPLEX_TYPES:
-        x_imag = backend.ops.numpy.imag(x)
-        x_real = backend.ops.numpy.real(x)
+        return backend.ops.numpy.arctan2(
+            backend.ops.numpy.imag(x), backend.ops.numpy.real(x)
+        )
+    if dtype == "int64":
+        dtype = config.floatx()
     else:
-        if dtype == "int64":
-            dtype = config.floatx()
-        else:
-            dtype = dtypes.result_type(dtype, float)
-        x_real = backend.ops.cast(x, dtype)
-        x_imag = backend.ops.numpy.zeros_like(x_real)
-    return backend.ops.numpy.arctan2(x_imag, x_real)
+        dtype = dtypes.result_type(dtype, float)
+    x = backend.ops.cast(x, dtype)
+    x_angle = backend.ops.numpy.multiply(
+        backend.ops.cast(backend.ops.numpy.signbit(x), dtype),
+        backend.ops.numpy.full((), python_math.pi, dtype=dtype),
+    )
+    return backend.ops.numpy.where(backend.ops.numpy.isnan(x), x, x_angle)
 
 
 class Any(Operation):
