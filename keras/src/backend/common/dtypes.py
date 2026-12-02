@@ -285,6 +285,22 @@ BIT64_TO_BIT32_DTYPE = {
 
 
 def _lattice_result_type(*args):
+    if len(args) == 2:
+        a0, a1 = args[0], args[1]
+        if a0 == a1 and isinstance(a0, str) and a0 in ALLOWED_DTYPES_SET:
+            return (
+                a0
+                if config.x64_mode() == "explicit_x64"
+                else BIT64_TO_BIT32_DTYPE.get(a0, a0)
+            )
+        d0, w0 = _dtype_and_weaktype(a0)
+        d1, w1 = _dtype_and_weaktype(a1)
+        if d0 == d1 and not (w0 and w1):
+            return (
+                d0
+                if config.x64_mode() == "explicit_x64"
+                else BIT64_TO_BIT32_DTYPE.get(d0, d0)
+            )
     dtypes, weak_types = zip(*(_dtype_and_weaktype(arg) for arg in args))
     if len(dtypes) == 1:
         out_dtype = dtypes[0]

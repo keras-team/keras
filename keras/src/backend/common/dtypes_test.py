@@ -98,6 +98,15 @@ class DtypesTest(test_case.TestCase):
     def test_result_type_empty_list(self):
         self.assertEqual(result_type(), "float32")
 
+    def test_result_type_two_arg_fast_path_x64_capping(self):
+        if backend.backend() != "tensorflow":
+            with x64_mode_scope("off"):
+                self.assertEqual(result_type("float64", "float64"), "float32")
+                self.assertEqual(result_type("int64", "int64"), "int32")
+        with x64_mode_scope("explicit_x64"):
+            self.assertEqual(result_type("float64", "float64"), "float64")
+            self.assertEqual(result_type("int64", "int64"), "int64")
+
     def test_respect_weak_type_for_bool(self):
         self.assertEqual(dtypes._respect_weak_type("bool", True), "bool")
 
