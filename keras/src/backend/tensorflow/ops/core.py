@@ -200,15 +200,16 @@ def shape(x):
             f"rank. Received: x={x} with unknown rank."
         )
     shape = x.shape.as_list()
-    dynamic = tf.shape(x)
-    for i in range(len(shape)):
-        if shape[i] is None:
-            try:
-                shape[i] = dynamic[i]
-            except:
-                # With RaggedTensors, accessing a ragged dimension will fail,
-                # we leave it as None.
-                pass
+    if None in shape:
+        dynamic = tf.shape(x)
+        for i in range(len(shape)):
+            if shape[i] is None:
+                try:
+                    shape[i] = dynamic[i]
+                except:
+                    # With RaggedTensors, accessing a ragged dimension will
+                    # fail, we leave it as None.
+                    pass
     return tuple(shape)
 
 
