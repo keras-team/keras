@@ -131,7 +131,8 @@ def build(root_path, is_nightly=False):
     finally:
         # A failure can leave us inside the build directory.
         os.chdir(root_path)
-        shutil.rmtree(build_directory_path)
+        if os.path.exists(build_directory_path):
+            shutil.rmtree(build_directory_path)
 
 
 def build_and_save_output(root_path, __version__):
