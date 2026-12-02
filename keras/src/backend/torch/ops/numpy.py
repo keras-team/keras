@@ -621,13 +621,11 @@ def bartlett(x):
 
 
 def hamming(x):
-    x = convert_to_tensor(x)
-    return torch.signal.windows.hamming(x)
+    return torch.signal.windows.hamming(int(x), device=get_device())
 
 
 def hanning(x):
-    x = convert_to_tensor(x)
-    return torch.signal.windows.hann(x)
+    return torch.signal.windows.hann(int(x), device=get_device())
 
 
 def heaviside(x1, x2):
@@ -731,8 +729,7 @@ def right_shift(x, y):
 
 
 def blackman(x):
-    x = convert_to_tensor(x)
-    return torch.signal.windows.blackman(x)
+    return torch.signal.windows.blackman(int(x), device=get_device())
 
 
 def broadcast_to(x, shape):
