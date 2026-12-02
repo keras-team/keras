@@ -48,6 +48,38 @@ def export_version_string(version, is_nightly=False):
         pyproj_str = pyproj_pth.read_text().replace(
             'name = "keras"', 'name = "keras-nightly"'
         )
+        # Point every `keras-*` extra, such as `mlx = ["keras-mlx~=3.16.0"]`,
+        # in `[project.optional-dependencies]` at its nightly package, with a
+        # `.dev0` specifier so that nightly versions satisfy it.
+        opt_match = re.search(
+            r"(?ms)^\[project\.optional-dependencies\][ \t]*(?:#[^\n]*)?\n"
+            r"(.*?)(?=^\[|\Z)",
+            pyproj_str,
+        )
+        if not opt_match:
+            raise ValueError(
+                "Could not find `[project.optional-dependencies]` for nightly"
+            )
+        opt_block, extra_subs = re.subn(
+            r'^([a-z0-9_-]+[ \t]*=[ \t]*\[[ \t]*)(["\'])'
+            r"(keras-[a-z0-9_-]+(?<!-nightly))"
+            r"(~=[0-9]+\.[0-9]+\.[0-9]+)(?:\.dev[0-9]+)?\2"
+            r"([ \t]*\][ \t]*(?:#.*)?)$",
+            r"\1\2\3-nightly\4.dev0\2\5",
+            opt_match.group(1),
+            flags=re.MULTILINE,
+        )
+        if extra_subs == 0 or re.search(
+            r'^[^#\n]*["\']keras-[a-z0-9_-]+(?<!-nightly)(?![a-z0-9_-])',
+            opt_block,
+            flags=re.MULTILINE,
+        ):
+            raise ValueError("Could not rewrite `keras-*` extras for nightly")
+        pyproj_str = (
+            pyproj_str[: opt_match.start(1)]
+            + opt_block
+            + pyproj_str[opt_match.end(1) :]
+        )
         pyproj_pth.write_text(pyproj_str)
 
     # Make sure to export the __version__ string
@@ -97,7 +129,9 @@ def build(root_path, is_nightly=False):
         version = export_version_string(__version__, is_nightly)
         return build_and_save_output(root_path, version)
     finally:
-        shutil.rmtree(build_directory)
+        # A failure can leave us inside the build directory.
+        os.chdir(root_path)
+        shutil.rmtree(build_directory_path)
 
 
 def build_and_save_output(root_path, __version__):
