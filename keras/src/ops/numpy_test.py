@@ -9534,6 +9534,18 @@ class SparseTest(testing.TestCase):
         self.assertAllClose(knp.divide(x, y), expected_result)
         self.assertAllClose(knp.Divide()(x, y), expected_result)
 
+    @pytest.mark.skipif(
+        backend.backend() != "jax", reason="Specific to JAX sparse formats."
+    )
+    def test_maximum_unsupported_sparse_formats(self):
+        import jax.experimental.sparse as jax_sparse
+
+        x = np.array([[1.0, 0.0], [0.0, 2.0]], dtype="float32")
+        x1 = jax_sparse.BCSR.fromdense(x)
+        x2 = jax_sparse.BCOO.fromdense(x)
+        with self.assertRaisesRegex(ValueError, "Unsupported sparse format"):
+            knp.maximum(x1, x2)
+
 
 class NumpyDtypeTest(testing.TestCase):
     """Test the dtype to verify that the behavior matches JAX."""
