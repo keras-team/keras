@@ -750,7 +750,7 @@ def imag(x):
 def i0(x):
     x = convert_to_tensor(x)
     x = x.astype(dtypes.promote_to_float_dtype(x.dtype))
-    return np.i0(x)
+    return np.i0(x).astype(x.dtype)
 
 
 def isclose(x1, x2, rtol=1e-5, atol=1e-8, equal_nan=False):
