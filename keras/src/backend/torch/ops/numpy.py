@@ -1458,7 +1458,21 @@ def median(x, axis=None, keepdims=False):
 
 def meshgrid(*x, indexing="xy"):
     x = [convert_to_tensor(sc_tensor) for sc_tensor in x]
-    return torch.meshgrid(x, indexing=indexing)
+    if len(set(xi.dtype for xi in x)) <= 1:
+        return torch.meshgrid(x, indexing=indexing)
+    # `torch.meshgrid` requires a single dtype. Expand each input onto its
+    # own axis instead, so that each output keeps the dtype of its input.
+    shape = [xi.numel() for xi in x]
+    axes = list(range(len(x)))
+    if indexing == "xy":
+        shape[0], shape[1] = shape[1], shape[0]
+        axes[0], axes[1] = axes[1], axes[0]
+    outputs = []
+    for xi, axis in zip(x, axes):
+        xi_shape = [1] * len(x)
+        xi_shape[axis] = -1
+        outputs.append(xi.reshape(xi_shape).expand(shape))
+    return tuple(outputs)
 
 
 def min(x, axis=None, keepdims=False, initial=None):
