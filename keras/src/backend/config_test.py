@@ -1,14 +1,23 @@
 import warnings
 
+import numpy as np
 import pytest
 from absl.testing import parameterized
 
+from keras.src import ops
 from keras.src import testing
+from keras.src import tree
 from keras.src.backend import config
+from keras.src.backend.common import KerasTensor
 from keras.src.backend.common import result_type
+from keras.src.backend.common import standardize_dtype
 from keras.src.testing.test_utils import x64_mode_scope
 
 X64_SUPPORTED = config.backend() in config._X64_BACKENDS
+FLOATS = np.array([[3.0, 1.0, 2.0], [0.0, 5.0, 4.0]], "float32")
+BOOLS = np.array([True, False, True])
+INT8S = np.array([[1, 2], [3, 4]], "int8")
+INT32S = np.array([1, 2, 2, 0], "int32")
 
 
 class X64ModeTest(testing.TestCase):
@@ -100,3 +109,48 @@ class IntxTest(testing.TestCase):
     def test_unknown_value_raises(self):
         with self.assertRaisesRegex(ValueError, "Unknown `intx` value"):
             config.set_intx("int16")
+
+    @parameterized.named_parameters(
+        ("argmax", ops.argmax, (FLOATS,), {}, ["int64"]),
+        ("argmin", ops.argmin, (FLOATS,), {}, ["int64"]),
+        ("argsort", ops.argsort, (FLOATS,), {}, ["int64"]),
+        ("bincount", ops.bincount, (INT32S,), {}, ["int64"]),
+        ("count_nonzero", ops.count_nonzero, (FLOATS,), {}, ["int64"]),
+        ("cumprod", ops.cumprod, (BOOLS,), {}, ["int64"]),
+        ("cumsum", ops.cumsum, (BOOLS,), {}, ["int64"]),
+        ("matrix_rank", ops.matrix_rank, (FLOATS[:, :2],), {}, ["int64"]),
+        ("nanargmax", ops.nanargmax, (FLOATS,), {}, ["int64"]),
+        ("nanargmin", ops.nanargmin, (FLOATS,), {}, ["int64"]),
+        ("nancumprod", ops.nancumprod, (BOOLS,), {}, ["int64"]),
+        ("nancumsum", ops.nancumsum, (BOOLS,), {}, ["int64"]),
+        ("nanprod", ops.nanprod, (INT8S,), {}, ["int64"]),
+        ("nansum", ops.nansum, (INT8S,), {}, ["int64"]),
+        # 1-D, because PyTorch returns the indices as one tensor.
+        ("nonzero", ops.nonzero, (FLOATS[0],), {}, ["int64"]),
+        ("prod", ops.prod, (INT8S,), {}, ["int64"]),
+        ("sum", ops.sum, (INT8S,), {}, ["int64"]),
+        ("trace", ops.trace, (INT8S,), {}, ["int64"]),
+        (
+            "unique",
+            ops.unique,
+            (INT32S,),
+            {
+                "return_index": True,
+                "return_inverse": True,
+                "return_counts": True,
+            },
+            ["int32", "int64", "int64", "int64"],
+        ),
+    )
+    @pytest.mark.skipif(not X64_SUPPORTED, reason="Unsupported backend.")
+    def test_ops_use_intx(self, op, args, kwargs, expected):
+        self.addCleanup(config.set_intx, config.intx())
+        config.set_intx("int64")
+        # JAX computes in 32 bits in `off`.
+        with x64_mode_scope("explicit_x64"):
+            eager = op(*args, **kwargs)
+            specs = [KerasTensor(x.shape, x.dtype) for x in args]
+            symbolic = op(*specs, **kwargs)
+        eager_dtypes = [standardize_dtype(x.dtype) for x in tree.flatten(eager)]
+        self.assertEqual(eager_dtypes, expected)
+        self.assertEqual([x.dtype for x in tree.flatten(symbolic)], expected)

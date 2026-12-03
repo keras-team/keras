@@ -407,3 +407,27 @@ def promote_to_float_dtype(dtype):
     if "int" in dtype or dtype == "bool":
         return config.floatx()
     return dtype
+
+
+def accumulator_dtype(dtype):
+    """Returns the dtype in which sums and products of `dtype` accumulate.
+
+    As in JAX, bool and integers narrower than `config.intx()` widen to it,
+    keeping their signedness. PyTorch has no wide unsigned kernels, so it
+    accumulates unsigned integers in the signed `config.intx()`. Other dtypes
+    are returned unchanged.
+
+    Args:
+        dtype: The dtype of the input.
+
+    Returns:
+        The dtype to accumulate in.
+    """
+    dtype = standardize_dtype(dtype)
+    if dtype in ("bool", "int8", "int16", "int32"):
+        return config.intx()
+    if dtype in ("uint8", "uint16", "uint32"):
+        if config.backend() == "torch":
+            return config.intx()
+        return f"u{config.intx()}"
+    return dtype
