@@ -8886,7 +8886,7 @@ def vdot(x1, x2):
 
 class Inner(Operation):
     def call(self, x1, x2):
-        return backend.ops.numpy.inner(x1, x2)
+        return _inner(x1, x2)
 
     def compute_output_spec(self, x1, x2):
         dtype = dtypes.result_type(
@@ -8939,7 +8939,19 @@ def inner(x1, x2):
     """
     if any_symbolic_tensors((x1, x2)):
         return Inner().symbolic_call(x1, x2)
-    return backend.ops.numpy.inner(x1, x2)
+    return _inner(x1, x2)
+
+
+def _inner(x1, x2):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "inner"
+    ):
+        return backend.ops.numpy.inner(x1, x2)
+    x1 = backend.ops.convert_to_tensor(x1)
+    x2 = backend.ops.convert_to_tensor(x2)
+    if len(x1.shape) == 0 or len(x2.shape) == 0:
+        return backend.ops.numpy.multiply(x1, x2)
+    return backend.ops.numpy.tensordot(x1, x2, axes=[[-1], [-1]])
 
 
 @keras_export(["keras.ops.vectorize", "keras.ops.numpy.vectorize"])

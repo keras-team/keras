@@ -5473,7 +5473,10 @@ class NumpyTwoInputOpsCorrectnessTest(testing.TestCase):
         x, y = np.array(2.0), np.array(3.0)
         self.assertAllClose(knp.vdot(x, y), np.vdot(x, y))
 
-    def test_inner(self):
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_inner(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = np.array([1.0, 2.0, 3.0])
         y = np.array([4.0, 5.0, 6.0])
         self.assertAllClose(knp.inner(x, y), np.inner(x, y))
@@ -13485,9 +13488,14 @@ class NumpyDtypeTest(testing.TestCase):
         self.assertEqual(knp.Vdot().symbolic_call(x1, x2).dtype, expected_dtype)
 
     @parameterized.named_parameters(
-        named_product(dtypes=itertools.combinations(ALL_DTYPES, 2))
+        named_product(
+            BACKEND_AGNOSTIC_OPS,
+            dtypes=itertools.combinations(ALL_DTYPES, 2),
+        )
     )
-    def test_inner(self, dtypes):
+    def test_inner(self, backend_agnostic_ops, dtypes):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         import jax.numpy as jnp
 
         dtype1, dtype2 = dtypes
