@@ -490,6 +490,93 @@ class GetFileTest(test_case.TestCase):
             ):
                 _ = file_utils.get_file(origin=origin, cache_dir=cache_dir)
 
+    def _make_origin_file(self, content="data"):
+        """Writes a source file and returns its `file://` origin URL."""
+        src_path = os.path.join(self.get_temp_dir(), "src.txt")
+        with open(src_path, "w") as f:
+            f.write(content)
+        return urllib.parse.urljoin(
+            "file://", urllib.request.pathname2url(os.path.abspath(src_path))
+        )
+
+    def _patch_tmp_fallback(self, fake_tmp):
+        """Redirects the `get_file` tmp fallback to `fake_tmp`."""
+        real_isdir = os.path.isdir
+
+        def fake_isdir(path):
+            return False if path == "/tmp" else real_isdir(path)
+
+        return (
+            patch("os.path.isdir", side_effect=fake_isdir),
+            patch("tempfile.gettempdir", return_value=fake_tmp),
+        )
+
+    def test_get_file_creates_missing_cache_dir(self):
+        """A `cache_dir` that doesn't exist yet is created and used."""
+        origin = self._make_origin_file()
+        cache_dir = os.path.join(self.get_temp_dir(), "downloads", "nested")
+        self.assertFalse(os.path.exists(cache_dir))
+
+        path = file_utils.get_file(
+            "f.txt", origin, cache_dir=cache_dir, cache_subdir=""
+        )
+
+        self.assertTrue(os.path.isdir(cache_dir))
+        self.assertEqual(
+            os.path.realpath(path),
+            os.path.realpath(os.path.join(cache_dir, "f.txt")),
+        )
+        with open(path) as f:
+            self.assertEqual(f.read(), "data")
+
+    def test_get_file_falls_back_when_cache_dir_cannot_be_created(self):
+        """A `cache_dir` that can't be created falls back to tmp."""
+        origin = self._make_origin_file()
+        cache_dir = os.path.join(self.get_temp_dir(), "uncreatable")
+        fake_tmp = os.path.join(self.get_temp_dir(), "tmp")
+        real_makedirs = os.makedirs
+
+        def fake_makedirs(name, *args, **kwargs):
+            if os.path.abspath(name) == os.path.abspath(cache_dir):
+                raise PermissionError(f"Permission denied: '{name}'")
+            return real_makedirs(name, *args, **kwargs)
+
+        isdir_patch, gettempdir_patch = self._patch_tmp_fallback(fake_tmp)
+        with (
+            patch("os.makedirs", side_effect=fake_makedirs),
+            isdir_patch,
+            gettempdir_patch,
+        ):
+            path = file_utils.get_file("f.txt", origin, cache_dir=cache_dir)
+
+        self.assertFalse(os.path.exists(cache_dir))
+        self.assertEqual(
+            path, os.path.join(fake_tmp, ".keras", "datasets", "f.txt")
+        )
+        with open(path) as f:
+            self.assertEqual(f.read(), "data")
+
+    def test_get_file_does_not_create_local_dir_for_remote_cache_dir(self):
+        """A remote `cache_dir` isn't created as a local folder."""
+        origin = self._make_origin_file()
+        work_dir = self.get_temp_dir()
+        fake_tmp = os.path.join(self.get_temp_dir(), "tmp")
+        cwd = os.getcwd()
+        isdir_patch, gettempdir_patch = self._patch_tmp_fallback(fake_tmp)
+        try:
+            os.chdir(work_dir)
+            with isdir_patch, gettempdir_patch:
+                path = file_utils.get_file(
+                    "f.txt", origin, cache_dir="gs://bucket/cache"
+                )
+        finally:
+            os.chdir(cwd)
+
+        self.assertEqual(os.listdir(work_dir), [])
+        self.assertEqual(
+            path, os.path.join(fake_tmp, ".keras", "datasets", "f.txt")
+        )
+
     def _create_tar_file(self, directory):
         """Helper function to create a tar file."""
         text_file_path = os.path.join(directory, "test.txt")
