@@ -1559,12 +1559,6 @@ def exp(x):
 
 
 @sparse.densifying_unary(1)
-def exp2(x):
-    x = convert_to_tensor(x)
-    x = tf.cast(x, dtypes.promote_to_float_dtype(x.dtype))
-    return tf.math.pow(2.0, x)
-
-
 def expand_dims(x, axis):
     x = convert_to_tensor(x)
     axis = to_tuple_or_list(axis)
