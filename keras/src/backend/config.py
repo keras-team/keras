@@ -530,13 +530,6 @@ if os.path.exists(_config_path):
             _config = json.load(f)
     except ValueError:
         _config = {}
-    _floatx = _config.get("floatx", floatx())
-    if _floatx not in {"float16", "float32", "float64"}:
-        raise ValueError(
-            "Invalid `floatx` configuration. "
-            "Expected one of {'float16', 'float32', 'float64'}. "
-            f"Received: floatx={_floatx}"
-        )
     _epsilon = _config.get("epsilon", epsilon())
     if not isinstance(_epsilon, float):
         raise ValueError(
@@ -558,7 +551,7 @@ if os.path.exists(_config_path):
     _x64_mode_config = _config.get("x64_mode")
 
     # Apply basic configs that don't cause circular import
-    set_floatx(_floatx)
+    set_floatx(_config.get("floatx", floatx()))
     set_intx(_config.get("intx", intx()))
     _NNX_ENABLED = _nnx_enabled_config
     set_epsilon(_epsilon)
