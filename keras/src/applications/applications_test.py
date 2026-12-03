@@ -262,6 +262,13 @@ class ApplicationsTest(testing.TestCase):
         output_shape = list(model.outputs[0].shape)
         self.assertEqual(output_shape, [None, last_dim])
 
+    @parameterized.named_parameters(
+        (model[0].__name__, model[0]) for model in MODEL_LIST
+    )
+    def test_application_invalid_pooling(self, app):
+        with self.assertRaisesRegex(ValueError, "pooling"):
+            app(weights=None, include_top=False, pooling="average")
+
     @parameterized.named_parameters(test_parameters)
     def test_application_classifier_activation(self, app, *_):
         model = app(
