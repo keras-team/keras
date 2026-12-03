@@ -1896,31 +1896,21 @@ def isreal(x):
 
 
 def kron(x1, x2):
-    x1 = convert_to_tensor(x1)
-    x2 = convert_to_tensor(x2)
-
-    dtype = dtypes.result_type(x1.dtype, x2.dtype)
-    x1 = tf.cast(x1, dtype)
-    x2 = tf.cast(x2, dtype)
-
-    ndim_x1 = tf.rank(x1)
-    ndim_x2 = tf.rank(x2)
-
-    def expand_front(x, num):
-        for _ in range(num):
-            x = tf.expand_dims(x, axis=0)
-        return x
-
-    x1 = tf.cond(
-        ndim_x1 < ndim_x2,
-        lambda: expand_front(x1, ndim_x2 - ndim_x1),
-        lambda: x1,
+    if not isinstance(x1, (int, float)):
+        x1 = convert_to_tensor(x1)
+    if not isinstance(x2, (int, float)):
+        x2 = convert_to_tensor(x2)
+    dtype = dtypes.result_type(
+        getattr(x1, "dtype", type(x1)),
+        getattr(x2, "dtype", type(x2)),
     )
-    x2 = tf.cond(
-        ndim_x2 < ndim_x1,
-        lambda: expand_front(x2, ndim_x1 - ndim_x2),
-        lambda: x2,
-    )
+    x1 = convert_to_tensor(x1, dtype)
+    x2 = convert_to_tensor(x2, dtype)
+    # The input of lower rank gets leading dimensions of 1.
+    for _ in range(len(x2.shape) - len(x1.shape)):
+        x1 = tf.expand_dims(x1, axis=0)
+    for _ in range(len(x1.shape) - len(x2.shape)):
+        x2 = tf.expand_dims(x2, axis=0)
 
     x1_reshaped = tf.reshape(
         x1,
@@ -2424,15 +2414,6 @@ def nanmean(x, axis=None, keepdims=False):
     return tf.divide(total_sum, normalizer)
 
 
-def nanmedian(x, axis=None, keepdims=False):
-    x = convert_to_tensor(x)
-
-    if axis == () or axis == []:
-        return tf.cast(x, dtypes.promote_to_float_dtype(x.dtype))
-
-    return nanquantile(x, q=0.5, axis=axis, keepdims=keepdims)
-
-
 def nanmin(x, axis=None, keepdims=False):
     x = convert_to_tensor(x)
 
@@ -2453,12 +2434,6 @@ def nanmin(x, axis=None, keepdims=False):
     )
 
 
-def nanpercentile(x, q, axis=None, method="linear", keepdims=False):
-    x = convert_to_tensor(x)
-    q = convert_to_tensor(q, dtype=config.floatx()) / 100.0
-    return nanquantile(x, q, axis=axis, method=method, keepdims=keepdims)
-
-
 def nanprod(x, axis=None, keepdims=False):
     x = convert_to_tensor(x)
 
@@ -2467,73 +2442,6 @@ def nanprod(x, axis=None, keepdims=False):
 
     x_safe = tf.where(tf.math.is_nan(x), tf.ones((), dtype=x.dtype), x)
     return prod(x_safe, axis=axis, keepdims=keepdims)
-
-
-def nanquantile(x, q, axis=None, method="linear", keepdims=False):
-    x = convert_to_tensor(x)
-    x = tf.cast(x, dtypes.promote_to_float_dtype(x.dtype))
-    q = convert_to_tensor(q, dtype=config.floatx())
-
-    def _nanquantile_1d(v):
-        valid = tf.boolean_mask(v, ~tf.math.is_nan(cast(v, config.floatx())))
-        return tf.cond(
-            tf.size(valid) > 0,
-            lambda: quantile(valid, q, method=method, keepdims=False),
-            lambda: tf.constant(float("nan"), dtype=x.dtype),
-        )
-
-    if axis is None:
-        x_flat = tf.reshape(x, [-1])
-        result = _nanquantile_1d(x_flat)
-
-        if keepdims:
-            new_shape = tf.concat(
-                [tf.shape(result), tf.ones(tf.rank(x), dtype=tf.int32)], axis=0
-            )
-            result = tf.reshape(result, new_shape)
-
-        return result
-
-    if isinstance(axis, int):
-        axis = [axis]
-    elif isinstance(axis, tuple):
-        axis = list(axis)
-
-    ndims = x.shape.rank
-    axis = [a if a >= 0 else a + ndims for a in axis]
-    other_axes = [i for i in range(ndims) if i not in axis]
-
-    perm = other_axes + axis
-    x_t = tf.transpose(x, perm)
-
-    shape = tf.shape(x_t)
-    other_rank = len(other_axes)
-    other_shape = shape[:other_rank]
-    reduce_shape = shape[other_rank:]
-
-    batch_size = tf.reduce_prod(other_shape)
-    reduction_size = tf.reduce_prod(reduce_shape)
-    x_flat = tf.reshape(x_t, [batch_size, reduction_size])
-
-    q_shape = tf.shape(q)
-
-    results = tf.map_fn(
-        _nanquantile_1d,
-        x_flat,
-        fn_output_signature=tf.TensorSpec(shape=q_shape, dtype=x.dtype),
-    )
-
-    if tf.rank(q) > 0:
-        results = tf.transpose(results)
-        results = tf.reshape(results, tf.concat([q_shape, other_shape], axis=0))
-    else:
-        results = tf.reshape(results, other_shape)
-
-    if keepdims:
-        for ax in sorted(axis):
-            results = tf.expand_dims(results, axis=ax + tf.rank(q))
-
-    return results
 
 
 def nanstd(x, axis=None, keepdims=False):
@@ -3853,70 +3761,6 @@ def select(condlist, choicelist, default=0):
 def slogdet(x):
     x = convert_to_tensor(x)
     return tuple(tf.linalg.slogdet(x))
-
-
-def argpartition(x, kth, axis=-1):
-    x = convert_to_tensor(x, tf.int32)
-
-    if axis is None:
-        x = tf.reshape(x, [-1])
-        axis = 0
-        original_axis = None
-    else:
-        original_axis = axis
-
-    x = swapaxes(x, axis, -1)
-
-    n = tf.shape(x)[-1]
-    kth = tf.clip_by_value(tf.cast(kth, tf.int32), 0, n - 1)
-
-    bottom_ind = tf.math.top_k(-x, kth + 1).indices
-
-    mask = tf.reduce_sum(tf.one_hot(bottom_ind, n, dtype=tf.int32), axis=0)
-    indices = tf.where(mask)
-    updates = tf.zeros(tf.shape(indices)[0], dtype=tf.int32)
-    final_mask = tf.tensor_scatter_nd_update(x, indices, updates)
-
-    top_ind = tf.math.top_k(final_mask, n - kth - 1).indices
-
-    out = tf.concat([bottom_ind, top_ind], axis=-1)
-
-    if original_axis is None:
-        return out
-
-    return swapaxes(out, -1, axis)
-
-
-def histogram(x, bins=10, range=None):
-    """Computes a histogram of the data tensor `x`.
-
-    Note: the `tf.histogram_fixed_width()` and
-    `tf.histogram_fixed_width_bins()` functions
-    yield slight numerical differences for some edge cases.
-    """
-
-    x = tf.convert_to_tensor(x, dtype=x.dtype)
-
-    # Handle the range argument
-    if range is None:
-        min_val = tf.reduce_min(x)
-        max_val = tf.reduce_max(x)
-    else:
-        min_val, max_val = range
-
-    x = tf.boolean_mask(x, (x >= min_val) & (x <= max_val))
-    bin_edges = tf.linspace(min_val, max_val, bins + 1)
-    bin_edges = tf.cast(bin_edges, x.dtype)
-    bin_indices = tf.searchsorted(bin_edges[1:-1], x, side="right")
-
-    # tf.math.bincount does not work with XLA in this case. So, we use
-    # `scatter_nd`.
-    bin_counts = tf.scatter_nd(
-        indices=tf.expand_dims(bin_indices, axis=-1),
-        updates=tf.ones_like(bin_indices, dtype=x.dtype),
-        shape=(bins,),
-    )
-    return bin_counts, bin_edges
 
 
 def unique(

@@ -21,8 +21,10 @@ from keras.src.backend.common import standardize_dtype
 from keras.src.backend.common.backend_utils import empty_scan_ys_spec
 from keras.src.backend.common.backend_utils import slice_along_axis
 from keras.src.backend.common.backend_utils import standardize_argnums
+from keras.src.backend.common.dtypes import BIT64_TO_BIT32_DTYPE
 from keras.src.backend.common.dtypes import result_type
 from keras.src.backend.config import floatx
+from keras.src.backend.config import x64_mode
 
 
 # The promotion mode lives only on the torch dispatch stack, which is per
@@ -396,6 +398,15 @@ def convert_to_tensor(x, dtype=None, sparse=None, ragged=None):
     if ragged:
         raise ValueError("`ragged=True` is not supported with torch backend")
     inferred_dtype = dtype is None
+    if (
+        inferred_dtype
+        and hasattr(x, "dtype")
+        and not isinstance(x, Variable)
+        and x64_mode() == "off"
+    ):
+        # In `off`, a 64-bit input acts as its 32-bit counterpart, as in JAX.
+        # Variables keep their dtype, which comes from the dtype policy.
+        dtype = BIT64_TO_BIT32_DTYPE.get(standardize_dtype(x.dtype))
     if isinstance(x, Variable) or is_tensor(x):
         if isinstance(x, Variable):
             x = x.value
@@ -1015,13 +1026,6 @@ def stop_gradient(variable):
 
 def unstack(x, num=None, axis=0):
     return x.unbind(axis)
-
-
-def random_seed_dtype():
-    # uint32 doesn't exist in torch. Seeds are conceptually uint32 values;
-    # int32 is used and the bit pattern is reinterpreted as uint32 at each
-    # call site (torch_seed_generator / torch.manual_seed) via & 0xFFFFFFFF.
-    return "int32"
 
 
 def remat(f):
