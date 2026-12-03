@@ -1558,7 +1558,6 @@ def exp(x):
     return tf.exp(x)
 
 
-@sparse.densifying_unary(1)
 def expand_dims(x, axis):
     x = convert_to_tensor(x)
     axis = to_tuple_or_list(axis)
