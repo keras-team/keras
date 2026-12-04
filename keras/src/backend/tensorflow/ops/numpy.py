@@ -1779,8 +1779,10 @@ def imag(x):
 
 def i0(x):
     x = convert_to_tensor(x)
-    x = tf.cast(x, dtypes.promote_to_float_dtype(x.dtype))
-    return tf.math.bessel_i0(x)
+    dtype = dtypes.promote_to_float_dtype(x.dtype)
+    if dtype == "bfloat16":
+        return tf.cast(tf.math.bessel_i0(tf.cast(x, "float32")), dtype)
+    return tf.math.bessel_i0(tf.cast(x, dtype))
 
 
 def isclose(x1, x2, rtol=1e-5, atol=1e-8, equal_nan=False):
