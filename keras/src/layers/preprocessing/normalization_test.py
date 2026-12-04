@@ -1,13 +1,13 @@
 import numpy as np
 import pytest
 from absl.testing import parameterized
-from tensorflow import data as tf_data
 
 from keras.src import backend
 from keras.src import layers
 from keras.src import testing
 from keras.src.backend import config
 from keras.src.trainers.data_adapters.py_dataset_adapter import PyDataset
+from keras.src.utils.module_utils import tensorflow as tf
 
 
 class NormalizationTest(testing.TestCase):
@@ -65,7 +65,7 @@ class NormalizationTest(testing.TestCase):
         elif input_type == "tensor":
             data = backend.ops.convert_to_tensor(x)
         elif input_type == "tf.data":
-            data = tf_data.Dataset.from_tensor_slices(x).batch(8)
+            data = tf.data.Dataset.from_tensor_slices(x).batch(8)
         else:
             raise NotImplementedError(input_type)
 
@@ -84,7 +84,7 @@ class NormalizationTest(testing.TestCase):
         elif input_type == "tensor":
             data = backend.ops.convert_to_tensor(x)
         elif input_type == "tf.data":
-            data = tf_data.Dataset.from_tensor_slices(x).batch(8)
+            data = tf.data.Dataset.from_tensor_slices(x).batch(8)
 
         layer = layers.Normalization(axis=(1, 2))
         layer.adapt(data)
@@ -152,7 +152,7 @@ class NormalizationTest(testing.TestCase):
 
     def test_tf_data_compatibility(self):
         x = np.random.random((32, 3))
-        ds = tf_data.Dataset.from_tensor_slices(x).batch(1)
+        ds = tf.data.Dataset.from_tensor_slices(x).batch(1)
 
         # With built-in values
         layer = layers.Normalization(
@@ -430,8 +430,6 @@ class NormalizationTest(testing.TestCase):
 
     def test_adapt_tf_dataset_with_labels(self):
         """Normalization.adapt should support supervised tf.data.Dataset."""
-        import tensorflow as tf
-
         x = np.ones((32, 3), dtype="float32")
         y = np.ones((32,), dtype="int32")
 
