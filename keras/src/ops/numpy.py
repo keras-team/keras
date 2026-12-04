@@ -4450,9 +4450,7 @@ _I0E_COEFFS_B = (
 
 
 def _chebyshev_polynomial(x, coefficients):
-    b0 = backend.ops.numpy.zeros_like(x)
-    b1 = backend.ops.numpy.zeros_like(x)
-    b2 = backend.ops.numpy.zeros_like(x)
+    b0 = b1 = b2 = 0.0
     for c in coefficients:
         b2 = b1
         b1 = b0
