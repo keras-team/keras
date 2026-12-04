@@ -1,6 +1,9 @@
+import pytest
 from absl.testing import parameterized
 
+from keras.src import backend
 from keras.src import dtype_policies
+from keras.src.backend.common import global_state
 from keras.src.dtype_policies import deserialize
 from keras.src.dtype_policies import get
 from keras.src.dtype_policies import serialize
@@ -16,6 +19,7 @@ from keras.src.dtype_policies.dtype_policy import set_dtype_policy
 from keras.src.dtype_policies.dtype_policy_map import DTypePolicyMap
 from keras.src.quantizers.gptq_config import GPTQConfig
 from keras.src.testing import test_case
+from keras.src.testing.test_utils import x64_mode_scope
 
 
 class DTypePolicyTest(test_case.TestCase):
@@ -584,6 +588,16 @@ class DTypePolicyGlobalFunctionsTest(test_case.TestCase):
         """Test dtype_policy default value."""
         policy = dtype_policy()
         self.assertEqual(policy.name, "float32")
+
+    @pytest.mark.skipif(
+        backend.backend() not in ("jax", "numpy", "torch"),
+        reason="Needs `enable_x64`.",
+    )
+    def test_dtype_policy_default_enable_x64(self):
+        # `floatx` is float64 in `enable_x64`, but weights stay float32.
+        global_state.set_global_attribute("dtype_policy", None)
+        with x64_mode_scope("enable_x64"):
+            self.assertEqual(dtype_policy().name, "float32")
 
     def test_get_valid_policy(self):
         policy = get("bfloat16")
