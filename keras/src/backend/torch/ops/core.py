@@ -317,7 +317,7 @@ class Variable(KerasVariable):
                 return torch.nn.Parameter(
                     torch.empty(
                         size=self._shape,
-                        dtype=to_torch_dtype(self._dtype),
+                        dtype=to_torch_dtype(value.dtype),
                         device="meta",
                     ),
                     requires_grad=self.trainable,
