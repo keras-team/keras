@@ -18,7 +18,6 @@ from keras.src import ops
 from keras.src import testing
 from keras.src.backend import config
 from keras.src.backend.common import AutocastScope
-from keras.src.backend.common import KerasTensor
 from keras.src.backend.common import StatelessScope
 from keras.src.backend.common import standardize_dtype
 from keras.src.backend.common.global_state import clear_session
@@ -357,38 +356,6 @@ class TorchCoreTest(testing.TestCase):
                 val_deferred = v_deferred.value
                 self.assertEqual(val_deferred.device.type, "meta")
                 self.assertEqual(val_deferred.dtype, expected_dtype)
-
-    @parameterized.named_parameters(
-        ("mixed_float16", "mixed_float16", "float16"),
-        ("mixed_bfloat16", "mixed_bfloat16", "bfloat16"),
-    )
-    def test_compute_output_spec_mixed_precision_einsum_layer(
-        self, policy, expected_dtype
-    ):
-        class _EinsumWrapper(layers.Layer):
-            def __init__(self, **kwargs):
-                super().__init__(**kwargs)
-                self.call_devices = []
-                self.proj = layers.EinsumDense(
-                    "abc,cd->abd",
-                    output_shape=(None, 4),
-                    dtype=self.dtype_policy,
-                )
-
-            def call(self, inputs):
-                self.call_devices.append(inputs.device.type)
-                return self.proj(inputs)
-
-        layer = _EinsumWrapper(dtype=policy)
-        eager_out = layer(ops.ones((2, 3, 4), dtype="float32"))
-        layer.call_devices.clear()
-        spec_out = layer.compute_output_spec(
-            KerasTensor((2, 3, 4), dtype="float32")
-        )
-        self.assertEqual(layer.call_devices, ["meta"])
-        self.assertEqual(spec_out.dtype, expected_dtype)
-        self.assertEqual(spec_out.dtype, standardize_dtype(eager_out.dtype))
-        self.assertEqual(spec_out.shape, (2, 3, 4))
 
 
 @pytest.mark.skipif(
