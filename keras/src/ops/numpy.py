@@ -4486,7 +4486,8 @@ def _isneginf(x):
     x = backend.ops.convert_to_tensor(x)
     if not is_float_dtype(x.dtype):
         return backend.ops.numpy.zeros_like(x, dtype="bool")
-    return backend.ops.numpy.equal(x, float("-inf"))
+    neg_inf = backend.ops.cast(float("-inf"), x.dtype)
+    return backend.ops.numpy.equal(x, neg_inf)
 
 
 class Isneginf(ElementwiseUnaryOperation):
