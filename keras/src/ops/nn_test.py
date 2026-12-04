@@ -2570,7 +2570,7 @@ class NNOpsCorrectnessTest(testing.TestCase):
 
     @parameterized.product(
         dtype=["float16", "bfloat16"],
-        from_logits=[False],
+        from_logits=[False, True],
     )
     def test_binary_crossentropy_boundary_half_precision(
         self, dtype, from_logits
