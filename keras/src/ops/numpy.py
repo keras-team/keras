@@ -4389,7 +4389,7 @@ class IsIn(Operation):
         self.invert = invert
 
     def call(self, x1, x2):
-        return backend.ops.numpy.isin(
+        return _isin(
             x1, x2, assume_unique=self.assume_unique, invert=self.invert
         )
 
@@ -4433,9 +4433,26 @@ def isin(x1, x2, assume_unique=False, invert=False):
         return IsIn(assume_unique=assume_unique, invert=invert).symbolic_call(
             x1, x2
         )
-    return backend.ops.numpy.isin(
-        x1, x2, assume_unique=assume_unique, invert=invert
+    return _isin(x1, x2, assume_unique=assume_unique, invert=invert)
+
+
+def _isin(x1, x2, assume_unique=False, invert=False):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "isin"
+    ):
+        return backend.ops.numpy.isin(
+            x1, x2, assume_unique=assume_unique, invert=invert
+        )
+    x1 = backend.ops.convert_to_tensor(x1)
+    x2 = backend.ops.convert_to_tensor(x2)
+    x2 = backend.ops.numpy.reshape(x2, [-1])
+    result = backend.ops.numpy.any(
+        backend.ops.numpy.equal(backend.ops.numpy.expand_dims(x1, -1), x2),
+        axis=-1,
     )
+    if invert:
+        return backend.ops.numpy.logical_not(result)
+    return result
 
 
 class Isinf(ElementwiseUnaryOperation):
