@@ -198,7 +198,7 @@ class Discretization(DataLayer):
                 "with `bin_boundaries`, use `num_bins` instead."
             )
         self.reset_state()
-        if isinstance(data, tf.data.Dataset):
+        if tf.available and isinstance(data, tf.data.Dataset):
             if steps is None and hasattr(data, "cardinality"):
                 cardinality = data.cardinality()
                 if cardinality.numpy() not in (
@@ -217,7 +217,7 @@ class Discretization(DataLayer):
         elif hasattr(data, "__iter__") and not (
             isinstance(data, np.ndarray)
             or backend.ops.is_tensor(data)
-            or tf.is_tensor(data)
+            or (tf.available and tf.is_tensor(data))
         ):
             progbar = Progbar(target=steps, unit_name="step")
             for i, batch in enumerate(data):

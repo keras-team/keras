@@ -475,3 +475,36 @@ class NormalizationTest(testing.TestCase):
         layer = layers.Normalization(axis=np.int64(-1))
         self.assertEqual(layer.axis, (-1,))
         self.assertIs(type(layer.axis[0]), int)
+
+
+class _NoTensorFlow:
+    """Stand-in for the lazy `tf` module when TensorFlow is not installed."""
+
+    available = False
+
+    def __getattr__(self, name):
+        raise ImportError("This requires the tensorflow module.")
+
+
+class NormalizationAdaptWithoutTensorFlowTest(testing.TestCase):
+    """`adapt()` must not touch TensorFlow for plain Python iterables."""
+
+    def _check(self, make_input):
+        from unittest import mock
+
+        from keras.src.layers.preprocessing import normalization as module
+
+        data = np.random.RandomState(0).normal(size=(20, 3)).astype("float32")
+        expected = layers.Normalization(axis=-1)
+        expected.adapt(data)
+        layer = layers.Normalization(axis=-1)
+        with mock.patch.object(module, "tf", _NoTensorFlow()):
+            layer.adapt(make_input(data))
+        self.assertAllClose(layer.mean, expected.mean, atol=1e-5)
+        self.assertAllClose(layer.variance, expected.variance, atol=1e-5)
+
+    def test_adapt_list_of_batches(self):
+        self._check(lambda d: [d[:10], d[10:]])
+
+    def test_adapt_generator_of_batches(self):
+        self._check(lambda d: (d[i : i + 10] for i in (0, 10)))

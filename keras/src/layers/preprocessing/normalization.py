@@ -278,7 +278,7 @@ class Normalization(DataLayer):
         data_is_iterable = False
         if isinstance(data, np.ndarray) or backend.ops.is_tensor(data):
             input_shape = data.shape
-        elif isinstance(data, tf.data.Dataset):
+        elif tf.available and isinstance(data, tf.data.Dataset):
 
             def get_input_shape(d):
                 element_spec = d.element_spec
@@ -354,13 +354,17 @@ class Normalization(DataLayer):
         elif backend.ops.is_tensor(data):
             total_mean = ops.mean(data, axis=self._reduce_axis)
             total_var = ops.var(data, axis=self._reduce_axis)
-        elif isinstance(data, (tf.data.Dataset, PyDataset)) or data_is_iterable:
+        elif (
+            isinstance(data, PyDataset)
+            or data_is_iterable
+            or (tf.available and isinstance(data, tf.data.Dataset))
+        ):
             total_mean = ops.zeros(self._mean_and_var_shape)
             total_var = ops.zeros(self._mean_and_var_shape)
             total_count = 0
 
             steps = None
-            if hasattr(data, "cardinality"):
+            if tf.available and hasattr(data, "cardinality"):
                 cardinality = data.cardinality()
                 if cardinality.numpy() not in (
                     tf.data.UNKNOWN_CARDINALITY,
