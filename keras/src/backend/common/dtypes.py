@@ -47,16 +47,8 @@ ALLOWED_DTYPES = (
     "complex128",
 )
 ALLOWED_DTYPES_SET = frozenset(ALLOWED_DTYPES)
-PYTHON_DTYPES_MAP = {
-    bool: "bool",
-    # TensorFlow keeps int32 variables on the CPU, so `int` is int64 there.
-    int: "int64" if config.backend() == "tensorflow" else "int32",
-    float: "float32",
-    str: "string",
-    # special case for string value
-    "int": "int64" if config.backend() == "tensorflow" else "int32",
-    complex: "complex64",
-}
+# Python's types as dtypes. `keras.config.set_x64_mode()` keeps it in sync.
+PYTHON_DTYPES_MAP = config._PYTHON_DTYPES
 
 
 @keras_export(
@@ -343,8 +335,11 @@ def _cap_to_32bit(out_dtype, dtypes, weak_types):
     The cap matches JAX's default behavior, which refuses 64-bit dtypes. In
     `"explicit_x64"` a result stays 64-bit only if a strongly typed input is
     64-bit. Python scalars (weak types) and 32-bit-only inputs never promote
-    to 64-bit, as with JAX's `jax_explicit_x64_dtypes="allow"`.
+    to 64-bit, as with JAX's `jax_explicit_x64_dtypes="allow"`. In
+    `"enable_x64"` nothing is capped, as with JAX's `jax_enable_x64`.
     """
+    if config.x64_mode() == "enable_x64":
+        return out_dtype
     if config.x64_mode() == "explicit_x64" and any(
         dtype in BIT64_TO_BIT32_DTYPE and not weak_type
         for dtype, weak_type in zip(dtypes, weak_types)
@@ -409,6 +404,8 @@ def promote_to_float_dtype(dtype):
     32-bit counterpart. Then `int64` and `uint64` promote to `float64`, as in
     JAX, other integer and bool dtypes to `config.floatx()`, and float dtypes
     are returned unchanged, including `bfloat16` and the `float8` types.
+    Under `"enable_x64"`, where `config.floatx()` is `float64`, the other
+    integer and bool dtypes still promote to `float32`, as in JAX.
 
     This only computes the dtype. Callers do the cast themselves, since `cast`
     is backend specific.
@@ -423,6 +420,8 @@ def promote_to_float_dtype(dtype):
     if dtype in ("int64", "uint64"):
         return "float64"
     if "int" in dtype or dtype == "bool":
+        if config.x64_mode() == "enable_x64":
+            return "float32"
         return config.floatx()
     return dtype
 

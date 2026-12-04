@@ -631,7 +631,9 @@ def dtype_policy():
     """Returns the current default dtype policy object."""
     policy = global_state.get_global_attribute("dtype_policy", None)
     if policy is None:
-        policy = DTypePolicy(config.floatx())
+        # `floatx` is float64 in `enable_x64`, but weights stay float32.
+        enable_x64 = config.x64_mode() == "enable_x64"
+        policy = DTypePolicy("float32" if enable_x64 else config.floatx())
         set_dtype_policy(policy)
     return policy
 

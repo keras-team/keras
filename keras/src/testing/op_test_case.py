@@ -117,7 +117,8 @@ class OpTest(TestCase):
     - `test_floatx_bfloat16`, `test_floatx_float16`: for every case, under a
       non-default `floatx`, the eager outputs equal `reference_fn`'s, the
       symbolic outputs match the eager ones, and without float inputs, float
-      outputs have dtype `floatx`.
+      outputs have dtype `floatx`. Skipped in `enable_x64`, where `floatx` is
+      float64.
 
     `UnaryOpTest`, `BinaryOpTest` and `ReductionOpTest` also set the standard
     inputs of their category and add one test per input dtype combination,
@@ -400,6 +401,8 @@ class OpTest(TestCase):
         The eager outputs must equal `reference_fn`'s and the symbolic ones.
         Without float array inputs, float outputs must have dtype `floatx`.
         """
+        if config.x64_mode() == "enable_x64":
+            self.skipTest("`floatx` is float64 in `enable_x64`")
         default = config.floatx()
         config.set_floatx(floatx)
         try:

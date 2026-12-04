@@ -13,6 +13,7 @@ from keras.src.testing.test_utils import named_product
 from keras.src.testing.test_utils import x64_mode_scope
 
 X64_SUPPORTED = config.backend() in config._X64_BACKENDS
+ENABLE_X64_SUPPORTED = X64_SUPPORTED and config.backend() != "tensorflow"
 
 
 class DtypesTest(test_case.TestCase):
@@ -88,6 +89,24 @@ class DtypesTest(test_case.TestCase):
     @pytest.mark.skipif(not X64_SUPPORTED, reason="Unsupported backend.")
     def test_result_type_with_tensor_explicit_x64(self, dtype1, dtype2):
         with x64_mode_scope("explicit_x64"):
+            self.assert_result_type_matches_jax(dtype1, dtype2)
+
+    @parameterized.named_parameters(
+        named_product(dtype1=EXPLICIT_X64_DTYPES, dtype2=[bool, int, float])
+    )
+    @pytest.mark.skipif(not ENABLE_X64_SUPPORTED, reason="No enable_x64.")
+    def test_result_type_with_python_scalar_types_enable_x64(
+        self, dtype1, dtype2
+    ):
+        with x64_mode_scope("enable_x64"):
+            self.assert_scalar_result_type_matches_jax(dtype1, dtype2)
+
+    @parameterized.named_parameters(
+        named_product(dtype1=EXPLICIT_X64_DTYPES, dtype2=EXPLICIT_X64_DTYPES)
+    )
+    @pytest.mark.skipif(not ENABLE_X64_SUPPORTED, reason="No enable_x64.")
+    def test_result_type_with_tensor_enable_x64(self, dtype1, dtype2):
+        with x64_mode_scope("enable_x64"):
             self.assert_result_type_matches_jax(dtype1, dtype2)
 
     def test_result_type_with_none(self):
@@ -290,6 +309,15 @@ class DtypesTest(test_case.TestCase):
         self.assertEqual(dtypes.standardize_dtype(int), expected)
         self.assertEqual(dtypes.standardize_dtype("int"), expected)
 
+    @pytest.mark.skipif(not ENABLE_X64_SUPPORTED, reason="No enable_x64.")
+    def test_standardize_dtype_python_types_enable_x64(self):
+        # As in JAX with `jax_enable_x64`.
+        with x64_mode_scope("enable_x64"):
+            self.assertEqual(dtypes.standardize_dtype(int), "int64")
+            self.assertEqual(dtypes.standardize_dtype("int"), "int64")
+            self.assertEqual(dtypes.standardize_dtype(float), "float64")
+            self.assertEqual(dtypes.standardize_dtype(complex), "complex128")
+
     def test_result_type_weak_float_under_bfloat16_floatx(self):
         default = config.floatx()
         config.set_floatx("bfloat16")
@@ -301,21 +329,21 @@ class DtypesTest(test_case.TestCase):
             config.set_floatx(default)
 
     @parameterized.named_parameters(
-        ("int32", "int32", "float32", "float32"),
-        ("int64", "int64", "float32", "float64"),
-        ("uint64", "uint64", "float32", "float64"),
-        ("float16", "float16", "float16", "float16"),
-        ("float64", "float64", "float32", "float64"),
+        ("int32", "int32", "float32", "float32", "float32"),
+        ("int64", "int64", "float32", "float64", "float64"),
+        ("uint64", "uint64", "float32", "float64", "float64"),
+        ("float16", "float16", "float16", "float16", "float16"),
+        ("float64", "float64", "float32", "float64", "float64"),
     )
-    @pytest.mark.skipif(
-        not X64_SUPPORTED or config.backend() == "tensorflow",
-        reason="Needs `off` and `explicit_x64`.",
-    )
-    def test_promote_to_float_dtype(self, dtype, off, explicit_x64):
+    @pytest.mark.skipif(not ENABLE_X64_SUPPORTED, reason="Needs every mode.")
+    def test_promote_to_float_dtype(self, dtype, off, explicit_x64, enable_x64):
         with x64_mode_scope("off"):
             self.assertEqual(dtypes.promote_to_float_dtype(dtype), off)
         with x64_mode_scope("explicit_x64"):
             self.assertEqual(dtypes.promote_to_float_dtype(dtype), explicit_x64)
+        # `floatx` is float64 there, but ints up to 32 bits give float32.
+        with x64_mode_scope("enable_x64"):
+            self.assertEqual(dtypes.promote_to_float_dtype(dtype), enable_x64)
 
     @parameterized.named_parameters(
         ("bool", "bool", "int32", "int64"),
