@@ -334,6 +334,8 @@ class DtypesTest(test_case.TestCase):
         ("uint64", "uint64", "float32", "float64", "float64"),
         ("float16", "float16", "float16", "float16", "float16"),
         ("float64", "float64", "float32", "float64", "float64"),
+        # Python `int` is int64 in `enable_x64`, as in JAX.
+        ("python_int", int, "float32", "float32", "float64"),
     )
     @pytest.mark.skipif(not ENABLE_X64_SUPPORTED, reason="Needs every mode.")
     def test_promote_to_float_dtype(self, dtype, off, explicit_x64, enable_x64):
