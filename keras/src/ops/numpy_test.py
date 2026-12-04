@@ -2917,6 +2917,8 @@ class NumpyOneInputOpsStaticShapeTest(testing.TestCase):
         self.assertEqual(
             knp.meshgrid(x, y, z, indexing="ij")[0].shape, (6, 24, 120)
         )
+        self.assertEqual(knp.meshgrid(x)[0].shape, (6,))
+        self.assertEqual(knp.meshgrid(x, indexing="ij")[0].shape, (6,))
         with self.assertRaises(ValueError):
             knp.meshgrid(x, y, indexing="kk")
 
@@ -6898,6 +6900,26 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
                 knp.Meshgrid(indexing="ij")(x, y, z),
                 np.meshgrid(x, y, z, indexing="ij"),
             )
+
+    @parameterized.named_parameters(
+        named_product(BACKEND_AGNOSTIC_OPS, indexing=["xy", "ij"])
+    )
+    def test_meshgrid_mixed_dtypes(self, backend_agnostic_ops, indexing):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
+        x = np.array([0.5, 1.5], dtype="float32")
+        y = np.array([0, 5, 7], dtype="int32")
+        z = np.array([True, False, True, False])
+        for inputs in [(x, y), (z, y), (x, y, z)]:
+            expected = np.meshgrid(*inputs, indexing=indexing)
+            for outputs in (
+                knp.meshgrid(*inputs, indexing=indexing),
+                knp.Meshgrid(indexing=indexing)(*inputs),
+            ):
+                self.assertLen(outputs, len(expected))
+                for output, expected_output in zip(outputs, expected):
+                    self.assertDType(output, expected_output.dtype)
+                    self.assertAllEqual(output, expected_output)
 
     def test_moveaxis(self):
         x = np.array([[[0, 1], [2, 3]], [[4, 5], [6, 7]]])
@@ -11786,6 +11808,51 @@ class NumpyDtypeTest(testing.TestCase):
         )
         self.assertEqual(
             knp.Meshgrid().symbolic_call(x, y)[0].dtype, expected_dtype
+        )
+
+    @parameterized.named_parameters(
+        named_product(
+            BACKEND_AGNOSTIC_OPS,
+            dtypes=itertools.combinations(BINARY_DTYPES, 2),
+        )
+    )
+    def test_meshgrid_mixed_dtypes(self, backend_agnostic_ops, dtypes):
+        import jax.numpy as jnp
+
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
+        dtype1, dtype2 = dtypes
+        x1 = knp.ones((2,), dtype=dtype1)
+        x2 = knp.ones((3,), dtype=dtype2)
+        x1_jax = jnp.ones((2,), dtype=dtype1)
+        x2_jax = jnp.ones((3,), dtype=dtype2)
+        for indexing in ("xy", "ij"):
+            expected_dtypes = [
+                standardize_dtype(x.dtype)
+                for x in jnp.meshgrid(x1_jax, x2_jax, indexing=indexing)
+            ]
+            outputs = knp.meshgrid(x1, x2, indexing=indexing)
+            self.assertEqual(
+                [standardize_dtype(x.dtype) for x in outputs], expected_dtypes
+            )
+            outputs = knp.Meshgrid(indexing=indexing).symbolic_call(x1, x2)
+            self.assertEqual([x.dtype for x in outputs], expected_dtypes)
+
+    def test_meshgrid_64bit_inputs(self):
+        # The eager outputs match the symbolic spec, which turns 64-bit
+        # inputs into 32-bit outputs under `x64_mode` "off".
+        x1 = np.ones((2,), dtype="float64")
+        x2 = np.ones((3,), dtype="int64")
+        expected_dtypes = [
+            x.dtype
+            for x in knp.meshgrid(
+                KerasTensor((2,), dtype="float64"),
+                KerasTensor((3,), dtype="int64"),
+            )
+        ]
+        self.assertEqual(
+            [standardize_dtype(x.dtype) for x in knp.meshgrid(x1, x2)],
+            expected_dtypes,
         )
 
     @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))

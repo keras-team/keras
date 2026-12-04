@@ -965,6 +965,7 @@ def median(x, axis=None, keepdims=False):
 
 
 def meshgrid(*x, indexing="xy"):
+    x = [convert_to_tensor(xi) for xi in x]
     return np.meshgrid(*x, indexing=indexing)
 
 
