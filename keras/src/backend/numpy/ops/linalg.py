@@ -1,6 +1,7 @@
 import numpy as np
 import scipy.linalg as sl
 
+from keras.src.backend import config
 from keras.src.backend.common import dtypes
 from keras.src.backend.common.backend_utils import standardize_axis_for_numpy
 from keras.src.backend.numpy.ops.core import convert_to_tensor
@@ -107,7 +108,7 @@ def matrix_rank(x, tol=None):
             "Expected input to have rank >= 2. "
             f"Received input with shape {x.shape}."
         )
-    return np.linalg.matrix_rank(x, tol=tol).astype("int32")
+    return np.linalg.matrix_rank(x, tol=tol).astype(config.intx())
 
 
 def matrix_power(a, n):

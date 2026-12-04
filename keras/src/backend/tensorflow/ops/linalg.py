@@ -1,5 +1,6 @@
 import tensorflow as tf
 
+from keras.src.backend import config
 from keras.src.backend.common import dtypes
 from keras.src.backend.tensorflow.ops.core import cast
 from keras.src.backend.tensorflow.ops.core import convert_to_tensor
@@ -244,7 +245,7 @@ def lstsq(a, b, rcond=None):
 
 def matrix_rank(x, tol=None):
     x = convert_to_tensor(x)
-    return tf.linalg.matrix_rank(x, tol=tol)
+    return tf.cast(tf.linalg.matrix_rank(x, tol=tol), config.intx())
 
 
 def matrix_power(a, n):

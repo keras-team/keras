@@ -706,7 +706,7 @@ class MatrixRank(Operation):
 
     def compute_output_spec(self, x):
         _assert_2d(x)
-        return KerasTensor(x.shape[:-2], dtype="int32")
+        return KerasTensor(x.shape[:-2], dtype=config.intx())
 
 
 @keras_export(["keras.ops.matrix_rank", "keras.ops.linalg.matrix_rank"])

@@ -12,6 +12,7 @@ from keras.src import testing
 from keras.src.backend import config
 from keras.src.backend.common import KerasTensor
 from keras.src.backend.common import standardize_dtype
+from keras.src.ops import numpy as knp
 from keras.src.ops.operation import Operation
 from keras.src.testing import op_test_case
 from keras.src.testing.op_test_case import X
@@ -139,6 +140,13 @@ class IgnoresFloatx(Square):
         return KerasTensor(x.shape, dtype="float32")
 
 
+class Float32Arange(knp.Arange):
+    """Claims a float32 output, while `arange(3)` returns int32."""
+
+    def compute_output_spec(self, start, stop=None, step=None):
+        return KerasTensor((start,), dtype="float32")
+
+
 def methods_of(cls):
     return sorted(n for n in dir(cls) if n.startswith("test"))
 
@@ -212,6 +220,7 @@ class OpTestTest(testing.TestCase):
             op_test_case.UnaryOpTest,
             op_test_case.BinaryOpTest,
             op_test_case.ReductionOpTest,
+            op_test_case.CreationOpTest,
         ):
             self.assertFalse(cls.__test__)
         self.assertTrue(SquareTest.__test__)
@@ -385,6 +394,19 @@ class OpTestTest(testing.TestCase):
             Case("test_eager").check_floatx("bfloat16", (X,), {})
         self.assertEqual(config.floatx(), "float32")
 
+    @pytest.mark.skipif(
+        config.backend() == "jax" and config.x64_mode() == "off",
+        reason="JAX computes in 32 bits in `off`",
+    )
+    def test_intx_ignored_fails(self):
+        class Case(op_test_case.OpTest, op_test_case.IntxOpTest):
+            op, reference_fn, inputs = CastsToInt32(), np.square, (X,)
+
+        case = Case("test_intx")
+        self.addCleanup(case.doCleanups)  # Restores `intx`.
+        with self.assertRaisesRegex(AssertionError, "int64"):
+            case.test_intx()
+
     def test_op_model(self):
         model = op_test_case._op_model(ops.add, (X, X[:1]), {})
         self.assertLen(model.inputs, 2)
@@ -525,6 +547,21 @@ class CheckInputDtypesTest(testing.TestCase):
         out = outcomes(Add)
         self.assertEqual(out["test_python_scalar_types_int8_left"], "passed")
         self.assertEqual(out["test_python_scalar_types_int8_right"], "passed")
+
+    def test_creation_op_input_dtypes(self):
+        class ArangeTest(op_test_case.CreationOpTest):
+            op, op_class = knp.arange, knp.Arange
+            reference_fn, jax_fn = np.arange, jnp.arange
+            inputs = (3,)
+
+        class WrongSpecTest(ArangeTest):
+            op_class = Float32Arange
+
+        self.assertEqual(outcomes(ArangeTest)["test_input_dtypes"], "passed")
+        self.assertRegex(
+            outcomes(WrongSpecTest)["test_input_dtypes"],
+            r"Output differs: symbolic=float32\[3\], eager=int32\[3\]",
+        )
 
 
 class NamedDtypeCombinationsTest(testing.TestCase):
