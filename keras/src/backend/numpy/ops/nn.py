@@ -982,6 +982,13 @@ def binary_crossentropy(target, output, from_logits=False):
             f"target.shape={target.shape}, output.shape={output.shape}"
         )
 
+    if standardize_dtype(dtype) in ("float16", "bfloat16"):
+        compute_dtype = "float32"
+    else:
+        compute_dtype = dtype
+    output = cast(output, compute_dtype)
+    target = cast(target, compute_dtype)
+
     if from_logits:
         output = sigmoid(output)
 
