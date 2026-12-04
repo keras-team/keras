@@ -8,9 +8,11 @@ from keras.src import ops
 from keras.src import tree
 from keras.src.api_export import keras_export
 from keras.src.backend import config
+from keras.src.backend.common import dtypes
 from keras.src.backend.common import get_keras_mask
 from keras.src.backend.common import set_keras_mask
 from keras.src.backend.common import standardize_dtype
+from keras.src.backend.common.backend_utils import canonicalize_axes
 from keras.src.backend.common.backend_utils import canonicalize_axis
 from keras.src.losses.loss import Loss
 from keras.src.losses.loss import reduce_weighted_values
@@ -2151,6 +2153,26 @@ def cosine_similarity(y_true, y_pred, axis=-1):
     y_pred = ops.convert_to_tensor(y_pred)
     y_true = ops.convert_to_tensor(y_true, dtype=y_pred.dtype)
     y_true, y_pred = squeeze_or_expand_to_same_rank(y_true, y_pred)
+    if len(y_true.shape) != len(y_pred.shape):
+        needs_broadcast = True
+    else:
+        axes = (
+            range(len(y_true.shape))
+            if axis is None
+            else canonicalize_axes(axis, len(y_true.shape))
+        )
+        needs_broadcast = any(
+            not isinstance(y_true.shape[ax], int)
+            or y_true.shape[ax] != y_pred.shape[ax]
+            for ax in axes
+        )
+    if needs_broadcast:
+        float_dtype = dtypes.promote_to_float_dtype(y_pred.dtype)
+        if standardize_dtype(y_pred.dtype) != float_dtype:
+            y_true = ops.cast(y_true, float_dtype)
+            y_pred = ops.cast(y_pred, float_dtype)
+        y_true = y_true + ops.zeros_like(y_pred)
+        y_pred = y_pred + ops.zeros_like(y_true)
     y_pred = normalize(y_pred, axis=axis)
     y_true = normalize(y_true, axis=axis)
     return -ops.sum(y_true * y_pred, axis=axis)
