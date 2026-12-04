@@ -984,6 +984,7 @@ def slice_update(inputs, start_indices, updates):
 def switch(index, branches, *operands):
     index = convert_to_tensor(index, "int32")
     index = torch.clamp(index, 0, len(branches) - 1)
+    operands = tree.map_structure(convert_to_tensor, operands)
     return branches[index](*operands)
 
 
@@ -1010,21 +1011,21 @@ def while_loop(
 
 
 def fori_loop(lower, upper, body_fun, init_val):
-    val = init_val
+    val = tree.map_structure(convert_to_tensor, init_val)
     for i in range(lower, upper):
         val = body_fun(i, val)
     return val
 
 
 def stop_gradient(variable):
-    if isinstance(variable, Variable):
-        variable = variable.value
+    variable = convert_to_tensor(variable)
     # We can't use `.requires_grad_(False)` here since it only
     # works when the tensor is a leaf node in the graph.
     return variable.detach()
 
 
 def unstack(x, num=None, axis=0):
+    x = convert_to_tensor(x)
     return x.unbind(axis)
 
 

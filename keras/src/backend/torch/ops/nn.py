@@ -1731,7 +1731,7 @@ def unfold(input, kernel_size, dilation=1, padding=0, stride=1):
         3-D tensor, shape (N, C*kH*kW, L)
     """
     return tnn.unfold(
-        input,
+        convert_to_tensor(input),
         kernel_size=kernel_size,
         dilation=dilation,
         padding=padding,
@@ -1755,7 +1755,7 @@ def fold(x, output_size, kernel_size, dilation=1, padding=0, stride=1):
         4-D tensor, shape (N, C, oH, oW)
     """
     return tnn.fold(
-        x,
+        convert_to_tensor(x),
         output_size=output_size,
         kernel_size=kernel_size,
         dilation=dilation,

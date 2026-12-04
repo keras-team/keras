@@ -2975,7 +2975,7 @@ def rms_normalization(x, scale=None, axis=-1, epsilon=None):
 def _rms_normalization(x, scale=None, axis=-1, epsilon=None):
     if epsilon is None:
         epsilon = config.epsilon()
-    original_dtype = standardize_dtype(x.dtype)
+    original_dtype = canonicalize_dtype(x.dtype)
     # Computes in at least float32 precision for stability in half precision
     # training.
     compute_dtype = result_type(x.dtype, "float32")
@@ -3092,7 +3092,7 @@ def _layer_normalization(
 ):
     if epsilon is None:
         epsilon = config.epsilon()
-    original_dtype = standardize_dtype(x.dtype)
+    original_dtype = canonicalize_dtype(x.dtype)
     # Computes in at least float32 precision for stability in half precision
     # training.
     compute_dtype = result_type(x.dtype, "float32")

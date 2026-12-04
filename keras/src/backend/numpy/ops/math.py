@@ -11,6 +11,7 @@ from keras.src.utils.module_utils import scipy
 def _segment_reduction_fn(
     data, segment_ids, reduction_method, num_segments, sorted
 ):
+    data = convert_to_tensor(data)
     if num_segments is None:
         num_segments = np.amax(segment_ids) + 1
 
@@ -69,6 +70,7 @@ def segment_prod(data, segment_ids, num_segments=None, sorted=False):
 
 
 def top_k(x, k, sorted=True, is_stable=True):
+    x = convert_to_tensor(x)
     if not is_stable and not sorted:
         # Partition the array such that all values larger than the k-th
         # largest value are to the right of it.
@@ -123,6 +125,7 @@ def cdist(x, y):
 
 
 def extract_sequences(x, sequence_length, sequence_stride):
+    x = convert_to_tensor(x)
     *batch_shape, _ = x.shape
     batch_shape = list(batch_shape)
     shape = x.shape[:-1] + (
@@ -146,6 +149,7 @@ def _get_complex_tensor_from_tuple(x):
     # `convert_to_tensor` does not support passing complex tensors. We separate
     # the input out into real and imaginary and convert them separately.
     real, imag = x
+    real, imag = convert_to_tensor(real), convert_to_tensor(imag)
     # Check shapes.
     if real.shape != imag.shape:
         raise ValueError(
@@ -182,6 +186,7 @@ def ifft2(x):
 
 
 def rfft(x, fft_length=None):
+    x = convert_to_tensor(x)
     complex_output = np.fft.rfft(x, n=fft_length, axis=-1, norm="backward")
     # numpy always outputs complex128, so we need to recast the dtype
     return (
@@ -195,7 +200,7 @@ def irfft(x, fft_length=None):
     # numpy always outputs float64, so we need to recast the dtype
     return np.fft.irfft(
         complex_input, n=fft_length, axis=-1, norm="backward"
-    ).astype(x[0].dtype)
+    ).astype(dtypes.canonicalize_dtype(x[0].dtype))
 
 
 def stft(

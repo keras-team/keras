@@ -16,6 +16,16 @@ from keras.src.saving import serialization_lib
 from keras.src.utils import traceback_utils
 
 
+def _canonicalize_spec(x):
+    """Returns `x`, or its spec in the dtype ops compute in if that differs."""
+    if not isinstance(x, KerasTensor):
+        return x
+    dtype = canonicalize_dtype(x.dtype)
+    if dtype == x.dtype:
+        return x
+    return KerasTensor(x.shape, dtype, sparse=x.sparse, ragged=x.ragged)
+
+
 class Map(Operation):
     def call(self, f, xs):
         return backend.ops.core.map(f, xs)
@@ -111,6 +121,7 @@ class Scan(Operation):
             )
             x = xs[0]
 
+        init = tree.map_structure(_canonicalize_spec, init)
         carry, y = backend.compute_output_spec(f, init, x)
         y = KerasTensor(shape=(n,) + y.shape, dtype=y.dtype, sparse=y.sparse)
         return carry, y
@@ -550,6 +561,7 @@ class Switch(Operation):
 
     def compute_output_spec(self, index, branches, *operands):
         # We use first branch for output_spec
+        operands = tree.map_structure(_canonicalize_spec, operands)
         spec = backend.compute_output_spec(branches[0], *operands)
         return spec
 
@@ -972,7 +984,7 @@ def _saturate_cast(x, dtype, backend_module=None):
         return dtype_min, dtype_max
 
     dtype = standardize_dtype(dtype)
-    in_dtype = standardize_dtype(x.dtype)
+    in_dtype = canonicalize_dtype(x.dtype)
     in_min, in_max = get_dtype_min_max(in_dtype)
     out_min, out_max = get_dtype_min_max(dtype)
 

@@ -11,6 +11,7 @@ from keras.src.backend.numpy.ops.core import convert_to_tensor
 
 def rot90(array, k=1, axes=(0, 1)):
     """Rotate an array by 90 degrees in the specified plane."""
+    array = convert_to_tensor(array)
     if array.ndim < 2:
         raise ValueError(
             "Input array must have at least 2 dimensions. "
@@ -111,6 +112,7 @@ def mean(x, axis=None, keepdims=False):
 
 
 def max(x, axis=None, keepdims=False, initial=None):
+    x = convert_to_tensor(x)
     axis = standardize_axis_for_numpy(axis)
     return np.max(x, axis=axis, keepdims=keepdims, initial=initial)
 
@@ -126,6 +128,7 @@ def zeros(shape, dtype=None):
 
 
 def absolute(x):
+    x = convert_to_tensor(x)
     return np.absolute(x)
 
 
@@ -434,6 +437,7 @@ def blackman(x):
 
 
 def broadcast_to(x, shape):
+    x = convert_to_tensor(x)
     return np.broadcast_to(x, shape)
 
 
@@ -460,16 +464,16 @@ def clip(x, x_min, x_max):
 
 def concatenate(xs, axis=0):
     axis = standardize_axis_for_numpy(axis)
-    dtype_set = set([getattr(x, "dtype", type(x)) for x in xs])
-    if len(dtype_set) > 1:
-        dtype = dtypes.result_type(*dtype_set)
-        xs = tree.map_structure(
-            lambda x: convert_to_tensor(x).astype(dtype), xs
-        )
+    dtype = dtypes.result_type(*[getattr(x, "dtype", type(x)) for x in xs])
+    xs = [
+        x if getattr(x, "dtype", None) == dtype else convert_to_tensor(x, dtype)
+        for x in xs
+    ]
     return np.concatenate(xs, axis=axis)
 
 
 def conjugate(x):
+    x = convert_to_tensor(x)
     return np.conjugate(x)
 
 
@@ -478,6 +482,7 @@ def conj(x):
 
 
 def copy(x):
+    x = convert_to_tensor(x)
     return np.copy(x)
 
 
@@ -584,20 +589,24 @@ def rad2deg(x):
 
 
 def diag(x, k=0):
+    x = convert_to_tensor(x)
     return np.diag(x, k=k)
 
 
 def diagflat(x, k=0):
+    x = convert_to_tensor(x)
     return np.diagflat(x, k=k)
 
 
 def diagonal(x, offset=0, axis1=0, axis2=1):
+    x = convert_to_tensor(x)
     axis1 = standardize_axis_for_numpy(axis1)
     axis2 = standardize_axis_for_numpy(axis2)
     return np.diagonal(x, offset=offset, axis1=axis1, axis2=axis2)
 
 
 def diff(a, n=1, axis=-1):
+    a = convert_to_tensor(a)
     return np.diff(a, n=n, axis=axis)
 
 
@@ -615,12 +624,11 @@ def dot(x1, x2):
 
 
 def dstack(xs):
-    dtype_set = set([getattr(x, "dtype", type(x)) for x in xs])
-    if len(dtype_set) > 1:
-        dtype = dtypes.result_type(*dtype_set)
-        xs = tree.map_structure(
-            lambda x: convert_to_tensor(x).astype(dtype), xs
-        )
+    dtype = dtypes.result_type(*[getattr(x, "dtype", type(x)) for x in xs])
+    xs = [
+        x if getattr(x, "dtype", None) == dtype else convert_to_tensor(x, dtype)
+        for x in xs
+    ]
     return np.dstack(xs)
 
 
@@ -630,6 +638,7 @@ def empty(shape, dtype=None):
 
 
 def empty_like(x, dtype=None):
+    x = convert_to_tensor(x)
     return np.empty_like(x, dtype=dtype)
 
 
@@ -650,6 +659,7 @@ def exp2(x):
 
 
 def expand_dims(x, axis):
+    x = convert_to_tensor(x)
     axis = standardize_axis_for_numpy(axis)
     return np.expand_dims(x, axis)
 
@@ -661,15 +671,18 @@ def expm1(x):
 
 
 def flip(x, axis=None):
+    x = convert_to_tensor(x)
     axis = standardize_axis_for_numpy(axis)
     return np.flip(x, axis=axis)
 
 
 def fliplr(x):
+    x = convert_to_tensor(x)
     return np.fliplr(x)
 
 
 def flipud(x):
+    x = convert_to_tensor(x)
     return np.flipud(x)
 
 
@@ -686,6 +699,7 @@ def full(shape, fill_value, dtype=None):
 
 
 def full_like(x, fill_value, dtype=None):
+    x = convert_to_tensor(x)
     return np.full_like(x, fill_value, dtype=dtype)
 
 
@@ -713,12 +727,11 @@ def greater_equal(x1, x2):
 
 
 def hstack(xs):
-    dtype_set = set([getattr(x, "dtype", type(x)) for x in xs])
-    if len(dtype_set) > 1:
-        dtype = dtypes.result_type(*dtype_set)
-        xs = tree.map_structure(
-            lambda x: convert_to_tensor(x).astype(dtype), xs
-        )
+    dtype = dtypes.result_type(*[getattr(x, "dtype", type(x)) for x in xs])
+    xs = [
+        x if getattr(x, "dtype", None) == dtype else convert_to_tensor(x, dtype)
+        for x in xs
+    ]
     return np.hstack(xs)
 
 
@@ -744,6 +757,7 @@ def identity(n, dtype=None):
 
 
 def imag(x):
+    x = convert_to_tensor(x)
     return np.imag(x)
 
 
@@ -963,10 +977,12 @@ def median(x, axis=None, keepdims=False):
 
 
 def meshgrid(*x, indexing="xy"):
+    x = [convert_to_tensor(a) for a in x]
     return np.meshgrid(*x, indexing=indexing)
 
 
 def min(x, axis=None, keepdims=False, initial=None):
+    x = convert_to_tensor(x)
     axis = standardize_axis_for_numpy(axis)
     return np.min(x, axis=axis, keepdims=keepdims, initial=initial)
 
@@ -1022,6 +1038,7 @@ def fmod(x1, x2):
 
 
 def moveaxis(x, source, destination):
+    x = convert_to_tensor(x)
     return np.moveaxis(x, source=source, destination=destination)
 
 
@@ -1072,6 +1089,7 @@ def nancumprod(x, axis=None, dtype=None):
 
 
 def nanmax(x, axis=None, keepdims=False):
+    x = convert_to_tensor(x)
     return np.nanmax(x, axis=axis, keepdims=keepdims)
 
 
@@ -1086,6 +1104,7 @@ def nanmedian(x, axis=None, keepdims=False):
 
 
 def nanmin(x, axis=None, keepdims=False):
+    x = convert_to_tensor(x)
     return np.nanmin(x, axis=axis, keepdims=keepdims)
 
 
@@ -1138,6 +1157,7 @@ def nanstd(x, axis=None, keepdims=False):
 
 
 def nansum(x, axis=None, keepdims=False):
+    x = convert_to_tensor(x)
     axis = standardize_axis_for_numpy(axis)
     dtype = standardize_dtype(x.dtype)
 
@@ -1159,6 +1179,7 @@ def nanvar(x, axis=None, keepdims=False):
 
 
 def nan_to_num(x, nan=0.0, posinf=None, neginf=None):
+    x = convert_to_tensor(x)
     return np.nan_to_num(x, nan=nan, posinf=posinf, neginf=neginf)
 
 
@@ -1175,10 +1196,12 @@ def not_equal(x1, x2):
 
 
 def zeros_like(x, dtype=None):
+    x = convert_to_tensor(x)
     return np.zeros_like(x, dtype=dtype)
 
 
 def ones_like(x, dtype=None):
+    x = convert_to_tensor(x)
     return np.ones_like(x, dtype=dtype)
 
 
@@ -1192,6 +1215,7 @@ def outer(x1, x2):
 
 
 def pad(x, pad_width, mode="constant", constant_values=None):
+    x = convert_to_tensor(x)
     kwargs = {}
     if constant_values is not None:
         if mode != "constant":
@@ -1229,6 +1253,7 @@ def prod(x, axis=None, keepdims=False, dtype=None):
 
 
 def ptp(x, axis=None, keepdims=False):
+    x = convert_to_tensor(x)
     return np.ptp(x, axis=axis, keepdims=keepdims)
 
 
@@ -1247,6 +1272,7 @@ def quantile(x, q, axis=None, method="linear", keepdims=False):
 
 
 def ravel(x):
+    x = convert_to_tensor(x)
     return np.ravel(x)
 
 
@@ -1258,6 +1284,7 @@ def unravel_index(indices, shape):
 
 
 def real(x):
+    x = convert_to_tensor(x)
     return np.real(x)
 
 
@@ -1268,14 +1295,17 @@ def reciprocal(x):
 
 
 def repeat(x, repeats, axis=None):
+    x = convert_to_tensor(x)
     return np.repeat(x, repeats, axis=axis)
 
 
 def reshape(x, newshape):
+    x = convert_to_tensor(x)
     return np.reshape(x, newshape)
 
 
 def roll(x, shift, axis=None):
+    x = convert_to_tensor(x)
     return np.roll(x, shift, axis=axis)
 
 
@@ -1296,6 +1326,7 @@ def searchsorted(sorted_sequence, values, side="left"):
 
 
 def sign(x):
+    x = convert_to_tensor(x)
     return np.sign(x)
 
 
@@ -1329,26 +1360,30 @@ def size(x):
 
 
 def sort(x, axis=-1):
+    x = convert_to_tensor(x)
     axis = standardize_axis_for_numpy(axis)
     return np.sort(x, axis=axis)
 
 
 def split(x, indices_or_sections, axis=0):
+    x = convert_to_tensor(x)
     axis = standardize_axis_for_numpy(axis)
     return np.split(x, indices_or_sections, axis=axis)
 
 
 def array_split(x, indices_or_sections, axis=0):
+    x = convert_to_tensor(x)
     axis = standardize_axis_for_numpy(axis)
     return np.array_split(x, indices_or_sections, axis=axis)
 
 
 def stack(x, axis=0):
     axis = standardize_axis_for_numpy(axis)
-    dtype_set = set([getattr(a, "dtype", type(a)) for a in x])
-    if len(dtype_set) > 1:
-        dtype = dtypes.result_type(*dtype_set)
-        x = tree.map_structure(lambda a: convert_to_tensor(a).astype(dtype), x)
+    dtype = dtypes.result_type(*[getattr(a, "dtype", type(a)) for a in x])
+    x = [
+        a if getattr(a, "dtype", None) == dtype else convert_to_tensor(a, dtype)
+        for a in x
+    ]
     return np.stack(x, axis=axis)
 
 
@@ -1360,15 +1395,18 @@ def std(x, axis=None, keepdims=False):
 
 
 def swapaxes(x, axis1, axis2):
+    x = convert_to_tensor(x)
     return np.swapaxes(x, axis1=axis1, axis2=axis2)
 
 
 def take(x, indices, axis=None):
+    x = convert_to_tensor(x)
     axis = standardize_axis_for_numpy(axis)
     return np.take(x, indices, axis=axis)
 
 
 def take_along_axis(x, indices, axis=None):
+    x = convert_to_tensor(x)
     axis = standardize_axis_for_numpy(axis)
     return np.take_along_axis(x, indices, axis=axis)
 
@@ -1398,10 +1436,12 @@ def tensordot(x1, x2, axes=2):
 
 
 def round(x, decimals=0):
+    x = convert_to_tensor(x)
     return np.round(x, decimals=decimals)
 
 
 def tile(x, repeats):
+    x = convert_to_tensor(x)
     return np.tile(x, repeats)
 
 
@@ -1423,10 +1463,12 @@ def tri(N, M=None, k=0, dtype=None):
 
 
 def tril(x, k=0):
+    x = convert_to_tensor(x)
     return np.tril(x, k=k)
 
 
 def triu(x, k=0):
+    x = convert_to_tensor(x)
     return np.triu(x, k=k)
 
 
@@ -1457,12 +1499,11 @@ def inner(x1, x2):
 
 
 def vstack(xs):
-    dtype_set = set([getattr(x, "dtype", type(x)) for x in xs])
-    if len(dtype_set) > 1:
-        dtype = dtypes.result_type(*dtype_set)
-        xs = tree.map_structure(
-            lambda x: convert_to_tensor(x).astype(dtype), xs
-        )
+    dtype = dtypes.result_type(*[getattr(x, "dtype", type(x)) for x in xs])
+    xs = [
+        x if getattr(x, "dtype", None) == dtype else convert_to_tensor(x, dtype)
+        for x in xs
+    ]
     return np.vstack(xs)
 
 
@@ -1554,6 +1595,7 @@ def float_power(x1, x2):
 
 
 def negative(x):
+    x = convert_to_tensor(x)
     return np.negative(x)
 
 
@@ -1587,6 +1629,7 @@ def squeeze(x, axis=None):
 
 
 def transpose(x, axes=None):
+    x = convert_to_tensor(x)
     axes = tuple(axes) if isinstance(axes, list) else axes
     return np.transpose(x, axes=axes)
 
@@ -1672,10 +1715,12 @@ def correlate(x1, x2, mode="valid"):
 
 
 def select(condlist, choicelist, default=0):
+    choicelist = [convert_to_tensor(x) for x in choicelist]
     return np.select(condlist, choicelist, default=default)
 
 
 def slogdet(x):
+    x = convert_to_tensor(x)
     return tuple(np.linalg.slogdet(x))
 
 

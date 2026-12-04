@@ -82,6 +82,7 @@ def cond(pred, true_fn, false_fn):
 
 
 def vectorized_map(function, elements):
+    elements = tree.map_structure(convert_to_tensor, elements)
     if not isinstance(elements, (list, tuple)):
         return np.stack([function(x) for x in elements])
     else:
@@ -362,6 +363,8 @@ def scatter(indices, values, shape):
 
 
 def scatter_update(inputs, indices, updates, reduction=None):
+    inputs = convert_to_tensor(inputs)
+    updates = convert_to_tensor(updates)
     indices = np.array(indices)
     indices = np.transpose(indices)
     idx = tuple(indices)
@@ -381,6 +384,7 @@ def scatter_update(inputs, indices, updates, reduction=None):
 
 
 def slice(inputs, start_indices, shape):
+    inputs = convert_to_tensor(inputs)
     # Validate inputs
     if len(start_indices) != len(shape):
         raise ValueError(
@@ -401,6 +405,8 @@ def slice(inputs, start_indices, shape):
 
 
 def slice_update(inputs, start_indices, updates):
+    inputs = convert_to_tensor(inputs)
+    updates = convert_to_tensor(updates)
     # Generate list of indices arrays for each dimension
     indices = [
         np.arange(start, start + length)
@@ -416,6 +422,7 @@ def slice_update(inputs, start_indices, updates):
 def switch(index, branches, *operands):
     index = convert_to_tensor(index, "int32")
     index = np.clip(index, 0, len(branches) - 1)
+    operands = tree.map_structure(convert_to_tensor, operands)
     return branches[index](*operands)
 
 
@@ -442,17 +449,18 @@ def while_loop(
 
 
 def fori_loop(lower, upper, body_fun, init_val):
-    val = init_val
+    val = tree.map_structure(convert_to_tensor, init_val)
     for i in range(lower, upper):
         val = body_fun(i, val)
     return val
 
 
 def stop_gradient(variable):
-    return variable
+    return convert_to_tensor(variable)
 
 
 def unstack(x, num=None, axis=0):
+    x = convert_to_tensor(x)
     return list(np.moveaxis(x, axis, 0))
 
 
