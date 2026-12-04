@@ -229,6 +229,34 @@ class KernelAxesTest(testing.TestCase):
         with self.assertRaisesRegex(ValueError, "batch_in"):
             axes.matrix((3, 4, 5), batch_in="free")
 
+    def test_matrix_keeps_free_and_batch_axes_in_kernel_order(self):
+        # Free axis before batch axis: `batch_in="columns"` keeps their
+        # relative kernel order rather than putting batch first.
+        contracted_first = KernelAxes(contracted=(0,), free=(1,), batch=(2,))
+        self.assertEqual(
+            contracted_first.matrix((4, 5, 3), batch_in="columns"),
+            ((0, 1, 2), 4, 15),
+        )
+        free_first = KernelAxes(contracted=(1,), free=(0,), batch=(2,))
+        self.assertEqual(
+            free_first.matrix((5, 4, 3), batch_in="columns"),
+            ((1, 0, 2), 4, 15),
+        )
+
+    @parameterized.named_parameters(
+        ("missing", (0,), (1,), ()),
+        ("duplicated", (0, 1), (1, 2), ()),
+        ("out_of_range", (0,), (1, 3), ()),
+    )
+    def test_matrix_validates_axes_partition_the_kernel(
+        self, contracted, free, batch
+    ):
+        axes = KernelAxes(contracted=contracted, free=free, batch=batch)
+        with self.assertRaisesRegex(
+            ValueError, r"partition the kernel axes.*rank-3.*kernel_axes="
+        ):
+            axes.matrix((2, 3, 4), batch_in="columns")
+
     def test_axes_are_stored_as_tuples(self):
         self.assertEqual(
             KernelAxes(contracted=[0, 1], free=[2]),

@@ -159,9 +159,9 @@ class Int4ProjectionHandlers:
         permutation, rows, columns = geometry.kernel_axes.matrix(
             weight.shape, batch_in="columns"
         )
-        flat_kernel = ops.reshape(
-            ops.transpose(weight, permutation), (rows, columns)
-        )
+        if permutation != tuple(range(len(weight.shape))):
+            weight = ops.transpose(weight, permutation)
+        flat_kernel = ops.reshape(weight, (rows, columns))
 
         if is_per_channel(block_size):
             # Symmetric codes with one scale per column.

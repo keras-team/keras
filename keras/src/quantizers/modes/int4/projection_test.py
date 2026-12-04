@@ -1,12 +1,16 @@
 """int4 stores an einsum kernel along its contraction, like `Dense`."""
 
 import numpy as np
+import pytest
 from absl.testing import parameterized
 
+from keras.src import backend
 from keras.src import dtype_policies
 from keras.src import layers
 from keras.src import ops
 from keras.src import testing
+from keras.src.quantizers.geometry import KernelAxes
+from keras.src.quantizers.geometry import ProjectionGeometry
 from keras.src.quantizers.quantization_config import Int4QuantizationConfig
 from keras.src.testing.test_utils import named_product
 
@@ -52,6 +56,24 @@ EQUATIONS = [
         output_shape=(None, 3, 8),
         permutation=(0, 1, 2),
         dims=(7, 24),
+    ),
+    # A free axis before a batch axis: both keep their kernel order in the
+    # columns (contracted-first stays the identity permutation).
+    dict(
+        testcase_name="free_before_batch_contracted_first",
+        equation="btde,dfe->btfe",
+        input_shape=(None, 5, 7, 3),
+        output_shape=(None, 4, 3),
+        permutation=(0, 1, 2),
+        dims=(7, 12),
+    ),
+    dict(
+        testcase_name="free_before_batch",
+        equation="btde,fde->btfe",
+        input_shape=(None, 5, 7, 3),
+        output_shape=(None, 4, 3),
+        permutation=(1, 0, 2),
+        dims=(7, 12),
     ),
     # A batch axis and no free axis: one column per head.
     dict(
@@ -185,6 +207,12 @@ class Int4EinsumLayoutTest(testing.TestCase):
             else:
                 self.assertAllEqual(stored, expected)
         self.assertEqual(tuple(layer._kernel.shape), (rows, -(-columns // 2)))
+        self.assertAllEqual(
+            np.transpose(
+                ops.convert_to_numpy(layer.kernel), permutation
+            ).reshape(dims),
+            ops.convert_to_numpy(dense.kernel),
+        )
         self.assertAllClose(
             np.transpose(_dequantized(layer), permutation).reshape(dims),
             _dequantized(dense),
@@ -258,3 +286,105 @@ class Int4EinsumLayoutTest(testing.TestCase):
         self.assertTrue(np.all(np.isfinite(outputs[1])))
         error = np.linalg.norm(outputs[1] - outputs[0])
         self.assertLess(error / np.linalg.norm(outputs[0]), 0.05)
+
+    @parameterized.named_parameters(
+        named_product(
+            [
+                dict(
+                    testcase_name="gemma_q",
+                    equation="btd,ndh->btnh",
+                    input_shape=(None, 5, 8),
+                    output_shape=(None, 2, 4),
+                ),
+                dict(
+                    testcase_name="expert_down",
+                    equation="btei,eid->bted",
+                    input_shape=(None, 5, 3, 7),
+                    output_shape=(None, 3, 8),
+                ),
+                dict(
+                    testcase_name="two_contracted_trailing",
+                    equation="abcd,edc->abe",
+                    input_shape=(None, 4, 3, 5),
+                    output_shape=(None, 6),
+                ),
+            ],
+            block_size=[-1, 3],
+        )
+    )
+    @pytest.mark.skipif(
+        not backend.SUPPORTS_GRADIENT,
+        reason="Backend does not support gradients.",
+    )
+    def test_input_gradient_matches_dequantized_einsum(
+        self, equation, input_shape, output_shape, block_size
+    ):
+        kernel = _kernel(equation, output_shape, input_shape, seed=9)
+        layer = _einsum(equation, output_shape, input_shape, kernel, block_size)
+        dequantized = ops.convert_to_tensor(_dequantized(layer))
+        x = ops.convert_to_tensor(_inputs(input_shape, seed=10))
+
+        actual = ops.grad(lambda inputs: ops.sum(layer(inputs)))(x)
+        expected = ops.grad(
+            lambda inputs: ops.sum(ops.einsum(equation, inputs, dequantized))
+        )(x)
+        self.assertAllClose(
+            actual,
+            expected,
+            atol=1e-5,
+            rtol=1e-5,
+            tpu_atol=1e-2,
+            tpu_rtol=1e-2,
+        )
+
+    def test_mis_declared_axes_raise(self):
+        class BadAxesGeometry(ProjectionGeometry):
+            @property
+            def kernel_axes(self):
+                # Axis 0 of the 3-D kernel has no role.
+                return KernelAxes(contracted=(1,), free=(2,))
+
+        class BadAxesProjection(layers.Layer):
+            def __init__(self, **kwargs):
+                super().__init__(**kwargs)
+                self.bias = None
+                self.activation = None
+
+            def build(self, input_shape):
+                self.kernel_shape = (2, 8, 4)
+                if self.quantization_mode:
+                    self.quantized_build(
+                        self.kernel_shape,
+                        mode=self.quantization_mode,
+                        config=self.quantization_config,
+                    )
+                if not self._strategy_owns_weight_storage():
+                    self._kernel = self.add_weight(
+                        name="kernel", shape=self.kernel_shape
+                    )
+
+            def _quantization_geometry(self):
+                return BadAxesGeometry(self)
+
+            @property
+            def variable_serialization_spec(self):
+                return {
+                    None: ["kernel"],
+                    "int4": ["kernel", "kernel_scale", "kernel_zero", "g_idx"],
+                }
+
+        # Quantizing raises with the float layer untouched.
+        layer = BadAxesProjection()
+        layer.build((None, 5, 8))
+        kernel = ops.convert_to_numpy(layer._kernel)
+        with self.assertRaisesRegex(ValueError, "partition the kernel axes"):
+            layer.quantize("int4", config=Int4QuantizationConfig(block_size=4))
+        self.assertIsNone(layer.quantization_mode)
+        self.assertIsNone(layer.quantization_config)
+        self.assertAllEqual(layer._kernel, kernel)
+
+        # Building directly under an int4 policy (e.g. checkpoint reload) also
+        # fails instead of silently allocating wrong-shaped variables.
+        reloaded = BadAxesProjection(dtype="int4/4_from_float32")
+        with self.assertRaisesRegex(ValueError, "partition the kernel axes"):
+            reloaded.build((None, 5, 8))

@@ -151,6 +151,7 @@ class KernelAxes:
         batch axes lead the rows (`batch_in="rows"`) or keep their place
         among the free axes in the columns (`batch_in="columns"`).
         """
+        self.validate(len(kernel_shape))
         problems, rows, columns = self.sizes(kernel_shape)
         if batch_in == "rows":
             permutation = self.batch + self.contracted + self.free
