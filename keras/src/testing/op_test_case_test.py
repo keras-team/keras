@@ -394,6 +394,19 @@ class OpTestTest(testing.TestCase):
             Case("test_eager").check_floatx("bfloat16", (X,), {})
         self.assertEqual(config.floatx(), "float32")
 
+    @pytest.mark.skipif(
+        config.backend() == "jax" and config.x64_mode() == "off",
+        reason="JAX computes in 32 bits in `off`",
+    )
+    def test_intx_ignored_fails(self):
+        class Case(op_test_case.OpTest, op_test_case.IntxOpTest):
+            op, reference_fn, inputs = CastsToInt32(), np.square, (X,)
+
+        case = Case("test_intx")
+        self.addCleanup(case.doCleanups)  # Restores `intx`.
+        with self.assertRaisesRegex(AssertionError, "int64"):
+            case.test_intx()
+
     def test_op_model(self):
         model = op_test_case._op_model(ops.add, (X, X[:1]), {})
         self.assertLen(model.inputs, 2)

@@ -2404,10 +2404,10 @@ def sum(x, axis=None, keepdims=False):
     if isinstance(x, (list, tuple)):
         x = stack(x)
     x = convert_to_tensor(x)
+    dtype = dtypes.accumulator_dtype(x.dtype)
     if axis == () or axis == []:
         # Torch handles the empty axis case differently from numpy.
-        return x
-    dtype = dtypes.accumulator_dtype(x.dtype)
+        return cast(x, dtype)
     return cast(torch.sum(x, dim=axis, keepdim=keepdims), dtype)
 
 

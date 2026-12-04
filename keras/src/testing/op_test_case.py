@@ -15,6 +15,7 @@ from keras.src import tree
 from keras.src.backend import config
 from keras.src.backend.common import KerasTensor
 from keras.src.backend.common import is_float_dtype
+from keras.src.backend.common import is_int_dtype
 from keras.src.backend.common import standardize_dtype
 from keras.src.models.model import model_from_json
 from keras.src.testing.test_case import TestCase
@@ -126,7 +127,8 @@ class OpTest(TestCase):
     `BinaryOpTest` adds `test_python_scalar_types_<dtype>_<side>` and
     `test_floatx_python_float_<floatx>` for a Python scalar operand.
     `CreationOpTest`, for an op without array inputs, adds one
-    `test_input_dtypes` that checks every case.
+    `test_input_dtypes` that checks every case. `IntxOpTest` adds `test_intx`
+    for an op whose integer outputs use `keras.config.intx()`.
     Subclass one of them, or `OpTest` for an op that fits neither. Every
     test of a subclass carries the `op_test` mark: `pytest -m op_test`.
 
@@ -558,6 +560,32 @@ class CreationOpTest(OpTest):
         # The Python arguments of each case set its output dtype.
         for inputs, kwargs in self._cases().values():
             self.check_input_dtypes((), inputs, kwargs)
+
+
+class IntxOpTest:
+    """Adds `test_intx` to the `OpTest` of an op whose integers use `intx`.
+
+    It is not a `TestCase` by itself: list it after the `OpTest` base, as in
+    `class SumTest(ReductionOpTest, IntxOpTest)`.
+
+    `test_intx`: for every case, under `keras.config.set_intx("int64")`, the
+    symbolic outputs match the eager ones and the integer outputs are int64.
+    Skipped on JAX in `"off"`, which computes in 32 bits; the `explicit_x64`
+    op tests cover JAX.
+    """
+
+    def test_intx(self):
+        if config.backend() == "jax" and config.x64_mode() == "off":
+            self.skipTest("JAX computes in 32 bits in `off`")
+        self.addCleanup(config.set_intx, config.intx())
+        config.set_intx("int64")
+        for inputs, kwargs in self._cases().values():
+            self.check_symbolic(inputs, kwargs)
+            outputs = self.op(
+                *_map_arrays(_to_tensor_with_dtype, inputs), **kwargs
+            )
+            for dtype in filter(is_int_dtype, _dtypes_of(outputs)):
+                self.assertEqual(dtype, "int64", _describe(inputs, kwargs))
 
 
 def _arrays(inputs):

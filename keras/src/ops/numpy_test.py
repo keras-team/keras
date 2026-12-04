@@ -12,6 +12,7 @@ import keras
 from keras.src import backend
 from keras.src import ops
 from keras.src import testing
+from keras.src import tree
 from keras.src.backend import config
 from keras.src.backend.common import KerasTensor
 from keras.src.backend.common import dtypes
@@ -21,6 +22,7 @@ from keras.src.backend.common import standardize_dtype
 from keras.src.ops import numpy as knp
 from keras.src.testing.op_test_case import BinaryOpTest
 from keras.src.testing.op_test_case import CreationOpTest
+from keras.src.testing.op_test_case import IntxOpTest
 from keras.src.testing.op_test_case import ReductionOpTest
 from keras.src.testing.op_test_case import UnaryOpTest
 from keras.src.testing.op_test_case import X
@@ -13374,6 +13376,50 @@ class NumpyDtypeTest(testing.TestCase):
             standardize_dtype(expected_output.dtype),
         )
 
+    @parameterized.named_parameters(
+        ("argmin", knp.argmin, (X,), {}, ["int64"]),
+        ("bincount", knp.bincount, (X[0],), {}, ["int64"]),
+        ("count_nonzero", knp.count_nonzero, (X,), {}, ["int64"]),
+        ("cumprod", knp.cumprod, (X.astype("bool"),), {}, ["int64"]),
+        ("cumsum", knp.cumsum, (X.astype("bool"),), {}, ["int64"]),
+        ("nanargmax", knp.nanargmax, (X,), {}, ["int64"]),
+        ("nanargmin", knp.nanargmin, (X,), {}, ["int64"]),
+        ("nancumprod", knp.nancumprod, (X.astype("bool"),), {}, ["int64"]),
+        ("nancumsum", knp.nancumsum, (X.astype("bool"),), {}, ["int64"]),
+        ("nanprod", knp.nanprod, (X,), {}, ["int64"]),
+        ("nansum", knp.nansum, (X,), {}, ["int64"]),
+        # 1-D, because PyTorch returns the indices as one tensor.
+        ("nonzero", knp.nonzero, (X[0],), {}, ["int64"]),
+        ("trace", knp.trace, (X,), {}, ["int64"]),
+        (
+            "unique",
+            knp.unique,
+            (X[0],),
+            {
+                "return_index": True,
+                "return_inverse": True,
+                "return_counts": True,
+            },
+            ["int32", "int64", "int64", "int64"],
+        ),
+    )
+    @pytest.mark.skipif(
+        config.backend() not in config._X64_BACKENDS,
+        reason="Needs `explicit_x64`.",
+    )
+    def test_intx(self, op, args, kwargs, expected):
+        # TODO: give each op an `OpTest` class with `IntxOpTest` instead.
+        self.addCleanup(config.set_intx, config.intx())
+        config.set_intx("int64")
+        # JAX computes in 32 bits in `off`.
+        with x64_mode_scope("explicit_x64"):
+            eager = op(*args, **kwargs)
+            specs = [KerasTensor(x.shape, x.dtype) for x in args]
+            symbolic = op(*specs, **kwargs)
+        eager_dtypes = [standardize_dtype(x.dtype) for x in tree.flatten(eager)]
+        self.assertEqual(eager_dtypes, expected)
+        self.assertEqual([x.dtype for x in tree.flatten(symbolic)], expected)
+
 
 @pytest.mark.skipif(
     testing.torch_uses_gpu(),
@@ -13735,7 +13781,7 @@ class DivideTest(BinaryOpTest):
             knp.divide(KerasTensor((2, 3)), KerasTensor((2, 3, 4)))
 
 
-class SumTest(ReductionOpTest):
+class SumTest(ReductionOpTest, IntxOpTest):
     op, op_class = knp.sum, knp.Sum
     reference_fn, jax_fn = np.sum, jnp.sum
 
@@ -13763,7 +13809,7 @@ class MeanTest(ReductionOpTest):
             self.assertAllClose(knp.mean(x), np.array(value, dtype))
 
 
-class ProdTest(ReductionOpTest):
+class ProdTest(ReductionOpTest, IntxOpTest):
     op, op_class = knp.prod, knp.Prod
     reference_fn, jax_fn = np.prod, jnp.prod
     cases = {
@@ -13781,7 +13827,7 @@ class ProdTest(ReductionOpTest):
         self.check_input_dtypes(("uint8",))
 
 
-class ArgmaxTest(UnaryOpTest):
+class ArgmaxTest(UnaryOpTest, IntxOpTest):
     op, op_class = knp.argmax, knp.Argmax
     reference_fn, jax_fn = np.argmax, jnp.argmax
     cases = {
@@ -13814,7 +13860,7 @@ class ArgmaxTest(UnaryOpTest):
         self.assertEqual(knp.argmax(x), 2)
 
 
-class ArgsortTest(UnaryOpTest):
+class ArgsortTest(UnaryOpTest, IntxOpTest):
     op, op_class = knp.argsort, knp.Argsort
     reference_fn, jax_fn = np.argsort, jnp.argsort
     # `Y` has no ties, which NumPy's default sort may order either way.
