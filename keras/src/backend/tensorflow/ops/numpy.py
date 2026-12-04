@@ -91,6 +91,8 @@ def add(x1, x2):
     )
     x1 = convert_to_tensor(x1, dtype)
     x2 = convert_to_tensor(x2, dtype)
+    if dtype == "bool":
+        return tf.logical_or(x1, x2)
     if (
         x1.shape.rank is None
         or x2.shape.rank is None
@@ -669,6 +671,8 @@ def multiply(x1, x2):
     )
     x1 = convert_to_tensor(x1, dtype)
     x2 = convert_to_tensor(x2, dtype)
+    if dtype == "bool":
+        return tf.logical_and(x1, x2)
     return tf.multiply(x1, x2)
 
 
@@ -1115,11 +1119,15 @@ def bitwise_and(x, y):
     dtype = dtypes.result_type(x.dtype, y.dtype)
     x = tf.cast(x, dtype)
     y = tf.cast(y, dtype)
+    if dtype == "bool":
+        return tf.logical_and(x, y)
     return tf.bitwise.bitwise_and(x, y)
 
 
 def bitwise_invert(x):
     x = convert_to_tensor(x)
+    if x.dtype == tf.bool:
+        return tf.logical_not(x)
     return tf.bitwise.invert(x)
 
 
@@ -1133,6 +1141,8 @@ def bitwise_or(x, y):
     dtype = dtypes.result_type(x.dtype, y.dtype)
     x = tf.cast(x, dtype)
     y = tf.cast(y, dtype)
+    if dtype == "bool":
+        return tf.logical_or(x, y)
     return tf.bitwise.bitwise_or(x, y)
 
 
@@ -1142,6 +1152,8 @@ def bitwise_xor(x, y):
     dtype = dtypes.result_type(x.dtype, y.dtype)
     x = tf.cast(x, dtype)
     y = tf.cast(y, dtype)
+    if dtype == "bool":
+        return tf.math.logical_xor(x, y)
     return tf.bitwise.bitwise_xor(x, y)
 
 
@@ -1707,6 +1719,8 @@ def greater(x1, x2):
     dtype = dtypes.result_type(x1.dtype, x2.dtype)
     x1 = tf.cast(x1, dtype)
     x2 = tf.cast(x2, dtype)
+    if dtype == "bool":
+        return tf.logical_and(x1, tf.logical_not(x2))
     return tf.greater(x1, x2)
 
 
@@ -1984,6 +1998,8 @@ def less(x1, x2):
     dtype = dtypes.result_type(x1.dtype, x2.dtype)
     x1 = tf.cast(x1, dtype)
     x2 = tf.cast(x2, dtype)
+    if dtype == "bool":
+        return tf.logical_and(tf.logical_not(x1), x2)
     return tf.less(x1, x2)
 
 
@@ -2171,6 +2187,8 @@ def maximum(x1, x2):
     )
     x1 = convert_to_tensor(x1, dtype)
     x2 = convert_to_tensor(x2, dtype)
+    if dtype == "bool":
+        return tf.logical_or(x1, x2)
     return tf.maximum(x1, x2)
 
 
@@ -2250,6 +2268,8 @@ def minimum(x1, x2):
     )
     x1 = convert_to_tensor(x1, dtype)
     x2 = convert_to_tensor(x2, dtype)
+    if dtype == "bool":
+        return tf.logical_and(x1, x2)
     return tf.minimum(x1, x2)
 
 
@@ -3393,6 +3413,10 @@ def float_power(x1, x2):
 
 @sparse.elementwise_unary
 def negative(x):
+    x = convert_to_tensor(x)
+    if x.dtype.is_unsigned:
+        # `tf.negative` doesn't support unsigned types. Wrap modulo 2**n.
+        return tf.subtract(tf.zeros_like(x), x)
     return tf.negative(x)
 
 

@@ -4483,6 +4483,25 @@ class NumpyTwoInputOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(out_f32, ref_f32)
         self.assertAllEqual(np.signbit(out_f32), np.signbit(ref_f32))
 
+    def test_binary_ops_with_bool_inputs(self):
+        x1 = np.array([True, False, True, False])
+        x2 = np.array([True, True, False, False])
+        expected = {
+            "add": np.logical_or,
+            "multiply": np.logical_and,
+            "maximum": np.logical_or,
+            "minimum": np.logical_and,
+            "less": lambda a, b: np.logical_and(~a, b),
+            "greater": lambda a, b: np.logical_and(a, ~b),
+            "bitwise_and": np.logical_and,
+            "bitwise_or": np.logical_or,
+            "bitwise_xor": np.logical_xor,
+        }
+        for name, reference in expected.items():
+            result = getattr(knp, name)(x1, x2)
+            self.assertEqual(standardize_dtype(result.dtype), "bool", name)
+            self.assertAllClose(result, reference(x1, x2), msg=name)
+
     def test_less(self):
         x = np.array([[1, 2, 3], [3, 2, 1]])
         y = np.array([[4, 5, 6], [3, 2, 1]])
@@ -5626,6 +5645,18 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
             knp.Var(axis=1, keepdims=True)(x),
             np.var(x, axis=1, keepdims=True),
         )
+
+    def test_negative_uint8(self):
+        x = np.array([200, 100, 50, 0], dtype="uint8")
+        result = knp.negative(x)
+        self.assertEqual(standardize_dtype(result.dtype), "uint8")
+        self.assertAllClose(result, np.negative(x))
+
+    def test_bitwise_not_bool(self):
+        x = np.array([True, False, True])
+        result = knp.bitwise_not(x)
+        self.assertEqual(standardize_dtype(result.dtype), "bool")
+        self.assertAllClose(result, np.invert(x))
 
     def test_negative(self):
         x = np.array([[1, 2, 3], [3, 2, 1]])
