@@ -616,18 +616,15 @@ def average(x, axis=None, weights=None):
 
 
 def bartlett(x):
-    x = convert_to_tensor(x)
-    return torch.signal.windows.bartlett(x)
+    return torch.signal.windows.bartlett(int(x), device=get_device())
 
 
 def hamming(x):
-    x = convert_to_tensor(x)
-    return torch.signal.windows.hamming(x)
+    return torch.signal.windows.hamming(int(x), device=get_device())
 
 
 def hanning(x):
-    x = convert_to_tensor(x)
-    return torch.signal.windows.hann(x)
+    return torch.signal.windows.hann(int(x), device=get_device())
 
 
 def heaviside(x1, x2):
@@ -646,8 +643,7 @@ def heaviside(x1, x2):
 
 
 def kaiser(x, beta):
-    x = convert_to_tensor(x)
-    return torch.signal.windows.kaiser(x, beta=beta)
+    return torch.signal.windows.kaiser(int(x), beta=beta, device=get_device())
 
 
 def bincount(x, weights=None, minlength=0, sparse=False):
@@ -731,8 +727,7 @@ def right_shift(x, y):
 
 
 def blackman(x):
-    x = convert_to_tensor(x)
-    return torch.signal.windows.blackman(x)
+    return torch.signal.windows.blackman(int(x), device=get_device())
 
 
 def broadcast_to(x, shape):
