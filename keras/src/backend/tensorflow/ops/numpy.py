@@ -931,6 +931,19 @@ def _keepdims(x, y, axis):
     return y
 
 
+def _nan_first_index(x, y, axis):
+    # NumPy, JAX and PyTorch treat NaN as the extreme value in `argmax` and
+    # `argmin` and return the index of the first NaN, but TensorFlow ignores
+    # it.
+    if axis is None:
+        axis = 0
+    is_nan = tf.math.is_nan(x)
+    first_nan = tf.argmax(
+        tf.cast(is_nan, "int32"), axis=axis, output_type="int32"
+    )
+    return tf.where(tf.reduce_any(is_nan, axis=axis), first_nan, y)
+
+
 def argmax(x, axis=None, keepdims=False):
     x = convert_to_tensor(x)
     dtype = standardize_dtype(x.dtype)
@@ -955,6 +968,7 @@ def argmax(x, axis=None, keepdims=False):
     if axis is None:
         x = tf.reshape(x, [-1])
     y = tf.argmax(x, axis=axis, output_type="int32")
+    y = _nan_first_index(x, y, axis)
     if keepdims:
         y = _keepdims(_x, y, axis)
     return y
@@ -984,9 +998,27 @@ def argmin(x, axis=None, keepdims=False):
     if axis is None:
         x = tf.reshape(x, [-1])
     y = tf.argmin(x, axis=axis, output_type="int32")
+    y = _nan_first_index(x, y, axis)
     if keepdims:
         y = _keepdims(_x, y, axis)
     return y
+
+
+def _argsort_nan_last(x, axis=-1):
+    # `tf.argsort` doesn't order NaN. Sort stably by value, then stably move
+    # the NaN to the end, as NumPy, JAX and PyTorch do.
+    x = convert_to_tensor(x)
+    if "float" not in standardize_dtype(x.dtype):
+        return tf.argsort(x, axis=axis, stable=True)
+    is_nan = tf.math.is_nan(x)
+    x = tf.where(is_nan, tf.constant(np.inf, x.dtype), x)
+    order = tf.argsort(x, axis=axis, stable=True)
+    nan_flags = tf.cast(
+        take_along_axis(is_nan, order, axis=axis),
+        "int32",
+    )
+    nan_order = tf.argsort(nan_flags, axis=axis, stable=True)
+    return take_along_axis(order, nan_order, axis=axis)
 
 
 def argsort(x, axis=-1):
@@ -1001,7 +1033,9 @@ def argsort(x, axis=-1):
     if axis is None:
         x = tf.reshape(x, [-1])
         axis = 0
-    return tf.argsort(x, axis=axis)
+    if "float" not in standardize_dtype(x.dtype):
+        return tf.argsort(x, axis=axis)
+    return _argsort_nan_last(x, axis=axis)
 
 
 def array(x, dtype=None):
@@ -2890,7 +2924,18 @@ def sort(x, axis=-1):
     if ori_dtype == "bool":
         x = tf.cast(x, "int8")
         return tf.cast(tf.sort(x, axis=axis), ori_dtype)
-    return tf.sort(x, axis=axis)
+    if "float" not in ori_dtype:
+        return tf.sort(x, axis=axis)
+    # `tf.sort` doesn't order NaN. Sort with NaN as +inf, then put NaN back at
+    # the end, as NumPy, JAX and PyTorch do.
+    is_nan = tf.math.is_nan(x)
+    num_nan = tf.reduce_sum(tf.cast(is_nan, "int32"), axis=axis, keepdims=True)
+    y = tf.sort(tf.where(is_nan, tf.constant(np.inf, x.dtype), x), axis=axis)
+    size = tf.shape(y)[axis]
+    shape = [1] * y.shape.rank
+    shape[axis] = -1
+    index = tf.reshape(tf.range(size), shape)
+    return tf.where(index >= size - num_nan, tf.constant(np.nan, x.dtype), y)
 
 
 def split(x, indices_or_sections, axis=0):
@@ -3802,7 +3847,7 @@ def unique(
     if sorted:
         num_unique = tf.shape(y)[axis]
         if is_flatten or y.shape.rank == 1:
-            sort_order = tf.argsort(y)
+            sort_order = _argsort_nan_last(y)
         else:
             # Multi-D lexicographical sort
             perm = list(range(y.shape.rank))
@@ -3815,7 +3860,7 @@ def unique(
 
             def body(i, current_indices):
                 col = tf.gather(y_2d[:, i], current_indices)
-                perm_sort = tf.argsort(col, stable=True)
+                perm_sort = _argsort_nan_last(col)
                 return i - 1, tf.gather(current_indices, perm_sort)
 
             def cond(i, current_indices):

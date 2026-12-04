@@ -5516,6 +5516,52 @@ class NumpyTwoInputOpsCorrectnessTest(testing.TestCase):
 
 
 class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
+    @parameterized.named_parameters(
+        named_product(
+            dtype=["float32", "float16", "bfloat16"],
+            axis=[0, 1, -1, None],
+            op=["sort", "argsort", "argmax", "argmin"],
+            keepdims=[False, True],
+        )
+    )
+    def test_sort_and_arg_ops_with_nan(self, dtype, axis, op, keepdims):
+        if dtype == "bfloat16" and backend.backend() == "numpy":
+            self.skipTest("NumPy doesn't order NaN of bfloat16 correctly.")
+        if keepdims and op in ("sort", "argsort"):
+            self.skipTest("`keepdims` only applies to `argmax` and `argmin`.")
+        x = np.array(
+            [
+                [1.0, np.nan, 3.0, np.inf, np.nan],
+                [np.nan, 2.0, 5.0, -np.inf, 0],
+            ],
+            dtype="float32",
+        )
+        # NumPy has no bfloat16, and the values are exact in float16.
+        expected = x.astype("float16")
+        x = knp.array(x, dtype=dtype)
+        kwargs = {"keepdims": keepdims} if op in ("argmax", "argmin") else {}
+        self.assertAllClose(
+            ops.cast(getattr(knp, op)(x, axis=axis, **kwargs), "float32"),
+            getattr(np, op)(expected, axis=axis, **kwargs).astype("float32"),
+        )
+
+    def test_unique_with_nan(self):
+        # NaN is sorted last and each NaN is kept, as in NumPy-like backends.
+        x = np.array([3.0, np.nan, 1.0, np.nan, 2.0, 1.0], dtype="float32")
+        values, index, inverse, counts = knp.unique(
+            x, return_index=True, return_inverse=True, return_counts=True
+        )
+        self.assertAllClose(values, [1.0, 2.0, 3.0, np.nan, np.nan])
+        self.assertAllClose(index, [2, 4, 0, 1, 3])
+        self.assertAllClose(inverse, [2, 3, 0, 4, 1, 0])
+        self.assertAllClose(counts, [2, 1, 1, 1, 1])
+
+        # Along an axis.
+        x = np.array([[1.0, np.nan], [0.0, 1.0], [1.0, np.nan]], "float32")
+        self.assertAllClose(
+            knp.unique(x, axis=0), [[0.0, 1.0], [1.0, np.nan], [1.0, np.nan]]
+        )
+
     @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
     def test_array_split(self, backend_agnostic_ops):
         config._set_use_backend_agnostic_ops(backend_agnostic_ops)

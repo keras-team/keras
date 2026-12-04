@@ -69,7 +69,18 @@ def segment_prod(data, segment_ids, num_segments=None, sorted=False):
 
 
 def top_k(x, k, sorted=True, is_stable=True):
-    return tf.math.top_k(x, k, sorted=sorted)
+    x = convert_to_tensor(x)
+    if not x.dtype.is_floating:
+        return tf.math.top_k(x, k, sorted=sorted)
+    # `tf.math.top_k` doesn't rank NaN. NumPy, JAX and PyTorch treat NaN as
+    # the largest value, so rank it above everything, including `inf`, and
+    # then read the values back from the input.
+    is_nan = tf.math.is_nan(x)
+    key = tf.where(x == np.inf, tf.constant(x.dtype.max, x.dtype), x)
+    key = tf.where(is_nan, tf.constant(np.inf, x.dtype), key)
+    _, indices = tf.math.top_k(key, k, sorted=sorted)
+    values = tf.gather(x, indices, batch_dims=x.shape.rank - 1)
+    return values, indices
 
 
 def in_top_k(targets, predictions, k):
