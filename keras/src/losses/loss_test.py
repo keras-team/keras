@@ -2,8 +2,10 @@ import os
 import pickle
 
 import numpy as np
+import pytest
 from absl.testing import parameterized
 
+from keras.src import backend
 from keras.src import dtype_policies
 from keras.src import layers
 from keras.src import losses as losses_module
@@ -142,7 +144,6 @@ class LossTest(testing.TestCase):
             loss_fn(y_true, y_pred, sample_weight=tiled),
         )
 
-        # The sample weight also combines with a mask.
         mask = np.array([[1, 1, 1, 0, 0]] * 3, "bool")
         masked_pred = ops.convert_to_tensor(y_pred)
         set_keras_mask(masked_pred, mask)
@@ -153,9 +154,11 @@ class LossTest(testing.TestCase):
             loss_fn(y_true, masked_pred_tiled, sample_weight=tiled),
         )
 
+    @pytest.mark.skipif(
+        backend.backend() == "numpy",
+        reason="The NumPy backend doesn't support `fit`.",
+    )
     def test_fit_with_1d_sample_weight_and_sequence_output(self):
-        if config.backend() == "numpy":
-            self.skipTest("The NumPy backend doesn't support `fit`.")
         model = models.Sequential(
             [
                 layers.Input((5,)),

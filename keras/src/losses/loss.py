@@ -184,12 +184,12 @@ def reduce_weighted_values(
 
     if (
         sample_weight is not None
-        and len(sample_weight.shape) == 1
-        and len(values.shape) > 1
+        and len(ops.shape(sample_weight)) == 1
+        and len(ops.shape(values)) > 1
     ):
         # A per-sample weight applies to every element of its sample.
         sample_weight = ops.reshape(
-            sample_weight, (-1,) + (1,) * (len(values.shape) - 1)
+            sample_weight, (-1,) + (1,) * (len(ops.shape(values)) - 1)
         )
 
     # Merge mask and sample weight into sample weight.
