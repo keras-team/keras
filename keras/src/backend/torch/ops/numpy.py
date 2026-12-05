@@ -2104,7 +2104,8 @@ def take(x, indices, axis=None):
     x = convert_to_tensor(x)
     indices = convert_to_tensor(indices).long()
     # Correct the indices using "fill" mode which is the same as in jax
-    x_dim = x.shape[axis] if axis is not None else x.shape[0]
+    # With `axis=None` the input is flattened, so wrap with the total size.
+    x_dim = x.shape[axis] if axis is not None else x.numel()
     indices = torch.where(
         indices < 0,
         indices + x_dim,
@@ -2131,7 +2132,8 @@ def take_along_axis(x, indices, axis=None):
     x = convert_to_tensor(x)
     indices = convert_to_tensor(indices).long()
     # Correct the indices using "fill" mode which is the same as in jax
-    x_dim = x.shape[axis] if axis is not None else x.shape[0]
+    # With `axis=None` the input is flattened, so wrap with the total size.
+    x_dim = x.shape[axis] if axis is not None else x.numel()
     indices = torch.where(
         indices < 0,
         indices + x_dim,

@@ -5235,6 +5235,16 @@ class NumpyTwoInputOpsCorrectnessTest(testing.TestCase):
             knp.take(x, indices, axis=2), np.take(x, indices, axis=2)
         )
 
+        # Test with negative indices & axis=None (indexes the flattened input)
+        x = np.arange(6, dtype="float32").reshape(2, 3)
+        self.assertAllClose(knp.take(x, -1), np.take(x, -1))
+        for indices in (np.array([[0, -1]]), np.array([-1, -4])):
+            self.assertAllClose(knp.take(x, indices), np.take(x, indices))
+
+        # Test with a scalar input & axis=None
+        x = np.array(5.0)
+        self.assertAllClose(knp.take(x, 0), np.take(x, 0))
+
     @parameterized.named_parameters(
         named_product(
             [
@@ -5365,6 +5375,14 @@ class NumpyTwoInputOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(
             knp.TakeAlongAxis(axis=2)(x, indices),
             np.take_along_axis(x, indices, axis=2),
+        )
+
+        # Test with negative indices & axis=None
+        x = np.arange(6, dtype="float32").reshape(2, 3)
+        indices = np.array([-1, -6], dtype=np.int32)
+        self.assertAllClose(
+            knp.take_along_axis(x, indices, axis=None),
+            np.take_along_axis(x, indices, axis=None),
         )
 
     def test_tensordot(self):
