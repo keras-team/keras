@@ -1337,6 +1337,44 @@ class CoreOpsCorrectnessTest(testing.TestCase):
             np.array([[1, 2, 3], [4, 10, 11], [7, 12, 13]]),
         )
 
+    @parameterized.named_parameters(
+        ("eager", "eager"),
+        ("tf_function", "tf_function"),
+        ("jit_compile", "jit_compile"),
+    )
+    def test_slice_update_gradient(self, mode):
+        if backend.backend() != "tensorflow":
+            self.skipTest("TensorFlow only.")
+        import tensorflow as tf
+
+        weights = tf.constant([1.0, 2.0, 3.0, 4.0])
+
+        def grads(inputs, updates, start):
+            def fn(inputs, updates):
+                with tf.GradientTape() as tape:
+                    tape.watch([inputs, updates])
+                    out = core.slice_update(inputs, [start], updates)
+                    loss = tf.reduce_sum(out * weights)
+                return tape.gradient(loss, [inputs, updates])
+
+            if mode == "tf_function":
+                fn = tf.function(fn)
+            elif mode == "jit_compile":
+                fn = tf.function(fn, jit_compile=True)
+            return fn(inputs, updates)
+
+        inputs = tf.zeros((4,))
+        updates = tf.constant([10.0, 20.0])
+
+        inputs_grad, updates_grad = grads(inputs, updates, 1)
+        self.assertAllClose(inputs_grad, [1.0, 0.0, 0.0, 4.0])
+        self.assertAllClose(updates_grad, [2.0, 3.0])
+
+        # Out of bounds start indices are clamped, as in the forward pass.
+        inputs_grad, updates_grad = grads(inputs, updates, 3)
+        self.assertAllClose(inputs_grad, [1.0, 2.0, 0.0, 0.0])
+        self.assertAllClose(updates_grad, [3.0, 4.0])
+
     @pytest.mark.requires_trainable_backend
     def test_stop_gradient(self):
         class ExampleLayer(layers.Layer):
