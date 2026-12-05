@@ -2,8 +2,10 @@ import os
 import pickle
 
 import numpy as np
+import pytest
 from absl.testing import parameterized
 
+from keras.src import backend
 from keras.src import dtype_policies
 from keras.src import layers
 from keras.src import losses as losses_module
@@ -129,6 +131,59 @@ class LossTest(testing.TestCase):
         loss = loss_fn(y_true, y_pred, sample_weight=sample_weight)
         self.assertEqual(standardize_dtype(loss.dtype), "float32")
         self.assertAllClose(loss, 0)  # No NaN.
+
+    def test_1d_sample_weight_with_sequence_output(self):
+        sample_weight = np.array([1.0, 2.0, 0.5], "float32")
+        y_true = np.random.RandomState(0).rand(3, 5, 2).astype("float32")
+        y_pred = np.random.RandomState(1).rand(3, 5, 2).astype("float32")
+        tiled = np.tile(sample_weight[:, None], (1, 5))
+
+        loss_fn = losses_module.MeanSquaredError()
+        self.assertAllClose(
+            loss_fn(y_true, y_pred, sample_weight=sample_weight),
+            loss_fn(y_true, y_pred, sample_weight=tiled),
+        )
+
+        mask = np.array([[1, 1, 1, 0, 0]] * 3, "bool")
+        masked_pred = ops.convert_to_tensor(y_pred)
+        set_keras_mask(masked_pred, mask)
+        masked_pred_tiled = ops.convert_to_tensor(y_pred)
+        set_keras_mask(masked_pred_tiled, mask)
+        self.assertAllClose(
+            loss_fn(y_true, masked_pred, sample_weight=sample_weight),
+            loss_fn(y_true, masked_pred_tiled, sample_weight=tiled),
+        )
+
+    @pytest.mark.skipif(
+        backend.backend() == "numpy",
+        reason="The NumPy backend doesn't support `fit`.",
+    )
+    def test_fit_with_1d_sample_weight_and_sequence_output(self):
+        model = models.Sequential(
+            [
+                layers.Input((5,)),
+                layers.Embedding(6, 4),
+                layers.Dense(4, activation="softmax"),
+            ]
+        )
+        model.compile("sgd", "sparse_categorical_crossentropy")
+        x = np.random.RandomState(0).randint(0, 6, (3, 5))
+        y = np.random.RandomState(1).randint(0, 4, (3, 5))
+        sample_weight = np.array([1.0, 2.0, 0.5], "float32")
+        model.fit(x, y, sample_weight=sample_weight, batch_size=3, verbose=0)
+        loss_1d = model.evaluate(
+            x, y, sample_weight=sample_weight, batch_size=3, verbose=0
+        )
+        # Recompile so a different weight rank doesn't reuse the traced step.
+        model.compile("sgd", "sparse_categorical_crossentropy")
+        loss_2d = model.evaluate(
+            x,
+            y,
+            sample_weight=np.tile(sample_weight[:, None], (1, 5)),
+            batch_size=3,
+            verbose=0,
+        )
+        self.assertAllClose(loss_1d, loss_2d)
 
     def test_mask_and_sample_weight(self):
         sample_weight = np.array([0.4, 0.3, 0.2, 0.1])
