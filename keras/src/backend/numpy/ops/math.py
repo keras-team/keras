@@ -243,7 +243,9 @@ def stft(
             )
         win = np.pad(win, [[l_pad, r_pad]])
     else:
-        win = np.ones((sequence_length + l_pad + r_pad), dtype=x.dtype)
+        win = np.pad(
+            np.ones((sequence_length,), dtype=x.dtype), [[l_pad, r_pad]]
+        )
 
     x = scipy.signal.stft(
         x,
@@ -292,7 +294,7 @@ def istft(
             )
         win = np.pad(win, [[l_pad, r_pad]])
     else:
-        win = np.ones((sequence_length + l_pad + r_pad), dtype=dtype)
+        win = np.pad(np.ones((sequence_length,), dtype=dtype), [[l_pad, r_pad]])
 
     x = scipy.signal.istft(
         x,
@@ -307,7 +309,7 @@ def istft(
     )[-1]
 
     # scale
-    x = x / win.sum() if window is not None else x / sequence_stride
+    x = x / win.sum()
 
     start = 0 if center is False else fft_length // 2
     if length is not None:
