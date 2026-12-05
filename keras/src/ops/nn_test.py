@@ -1679,6 +1679,57 @@ class NNOpsCorrectnessTest(testing.TestCase):
             [-0.63212055, 0.0, 1.0, 2.0, 3.0],
         )
 
+    def test_conv_ops_with_empty_batch(self):
+        x = np.zeros((0, 6, 6, 3), dtype="float32")
+        out = knn.conv(x, np.zeros((2, 2, 3, 4), dtype="float32"))
+        self.assertEqual(tuple(out.shape), (0, 5, 5, 4))
+        out = knn.conv(
+            x,
+            np.zeros((2, 2, 3, 4), dtype="float32"),
+            strides=2,
+            padding="same",
+        )
+        self.assertEqual(tuple(out.shape), (0, 3, 3, 4))
+        out = knn.depthwise_conv(x, np.zeros((3, 3, 3, 2), dtype="float32"))
+        self.assertEqual(tuple(out.shape), (0, 4, 4, 6))
+        out = knn.separable_conv(
+            x,
+            np.zeros((3, 3, 3, 2), dtype="float32"),
+            np.zeros((1, 1, 6, 5), dtype="float32"),
+        )
+        self.assertEqual(tuple(out.shape), (0, 4, 4, 5))
+
+    def test_conv_ops_with_empty_batch_dynamic(self):
+        if backend.backend() != "tensorflow":
+            self.skipTest("Dynamic batch test is TensorFlow-specific.")
+        import tensorflow as tf
+
+        kernel = np.zeros((2, 2, 3, 4), dtype="float32")
+        dw_kernel = np.zeros((3, 3, 3, 2), dtype="float32")
+        pw_kernel = np.zeros((1, 1, 6, 5), dtype="float32")
+        spec = [tf.TensorSpec((None, 6, 6, 3), tf.float32)]
+
+        @tf.function(input_signature=spec)
+        def run_conv(x):
+            return knn.conv(x, kernel)
+
+        @tf.function(input_signature=spec)
+        def run_depthwise(x):
+            return knn.depthwise_conv(x, dw_kernel)
+
+        @tf.function(input_signature=spec)
+        def run_separable(x):
+            return knn.separable_conv(x, dw_kernel, pw_kernel)
+
+        empty = tf.zeros((0, 6, 6, 3))
+        self.assertEqual(tuple(run_conv(empty).shape), (0, 5, 5, 4))
+        self.assertEqual(tuple(run_depthwise(empty).shape), (0, 4, 4, 6))
+        self.assertEqual(tuple(run_separable(empty).shape), (0, 4, 4, 5))
+        full = tf.ones((2, 6, 6, 3))
+        self.assertEqual(tuple(run_conv(full).shape), (2, 5, 5, 4))
+        self.assertEqual(tuple(run_depthwise(full).shape), (2, 4, 4, 6))
+        self.assertEqual(tuple(run_separable(full).shape), (2, 4, 4, 5))
+
     def test_glu(self):
         x = np.array([-1, 0, 1, 2, 3, 4], dtype=np.float32)
         self.assertAllClose(
@@ -1841,6 +1892,17 @@ class NNOpsCorrectnessTest(testing.TestCase):
         )
         self.assertEqual(y_cf.shape, (2, 3, 32, 32))
 
+    def test_adaptive_pool_output_size_one(self):
+        # Regression test: used to crash the process on the TF backend.
+        rng = np.random.RandomState(0)
+        for shape in [(2, 7, 3), (2, 7, 5, 3), (2, 7, 5, 4, 3)]:
+            x = rng.rand(*shape).astype("float32")
+            axes = tuple(range(1, len(shape) - 1))
+            out = knn.adaptive_max_pool(x, 1, data_format="channels_last")
+            self.assertAllClose(out, x.max(axis=axes, keepdims=True))
+            out = knn.adaptive_average_pool(x, 1, data_format="channels_last")
+            self.assertAllClose(out, x.mean(axis=axes, keepdims=True))
+
     def test_adaptive_average_pool(self):
         x = np.ones((2, 64, 64, 3), dtype="float32")
         y = knn.adaptive_average_pool(
@@ -1853,6 +1915,21 @@ class NNOpsCorrectnessTest(testing.TestCase):
             x_cf, output_size=(32, 32), data_format="channels_first"
         )
         self.assertEqual(y_cf.shape, (2, 3, 32, 32))
+
+    @parameterized.named_parameters(
+        named_product(
+            pool_type=["max", "average"],
+            data_format=["channels_last", "channels_first"],
+        )
+    )
+    def test_pool_default_strides(self, pool_type, data_format):
+        # `strides` defaults to `pool_size`.
+        shape = (2, 6, 4, 3) if data_format == "channels_last" else (2, 3, 6, 4)
+        x = np.arange(144, dtype="float32").reshape(shape)
+        pool = knn.max_pool if pool_type == "max" else knn.average_pool
+        default = pool(x, 2, data_format=data_format)
+        explicit = pool(x, 2, strides=2, data_format=data_format)
+        self.assertAllClose(default, explicit)
 
     def test_average_pool_valid_padding(self):
         data_format = config.image_data_format()
