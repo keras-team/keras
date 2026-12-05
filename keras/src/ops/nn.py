@@ -2469,14 +2469,20 @@ def ctc_loss(target, output, target_length, output_length, mask_index=0):
     """CTC (Connectionist Temporal Classification) loss.
 
     Args:
-        target: A tensor of shape `(batch_size, max_length)` containing
-            the true labels in integer format.
-        output: A tensor of shape `(batch_size, max_length, num_classes)`
+        target: A tensor of shape `(batch_size, target_max_length)` containing
+            the true labels in integer format. `target_max_length` is the
+            padded label axis; it may differ from the logits time axis.
+        output: A tensor of shape `(batch_size, output_max_length, num_classes)`
             containing logits (the output of your model).
+            `output_max_length` is the padded time axis and may differ from
+            `target_max_length`; it must be large enough for a valid CTC
+            alignment.
         target_length: A tensor of shape `(batch_size,)` containing the
-            true label lengths.
+            true label lengths. Each value must be at most `target_max_length`
+            (`target.shape[1]`).
         output_length: A tensor of shape `(batch_size,)` containing the
-            output lengths.
+            output lengths. Each value must be at most `output_max_length`
+            (`output.shape[1]`).
         mask_index: The index of the mask character in the vocabulary.
             Defaults to `0`.
     """
