@@ -2085,3 +2085,50 @@ def space_to_depth(x, block_size, data_format="channels_last"):
         # NHWC -> NCHW
         x = tf.transpose(x, [0, 3, 1, 2])
         return x
+
+
+def ragged_dot(lhs, rhs, group_sizes):
+    from keras.src.backend.tensorflow.ops.numpy import matmul as tf_matmul
+
+    lhs = convert_to_tensor(lhs)
+    rhs = convert_to_tensor(rhs)
+    group_sizes = convert_to_tensor(group_sizes)
+
+    lhs_dtype = standardize_dtype(lhs.dtype)
+    rhs_dtype = standardize_dtype(rhs.dtype)
+    if lhs_dtype == "int8" and rhs_dtype == "int8":
+        out_dtype = "int32"
+    else:
+        out_dtype = result_type(lhs_dtype, rhs_dtype)
+        if lhs_dtype != out_dtype:
+            lhs = cast(lhs, out_dtype)
+        if rhs_dtype != out_dtype:
+            rhs = cast(rhs, out_dtype)
+
+    group_sizes = tf.cast(group_sizes, tf.int32)
+    ends = tf.cumsum(group_sizes)
+    starts = ends - group_sizes
+    lhs_shape = tf.shape(lhs)
+    rhs_shape = tf.shape(rhs)
+    m = lhs_shape[0]
+    num_groups = rhs_shape[0]
+    n = rhs_shape[2]
+    row_idx = tf.range(m, dtype=tf.int32)
+    zero_in = tf.zeros((), dtype=lhs.dtype)
+    zero_out = tf.zeros((), dtype=out_dtype)
+
+    def cond(i, acc):
+        return i < num_groups
+
+    def body(i, acc):
+        mask = tf.expand_dims(
+            tf.logical_and(row_idx >= starts[i], row_idx < ends[i]), axis=-1
+        )
+        lhs_masked = tf.where(mask, lhs, zero_in)
+        chunk = tf_matmul(lhs_masked, rhs[i])
+        acc = acc + tf.where(mask, chunk, zero_out)
+        return i + 1, acc
+
+    init_acc = tf.zeros((m, n), dtype=out_dtype)
+    _, out = tf.while_loop(cond, body, (tf.constant(0, tf.int32), init_acc))
+    return out
