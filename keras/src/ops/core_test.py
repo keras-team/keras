@@ -1023,6 +1023,13 @@ class CoreOpsCorrectnessTest(testing.TestCase):
         y = ops.saturate_cast(x, "uint32")
         self.assertAllEqual(y, np.array([4294967040, 0, 7]))
 
+        # Test custom dtypes (like bfloat16) where np.nextafter is not supported
+        # and limits must be nudged safely without raising TypeError.
+        x = ops.cast(np.array([150.0]), "bfloat16")
+        y = ops.saturate_cast(x, "int8")
+        self.assertDType(y, "int8")
+        self.assertAllEqual(y, np.array([127]))
+
     def test_scan(self):
         # Test cumsum
         def cumsum(carry, xs):
