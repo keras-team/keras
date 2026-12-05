@@ -1719,12 +1719,29 @@ def greater_equal(x1, x2):
     return tf.greater_equal(x1, x2)
 
 
-def hstack(xs):
+def _stack_inputs(xs, ndim):
+    # Converts `xs` to tensors of a common dtype that have at least `ndim`
+    # dimensions, like `np.atleast_1d` / `np.atleast_2d`.
     dtype_set = set([getattr(x, "dtype", type(x)) for x in xs])
     if len(dtype_set) > 1:
         dtype = dtypes.result_type(*dtype_set)
-        xs = tree.map_structure(lambda x: convert_to_tensor(x, dtype), xs)
-    if len(xs[0].shape) == 1:
+        xs = [convert_to_tensor(x, dtype) for x in xs]
+    else:
+        xs = [convert_to_tensor(x) for x in xs]
+    out = []
+    for x in xs:
+        rank = x.shape.rank
+        if rank == 0:
+            x = tf.reshape(x, (1,) * ndim)
+        elif rank == 1 and ndim == 2:
+            x = tf.expand_dims(x, axis=0)
+        out.append(x)
+    return out
+
+
+def hstack(xs):
+    xs = _stack_inputs(xs, 1)
+    if xs[0].shape.rank == 1:
         return tf.concat(xs, axis=0)
     return tf.concat(xs, axis=1)
 
@@ -3274,11 +3291,7 @@ def inner(x1, x2):
 
 
 def vstack(xs):
-    dtype_set = set([getattr(x, "dtype", type(x)) for x in xs])
-    if len(dtype_set) > 1:
-        dtype = dtypes.result_type(*dtype_set)
-        xs = tree.map_structure(lambda x: convert_to_tensor(x, dtype), xs)
-    return tf.concat(xs, axis=0)
+    return tf.concat(_stack_inputs(xs, 2), axis=0)
 
 
 def vsplit(x, indices_or_sections):
@@ -3886,7 +3899,8 @@ def column_stack(xs):
     if len(dtype_set) > 1:
         dtype = dtypes.result_type(*dtype_set)
         xs = [tf.cast(x, dtype) for x in xs]
-    xs = [tf.expand_dims(x, axis=-1) if len(x.shape) == 1 else x for x in xs]
+    xs = [tf.reshape(x, (1, 1)) if x.shape.rank == 0 else x for x in xs]
+    xs = [tf.expand_dims(x, axis=-1) if x.shape.rank == 1 else x for x in xs]
     return tf.concat(xs, axis=1)
 
 
