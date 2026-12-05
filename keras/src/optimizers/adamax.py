@@ -127,14 +127,17 @@ class Adamax(optimizer.Optimizer):
                 backend.ops.numpy.abs(gradient),
             ),
         )
+        # Fold the bias correction into the step size. Multiplying it into the
+        # denominator underflows to zero in half precision when `u` is zero.
+        one = backend.ops.cast(1.0, variable.dtype)
+        alpha = backend.ops.numpy.divide(
+            lr, backend.ops.numpy.subtract(one, beta_1_power)
+        )
         self.assign_sub(
             variable,
             backend.ops.numpy.divide(
-                backend.ops.numpy.multiply(lr, m),
-                backend.ops.numpy.multiply(
-                    (1 - beta_1_power),
-                    backend.ops.numpy.add(u, self.epsilon),
-                ),
+                backend.ops.numpy.multiply(alpha, m),
+                backend.ops.numpy.add(u, self.epsilon),
             ),
         )
 
