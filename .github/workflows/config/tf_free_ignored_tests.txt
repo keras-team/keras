@@ -391,9 +391,6 @@ keras/src/utils/jax_layer_test.py::TestJaxLayer::test_jax_layer_stateless
 keras/src/utils/jax_layer_test.py::TestJaxLayer::test_jax_layer_training_independent
 keras/src/utils/jax_layer_test.py::TestJaxLayer::test_jax_layer_training_state
 keras/src/utils/jax_layer_test.py::TestJaxLayer::test_jax_layer_training_state_dtype_policy
-keras/src/utils/jax_layer_test.py::TestJaxLayer::test_rng_seeding
-keras/src/utils/jax_layer_test.py::TestJaxLayer::test_with_different_argument_order
-keras/src/utils/jax_layer_test.py::TestJaxLayer::test_with_training_in_call_fn_but_not_init_fn
 keras/src/utils/text_dataset_utils_test.py::TextDatasetFromDirectoryTest::test_sample_count_tf
 keras/src/utils/text_dataset_utils_test.py::TextDatasetFromDirectoryTest::test_text_dataset_from_directory_binary_tf
 keras/src/utils/text_dataset_utils_test.py::TextDatasetFromDirectoryTest::test_text_dataset_from_directory_follow_links_tf

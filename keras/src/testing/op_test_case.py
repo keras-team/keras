@@ -15,6 +15,7 @@ from keras.src import tree
 from keras.src.backend import config
 from keras.src.backend.common import KerasTensor
 from keras.src.backend.common import is_float_dtype
+from keras.src.backend.common import is_int_dtype
 from keras.src.backend.common import standardize_dtype
 from keras.src.models.model import model_from_json
 from keras.src.testing.test_case import TestCase
@@ -45,18 +46,6 @@ _SKIPPED_DTYPES = {
         "uint32": "Not supported by the torch backend",
         "uint64": "Not supported by the torch backend",
     },
-}
-
-# Also skipped in `off`: NumPy and torch keep 64-bit inputs but cap only some
-# results to 32 bits, so eager, symbolic and JAX disagree (#24040).
-_OFF_REASON = "In `off`, 64-bit results are capped unevenly (#24040)"
-_SKIPPED_DTYPES_IN_OFF = {
-    "numpy": {
-        "int64": _OFF_REASON,
-        "uint64": _OFF_REASON,
-        "float64": _OFF_REASON,
-    },
-    "torch": {"int64": _OFF_REASON, "float64": _OFF_REASON},
 }
 
 # Tolerance of the value checks when an output or its reference is a 16-bit
@@ -137,6 +126,9 @@ class OpTest(TestCase):
     `jax_fn`'s and the symbolic output dtypes equal the eager ones.
     `BinaryOpTest` adds `test_python_scalar_types_<dtype>_<side>` and
     `test_floatx_python_float_<floatx>` for a Python scalar operand.
+    `CreationOpTest`, for an op without array inputs, adds one
+    `test_input_dtypes` that checks every case. `IntxOpTest` adds `test_intx`
+    for an op whose integer outputs use `keras.config.intx()`.
     Subclass one of them, or `OpTest` for an op that fits neither. Every
     test of a subclass carries the `op_test` mark: `pytest -m op_test`.
 
@@ -434,21 +426,27 @@ class OpTest(TestCase):
         `symbolic_shapes` has one shape per array input, with `None` for the
         unknown dimensions; by default the arrays' shapes. The symbolic
         outputs must have the structure and dtypes of the eager outputs, and
-        their known dimensions.
+        their known dimensions. Without array inputs, the symbolic outputs
+        come from `op_class`'s `compute_output_spec`.
         """
         arrays = _arrays(inputs)
-        if not arrays:
+        if arrays:
+            if symbolic_shapes is None:
+                symbolic_shapes = [x.shape for x in arrays]
+            tensors = [_to_tensor_with_dtype(x) for x in arrays]
+            keras_tensors = [  # With the dtypes Keras gave the arrays.
+                KerasTensor(shape, dtype=standardize_dtype(t.dtype))
+                for shape, t in zip(symbolic_shapes, tensors, strict=True)
+            ]
+            symbolic_inputs = _with_arrays(inputs, keras_tensors)
+            symbolic = self.op(*symbolic_inputs, **kwargs)
+            eager = self.op(*_with_arrays(inputs, tensors), **kwargs)
+        elif self.op_class is not None:  # No tensor to trace: ask the spec.
+            symbolic_inputs = inputs
+            symbolic = self.op_class(**kwargs).compute_output_spec(*inputs)
+            eager = self.op(*inputs, **kwargs)
+        else:
             self.skipTest("No array inputs, so no symbolic path")
-        if symbolic_shapes is None:
-            symbolic_shapes = [x.shape for x in arrays]
-        tensors = [_to_tensor_with_dtype(x) for x in arrays]
-        keras_tensors = [  # With the dtypes Keras gave the arrays.
-            KerasTensor(shape, dtype=standardize_dtype(t.dtype))
-            for shape, t in zip(symbolic_shapes, tensors, strict=True)
-        ]
-        symbolic_inputs = _with_arrays(inputs, keras_tensors)
-        symbolic = self.op(*symbolic_inputs, **kwargs)
-        eager = self.op(*_with_arrays(inputs, tensors), **kwargs)
         msg = (
             f"Output differs: symbolic={_format_specs(symbolic)}, "
             f"eager={_format_specs(eager)} "
@@ -472,10 +470,7 @@ class OpTest(TestCase):
         """
         if inputs is None:
             inputs, kwargs = self._first_case()
-        backend_name = config.backend()
-        skipped = _SKIPPED_DTYPES.get(backend_name, {})
-        if config.x64_mode() == "off":
-            skipped = skipped | _SKIPPED_DTYPES_IN_OFF.get(backend_name, {})
+        skipped = _SKIPPED_DTYPES.get(config.backend(), {})
         for dtype in dtypes:
             if dtype in skipped:
                 self.skipTest(f"{dtype}: {skipped[dtype]}")
@@ -497,7 +492,8 @@ class OpTest(TestCase):
             _dtypes_of(jax_outputs),
             f"Output dtype differs from JAX for {_describe(inputs, kwargs)}",
         )
-        self.check_symbolic(inputs, kwargs)
+        if _arrays(inputs) or self.op_class is not None:  # Else no spec.
+            self.check_symbolic(inputs, kwargs)
 
 
 class UnaryOpTest(OpTest):
@@ -555,6 +551,41 @@ class ReductionOpTest(UnaryOpTest):
         ]
         for keepdims in (False, True)
     }
+
+
+class CreationOpTest(OpTest):
+    """`OpTest` of an op without array inputs, e.g. `arange`."""
+
+    def test_input_dtypes(self):
+        # The Python arguments of each case set its output dtype.
+        for inputs, kwargs in self._cases().values():
+            self.check_input_dtypes((), inputs, kwargs)
+
+
+class IntxOpTest:
+    """Adds `test_intx` to the `OpTest` of an op whose integers use `intx`.
+
+    It is not a `TestCase` by itself: list it after the `OpTest` base, as in
+    `class SumTest(ReductionOpTest, IntxOpTest)`.
+
+    `test_intx`: for every case, under `keras.config.set_intx("int64")`, the
+    symbolic outputs match the eager ones and the integer outputs are int64.
+    Skipped on JAX in `"off"`, which computes in 32 bits; the `explicit_x64`
+    op tests cover JAX.
+    """
+
+    def test_intx(self):
+        if config.backend() == "jax" and config.x64_mode() == "off":
+            self.skipTest("JAX computes in 32 bits in `off`")
+        self.addCleanup(config.set_intx, config.intx())
+        config.set_intx("int64")
+        for inputs, kwargs in self._cases().values():
+            self.check_symbolic(inputs, kwargs)
+            outputs = self.op(
+                *_map_arrays(_to_tensor_with_dtype, inputs), **kwargs
+            )
+            for dtype in filter(is_int_dtype, _dtypes_of(outputs)):
+                self.assertEqual(dtype, "int64", _describe(inputs, kwargs))
 
 
 def _arrays(inputs):
