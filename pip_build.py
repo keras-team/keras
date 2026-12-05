@@ -39,48 +39,48 @@ to_copy = ["pyproject.toml", "README.md"]
 def export_version_string(version, is_nightly=False):
     """Export Version and Package Name."""
     if is_nightly:
+        import tomlkit
+
         date = datetime.datetime.now()
         # Strip any suffix such as `.dev0` before adding the nightly suffix.
         version = re.sub(r"([0-9]+\.[0-9]+\.[0-9]+).*", r"\1", version)
         version += f".dev{date:%Y%m%d%H}"
-        # Update `name = "keras"` with "keras-nightly"
-        pyproj_pth = pathlib.Path("pyproject.toml")
-        pyproj_str = pyproj_pth.read_text().replace(
-            'name = "keras"', 'name = "keras-nightly"'
-        )
-        # Point every `keras-*` extra, such as `mlx = ["keras-mlx~=3.16.0"]`,
-        # in `[project.optional-dependencies]` at its nightly package, with a
+        # Update `name` and point every `keras-*` extra in
+        # `[project.optional-dependencies]` at its nightly package, with a
         # `.dev0` specifier so that nightly versions satisfy it.
-        opt_match = re.search(
-            r"(?ms)^\[project\.optional-dependencies\][ \t]*(?:#[^\n]*)?\n"
-            r"(.*?)(?=^\[|\Z)",
-            pyproj_str,
-        )
-        if not opt_match:
+        pyproj_pth = pathlib.Path("pyproject.toml")
+        doc = tomlkit.parse(pyproj_pth.read_text())
+        project = doc.get("project")
+        if not project or project.get("name") != package:
+            raise ValueError(
+                f"Could not find `[project]` name `{package}` for nightly"
+            )
+        project["name"] = f"{package}-nightly"
+
+        optional_deps = project.get("optional-dependencies")
+        if optional_deps is None:
             raise ValueError(
                 "Could not find `[project.optional-dependencies]` for nightly"
             )
-        opt_block, extra_subs = re.subn(
-            r'^([a-z0-9_-]+[ \t]*=[ \t]*\[[ \t]*)(["\'])'
-            r"(keras-[a-z0-9_-]+(?<!-nightly))"
-            r"(~=[0-9]+\.[0-9]+\.[0-9]+)(?:\.dev[0-9]+)?\2"
-            r"([ \t]*\][ \t]*(?:#.*)?)$",
-            r"\1\2\3-nightly\4.dev0\2\5",
-            opt_match.group(1),
-            flags=re.MULTILINE,
-        )
-        if extra_subs == 0 or re.search(
-            r'^[^#\n]*["\']keras-[a-z0-9_-]+(?<!-nightly)(?![a-z0-9_-])',
-            opt_block,
-            flags=re.MULTILINE,
-        ):
+        extra_subs = 0
+        for reqs in optional_deps.values():
+            for i, req in enumerate(reqs):
+                match = re.match(
+                    r"^(keras-[a-z0-9_-]+)"
+                    r"(?:(~=[0-9]+\.[0-9]+\.[0-9]+)(?:\.dev[0-9]+)?\Z)?",
+                    req,
+                )
+                if not match or match.group(1).endswith("-nightly"):
+                    continue
+                if not match.group(2):
+                    raise ValueError(
+                        f"Could not rewrite `{req}` extra for nightly"
+                    )
+                reqs[i] = f"{match.group(1)}-nightly{match.group(2)}.dev0"
+                extra_subs += 1
+        if extra_subs == 0:
             raise ValueError("Could not rewrite `keras-*` extras for nightly")
-        pyproj_str = (
-            pyproj_str[: opt_match.start(1)]
-            + opt_block
-            + pyproj_str[opt_match.end(1) :]
-        )
-        pyproj_pth.write_text(pyproj_str)
+        pyproj_pth.write_text(tomlkit.dumps(doc))
 
     # Make sure to export the __version__ string
     with open(os.path.join(package, "src", "version.py")) as f:
