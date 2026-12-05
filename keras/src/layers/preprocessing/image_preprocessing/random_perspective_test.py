@@ -269,3 +269,61 @@ class RandomPerspectiveTest(testing.TestCase):
         self.assertAllClose(
             output["boxes"], expected_boxes, atol=1e-3, rtol=1e-3
         )
+
+    @parameterized.named_parameters(
+        ("xywh", "xywh", [[[20.0, 12.0, 24.0, 14.0]]]),
+        ("yxyx", "yxyx", [[[12.0, 20.0, 26.0, 44.0]]]),
+        ("center_xywh", "center_xywh", [[[32.0, 19.0, 24.0, 14.0]]]),
+        (
+            "rel_xyxy",
+            "rel_xyxy",
+            [[[20.0 / 64.0, 12.0 / 40.0, 44.0 / 64.0, 26.0 / 40.0]]],
+        ),
+    )
+    def test_random_perspective_preserves_bounding_box_format(self, fmt, boxes):
+        images = np.zeros((1, 40, 64, 3), dtype="float32")
+        xyxy_boxes = np.array([[[20.0, 12.0, 44.0, 26.0]]], dtype="float32")
+        labels = np.array([[1.0]], dtype="float32")
+
+        xyxy_layer = layers.RandomPerspective(
+            factor=1.0, scale=0.5, bounding_box_format="xyxy", seed=1
+        )
+        fmt_layer = layers.RandomPerspective(
+            factor=1.0, scale=0.5, bounding_box_format=fmt, seed=1
+        )
+
+        out_xyxy = xyxy_layer(
+            {
+                "images": images,
+                "bounding_boxes": {"boxes": xyxy_boxes, "labels": labels},
+            },
+            training=True,
+        )
+        out_fmt = fmt_layer(
+            {
+                "images": images,
+                "bounding_boxes": {
+                    "boxes": np.array(boxes, dtype="float32"),
+                    "labels": labels,
+                },
+            },
+            training=True,
+        )
+
+        from keras.src.layers.preprocessing.image_preprocessing import (
+            bounding_boxes,
+        )
+
+        expected = bounding_boxes.converters.convert_format(
+            out_xyxy["bounding_boxes"]["boxes"],
+            source="xyxy",
+            target=fmt,
+            height=40,
+            width=64,
+        )
+        self.assertAllClose(
+            out_fmt["bounding_boxes"]["boxes"],
+            expected,
+            atol=1e-3,
+            rtol=1e-3,
+        )
