@@ -345,6 +345,60 @@ def resize(
     return resized
 
 
+def _affine_transform_wrap(images, transform, interpolation):
+    # `ImageProjectiveTransformV3` doesn't handle the image border correctly
+    # when `fill_mode="wrap"`, so sample the neighbors of each source
+    # coordinate with wrapped indices instead. `images` has shape `(N, H, W, C)`
+    # and `transform` has shape `(N, 8)`.
+    images = tf.convert_to_tensor(images)
+    height = tf.shape(images)[1]
+    width = tf.shape(images)[2]
+    channels = tf.shape(images)[3]
+    ys, xs = tf.meshgrid(
+        tf.range(height, dtype=tf.float32),
+        tf.range(width, dtype=tf.float32),
+        indexing="ij",
+    )
+    xs, ys = xs[None], ys[None]
+    t = [transform[:, i, None, None] for i in range(8)]
+    denominator = t[6] * xs + t[7] * ys + 1.0
+    src_x = (t[0] * xs + t[1] * ys + t[2]) / denominator
+    src_y = (t[3] * xs + t[4] * ys + t[5]) / denominator
+
+    # A single transform is applied to every image in the batch.
+    batch = tf.shape(images)[0]
+    src_x = tf.broadcast_to(src_x, (batch, height, width))
+    src_y = tf.broadcast_to(src_y, (batch, height, width))
+    flat = tf.reshape(images, (batch, height * width, channels))
+    flat = tf.cast(flat, tf.float32)
+
+    def sample(ys_, xs_):
+        indices = tf.math.floormod(ys_, height) * width
+        indices = indices + tf.math.floormod(xs_, width)
+        indices = tf.reshape(indices, (batch, height * width))
+        return tf.gather(flat, indices, batch_dims=1)
+
+    if interpolation == "nearest":
+        result = sample(
+            tf.cast(tf.floor(src_y + 0.5), tf.int32),
+            tf.cast(tf.floor(src_x + 0.5), tf.int32),
+        )
+    else:
+        x0 = tf.floor(src_x)
+        y0 = tf.floor(src_y)
+        wx = tf.reshape(src_x - x0, (batch, height * width, 1))
+        wy = tf.reshape(src_y - y0, (batch, height * width, 1))
+        x0 = tf.cast(x0, tf.int32)
+        y0 = tf.cast(y0, tf.int32)
+        top = sample(y0, x0) * (1.0 - wx) + sample(y0, x0 + 1) * wx
+        bottom = sample(y0 + 1, x0) * (1.0 - wx) + sample(y0 + 1, x0 + 1) * wx
+        result = top * (1.0 - wy) + bottom * wy
+    if images.dtype.is_integer:
+        result = tf.round(result)
+    result = tf.cast(result, images.dtype)
+    return tf.reshape(result, tf.shape(images))
+
+
 def affine_transform(
     images,
     transform,
@@ -393,14 +447,19 @@ def affine_transform(
     if data_format == "channels_first":
         images = tf.transpose(images, (0, 2, 3, 1))
 
-    affined = tf.raw_ops.ImageProjectiveTransformV3(
-        images=images,
-        transforms=tf.cast(transform, dtype=tf.float32),
-        output_shape=tf.shape(images)[1:-1],
-        fill_value=fill_value,
-        interpolation=interpolation.upper(),
-        fill_mode=fill_mode.upper(),
-    )
+    if fill_mode == "wrap" and interpolation in ("bilinear", "nearest"):
+        affined = _affine_transform_wrap(
+            images, tf.cast(transform, dtype=tf.float32), interpolation
+        )
+    else:
+        affined = tf.raw_ops.ImageProjectiveTransformV3(
+            images=images,
+            transforms=tf.cast(transform, dtype=tf.float32),
+            output_shape=tf.shape(images)[1:-1],
+            fill_value=fill_value,
+            interpolation=interpolation.upper(),
+            fill_mode=fill_mode.upper(),
+        )
     affined = tf.ensure_shape(affined, images.shape)
 
     if data_format == "channels_first":
