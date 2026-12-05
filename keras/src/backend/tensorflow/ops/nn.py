@@ -173,9 +173,9 @@ def gelu(x, approximate=True):
 
 
 def celu(x, alpha=1.0):
-    return tf.maximum(x, 0.0) + alpha * tf.math.expm1(
-        tf.minimum(x, 0.0) / alpha
-    )
+    # `tf.where` keeps the gradient at `x == 0` equal to 1, whereas summing
+    # `tf.maximum` and `tf.minimum` terms counts it twice.
+    return tf.where(x > 0, x, alpha * tf.math.expm1(tf.minimum(x, 0.0) / alpha))
 
 
 def glu(x, axis=-1):
@@ -1889,7 +1889,6 @@ def dot_product_attention(
         num_query_heads is not None
         and num_kv_heads is not None
         and num_query_heads > num_kv_heads
-        and num_kv_heads > 1
     ):
         groups = num_query_heads // num_kv_heads
         key = tf.repeat(key, repeats=groups, axis=2)
