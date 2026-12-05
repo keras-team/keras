@@ -2495,6 +2495,13 @@ class NNOpsCorrectnessTest(testing.TestCase):
             np.array([[1.206961], [0.778139], [1.061154], [0.913015]]),
         )
 
+    def test_binary_crossentropy_large_logits(self):
+        # The loss grows linearly with the logit instead of saturating.
+        target = np.array([0.0, 1.0, 1.0, 0.0], dtype="float32")
+        output = np.array([100.0, -100.0, 100.0, -100.0], dtype="float32")
+        result = knn.binary_crossentropy(target, output, from_logits=True)
+        self.assertAllClose(result, [100.0, 100.0, 0.0, 0.0])
+
     @parameterized.product(
         shape=[(4, 1), (4, 5, 1), (4, 1, 1), (4, 5, 1, 1), (2, 1, 3)],
         from_logits=[True, False],
