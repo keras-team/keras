@@ -28,6 +28,11 @@ class StringLookupTest(testing.TestCase):
         self.run_class_serialization_test(layer)
         self.assertEqual(layer.get_config()["vocabulary"], ["a", "b", "c"])
 
+    def test_numpy_string_array_input(self):
+        layer = layers.StringLookup(vocabulary=["a", "b"])
+        output = layer(np.array([["a", "z"]]))
+        self.assertAllClose(output, np.array([[1, 0]]))
+
     def test_vocabulary_file(self):
         temp_dir = self.get_temp_dir()
         vocab_path = os.path.join(temp_dir, "vocab.txt")
