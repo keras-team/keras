@@ -97,9 +97,41 @@ class LionTest(testing.TestCase):
 
     @pytest.mark.requires_trainable_backend
     def test_ema(self):
-        # TODO: test correctness
-        model = keras.Sequential([keras.layers.Dense(10)])
-        model.compile(optimizer=Lion(use_ema=True), loss="mse")
-        x = keras.ops.zeros((1, 5))
-        y = keras.ops.zeros((1, 10))
-        model.fit(x, y)
+        optimizer = Lion(learning_rate=1.0, use_ema=True, ema_momentum=0.9)
+        var = backend.Variable([1.0, 2.0], dtype="float32")
+        grads = ops.array([0.1, 0.2], dtype="float32")
+
+        # First step: EMA is initialized to the first updated variable value
+        optimizer.apply_gradients([(grads, var)])
+        v1 = var.numpy()
+        self.assertAllClose(optimizer._model_variables_moving_average[0], v1)
+
+        # Second step: EMA is updated
+        optimizer.apply_gradients([(grads, var)])
+        v2 = var.numpy()
+        expected_ema = 0.9 * v1 + 0.1 * v2
+        self.assertAllClose(
+            optimizer._model_variables_moving_average[0], expected_ema
+        )
+
+        # Finalize: model variable is overwritten by EMA
+        optimizer.finalize_variable_values([var])
+        self.assertAllClose(var, expected_ema)
+
+        # Test model.fit()
+        model = keras.Sequential(
+            [keras.layers.Dense(10, kernel_initializer="ones", use_bias=False)]
+        )
+        model.compile(
+            optimizer=Lion(use_ema=True, ema_momentum=0.9), loss="mse"
+        )
+        x = ops.ones((1, 5))
+        y = ops.zeros((1, 10))
+        model.fit(x, y, verbose=0)
+
+        # Weights are finalized at the end of fit()
+        # So model weights should match EMA weights
+        optimizer = model.optimizer
+        ema_weights = optimizer._model_variables_moving_average[0].numpy()
+        model_weights = model.trainable_variables[0].numpy()
+        self.assertAllClose(model_weights, ema_weights)
