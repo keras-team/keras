@@ -24,13 +24,23 @@ def normalize(x, axis=-1, order=2):
 
     if isinstance(x, np.ndarray):
         # NumPy input
-        norm = np.linalg.norm(x, order, axis)
+        if isinstance(axis, (tuple, list)):
+            # `np.linalg.norm` computes a matrix norm when `axis` contains two
+            # axes (e.g. the spectral norm for `order=2`). Use a vector norm
+            # over the selected axes to match the backend tensor path.
+            dtype = np.result_type(x.dtype, np.float32)
+            norm = np.sum(
+                np.abs(x.astype(dtype, copy=False)) ** order,
+                axis=tuple(axis),
+                keepdims=True,
+            ) ** (1 / order)
+        else:
+            norm = np.linalg.norm(x, order, axis)
+            if axis is not None:
+                norm = np.expand_dims(norm, axis)
+
         norm = np.where(norm == 0, 1, norm)
-
-        if axis is None:
-            return x / norm
-
-        return x / np.expand_dims(norm, axis)
+        return x / norm
 
     # Backend tensor input
     return ops.nn.normalize(x, axis=axis, order=order)

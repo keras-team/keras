@@ -104,6 +104,18 @@ class TestNumericalUtils(testing.TestCase):
         self.assertEqual(out.shape, x.shape)
         self.assertAllClose(out, np.array([0.6, 0.8]))
 
+    def test_normalize_numpy_tuple_axis_uses_vector_norm(self):
+        x = np.array([[3.0, 0.0], [4.0, 5.0]])
+        axis = (0, 1)
+        norm = np.sum(np.abs(x) ** 2, axis=axis, keepdims=True) ** 0.5
+        expected = x / norm
+
+        out = numerical_utils.normalize(x, axis=axis, order=2)
+
+        self.assertIsInstance(out, np.ndarray)
+        self.assertEqual(out.shape, x.shape)
+        self.assertAllClose(out, expected)
+
     def test_build_pos_neg_masks(self):
         query_labels = np.array([0, 1, 2, 2, 0])
         key_labels = np.array([0, 1, 2, 0, 2])
