@@ -6326,6 +6326,25 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
             np.count_nonzero(x, axis=1),
         )
 
+    @parameterized.named_parameters(
+        ("axis_0", 0),
+        ("axis_1", 1),
+        ("axis_2", 2),
+        ("axis_neg_1", -1),
+        ("axes_0_1", (0, 1)),
+        ("axes_0_2", (0, 2)),
+        ("axes_1_2", (1, 2)),
+        ("axes_all", (0, 1, 2)),
+    )
+    def test_count_nonzero_high_rank_axis(self, axis):
+        x = np.random.RandomState(0).randint(0, 2, (2, 3, 4))
+        self.assertAllClose(
+            knp.count_nonzero(x, axis=axis), np.count_nonzero(x, axis=axis)
+        )
+        self.assertAllClose(
+            knp.CountNonzero(axis=axis)(x), np.count_nonzero(x, axis=axis)
+        )
+
     @parameterized.product(
         axis=[None, 0, 1, -1],
         dtype=[None, "int32", "float32"],
