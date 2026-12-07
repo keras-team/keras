@@ -1368,16 +1368,13 @@ class SparseCategoricalFocalCrossentropy(LossFunctionWrapper):
 class SparseCategoricalCrossentropy(LossFunctionWrapper):
     """Computes the crossentropy loss between the labels and predictions.
 
-    Use this crossentropy loss function when there are two or more label
-    classes.  We expect labels to be provided as integers. If you want to
-    provide labels using `one-hot` representation, please use
-    `CategoricalCrossentropy` loss.  There should be `# classes` floating point
-    values per feature for `y_pred` and a single floating point value per
-    feature for `y_true`.
+    Use this loss when there are two or more classes. For each target position,
+    `y_true` contains one integer class index and `y_pred` contains one
+    floating-point value per class. For one-hot labels, use
+    `CategoricalCrossentropy`.
 
-    In the snippet below, there is a single floating point value per example for
-    `y_true` and `num_classes` floating pointing values per example for
-    `y_pred`. The shape of `y_true` is `[batch_size]` and the shape of `y_pred`
+    In the example below, the class indices `[1, 2]` give one label per
+    example. The shape of `y_true` is `[batch_size]` and the shape of `y_pred`
     is `[batch_size, num_classes]`.
 
     Args:
@@ -2706,7 +2703,7 @@ def sparse_categorical_crossentropy(
     """Computes the sparse categorical crossentropy loss.
 
     Args:
-        y_true: Ground truth values.
+        y_true: Labels with one integer class index per target position.
         y_pred: The predicted values.
         from_logits: Whether `y_pred` is expected to be a logits tensor. By
             default, we assume that `y_pred` encodes a probability distribution.
@@ -2727,8 +2724,8 @@ def sparse_categorical_crossentropy(
 
     Examples:
 
-    >>> y_true = [1, 2]
-    >>> y_pred = [[0.05, 0.95, 0], [0.1, 0.8, 0.1]]
+    >>> y_true = np.array([1, 2])
+    >>> y_pred = np.array([[0.05, 0.95, 0], [0.1, 0.8, 0.1]], dtype="float32")
     >>> loss = keras.losses.sparse_categorical_crossentropy(y_true, y_pred)
     >>> assert loss.shape == (2,)
     >>> loss

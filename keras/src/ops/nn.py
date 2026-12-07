@@ -2153,12 +2153,12 @@ def sparse_categorical_crossentropy(target, output, from_logits=False, axis=-1):
             of the tensors.
 
     Returns:
-        Integer tensor: The computed sparse categorical cross-entropy
+        Floating-point tensor: The computed sparse categorical cross-entropy
         loss between `target` and `output`.
 
     Example:
 
-    >>> target = keras.ops.convert_to_tensor([0, 1, 2], dtype=int32)
+    >>> target = keras.ops.convert_to_tensor([0, 1, 2], dtype="int32")
     >>> output = keras.ops.convert_to_tensor(
     ... [[0.9, 0.05, 0.05],
     ...  [0.1, 0.8, 0.1],

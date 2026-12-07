@@ -259,13 +259,10 @@ class CategoricalCrossentropy(reduction_metrics.MeanMetricWrapper):
 class SparseCategoricalCrossentropy(reduction_metrics.MeanMetricWrapper):
     """Computes the crossentropy metric between the labels and predictions.
 
-    Use this crossentropy metric when there are two or more label classes.
-    It expects labels to be provided as integers. If you want to provide labels
-    that are one-hot encoded, please use the `CategoricalCrossentropy`
-    metric instead.
-
-    There should be `num_classes` floating point values per feature for `y_pred`
-    and a single floating point value per feature for `y_true`.
+    Use this metric when there are two or more classes. For each target
+    position, `y_true` contains one integer class index and `y_pred` contains
+    one floating-point value per class. For one-hot labels, use
+    `CategoricalCrossentropy`.
 
     Args:
         name: (Optional) string name of the metric instance.
@@ -280,26 +277,17 @@ class SparseCategoricalCrossentropy(reduction_metrics.MeanMetricWrapper):
 
     Examples:
 
-    >>> # y_true = one_hot(y_true) = [[0, 1, 0], [0, 0, 1]]
-    >>> # logits = log(y_pred)
-    >>> # softmax = exp(logits) / sum(exp(logits), axis=-1)
-    >>> # softmax = [[0.05, 0.95, EPSILON], [0.1, 0.8, 0.1]]
-    >>> # xent = -sum(y * log(softmax), 1)
-    >>> # log(softmax) = [[-2.9957, -0.0513, -16.1181],
-    >>> #                [-2.3026, -0.2231, -2.3026]]
-    >>> # y_true * log(softmax) = [[0, -0.0513, 0], [0, 0, -2.3026]]
-    >>> # xent = [0.0513, 2.3026]
-    >>> # Reduced xent = (0.0513 + 2.3026) / 2
+    >>> y_true = np.array([1, 2])
+    >>> y_pred = np.array([[0.05, 0.95, 0], [0.1, 0.8, 0.1]])
+    >>> # The class indices [1, 2] select probabilities 0.95 and 0.1.
+    >>> # The mean crossentropy is (-log(0.95) - log(0.1)) / 2.
     >>> m = keras.metrics.SparseCategoricalCrossentropy()
-    >>> m.update_state([1, 2],
-    ...                [[0.05, 0.95, 0], [0.1, 0.8, 0.1]])
+    >>> m.update_state(y_true, y_pred)
     >>> m.result()
     1.1769392
 
     >>> m.reset_state()
-    >>> m.update_state([1, 2],
-    ...                [[0.05, 0.95, 0], [0.1, 0.8, 0.1]],
-    ...                sample_weight=np.array([0.3, 0.7]))
+    >>> m.update_state(y_true, y_pred, sample_weight=np.array([0.3, 0.7]))
     >>> m.result()
     1.6271976
 
