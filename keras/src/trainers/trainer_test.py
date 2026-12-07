@@ -2924,14 +2924,7 @@ class TestTrainer(testing.TestCase):
         )
         self.assertLessEqual(tracing_count[0], 2)
 
-    @parameterized.named_parameters(
-        named_product(jit_compile=[False, True], steps_per_execution=[1, 2])
-    )
-    def test_fit_metrics_use_mask_like_evaluate(
-        self, jit_compile, steps_per_execution
-    ):
-        if backend.backend() == "tensorflow" and jit_compile:
-            self.skipTest("Embedding is not XLA compatible on TensorFlow.")
+    def _check_fit_metrics_use_mask(self, jit_compile, steps_per_execution):
         model = models.Sequential(
             [
                 layers.Input((4,), dtype="int32"),
@@ -2964,6 +2957,26 @@ class TestTrainer(testing.TestCase):
         self.assertAllClose(evaluated["sparse_categorical_accuracy"], 3 / 7)
         self.assertAllClose(history["sparse_categorical_accuracy"][0], 3 / 7)
         self.assertAllClose(history["loss"][0], evaluated["loss"])
+
+    @parameterized.named_parameters(
+        named_product(steps_per_execution=[1, 2], jit_compile=[False])
+    )
+    def test_fit_metrics_use_mask_like_evaluate(
+        self, jit_compile, steps_per_execution
+    ):
+        self._check_fit_metrics_use_mask(jit_compile, steps_per_execution)
+
+    @parameterized.named_parameters(
+        named_product(steps_per_execution=[1, 2], jit_compile=[True])
+    )
+    @pytest.mark.skipif(
+        backend.backend() == "tensorflow",
+        reason="Embedding is not XLA compatible on TensorFlow.",
+    )
+    def test_fit_metrics_use_mask_like_evaluate_jit(
+        self, jit_compile, steps_per_execution
+    ):
+        self._check_fit_metrics_use_mask(jit_compile, steps_per_execution)
 
     def test_fit_metrics_use_mask_multi_output(self):
         inputs = layers.Input((4,), dtype="int32")
