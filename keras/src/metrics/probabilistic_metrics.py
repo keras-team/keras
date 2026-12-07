@@ -277,18 +277,18 @@ class SparseCategoricalCrossentropy(reduction_metrics.MeanMetricWrapper):
 
     Examples:
 
-    >>> y_true = np.array([1, 2])
-    >>> y_pred = np.array([[0.05, 0.95, 0], [0.1, 0.8, 0.1]])
+    >>> y_true = keras.ops.convert_to_tensor([1, 2])
+    >>> y_pred = keras.ops.convert_to_tensor([[0.05, 0.95, 0], [0.1, 0.8, 0.1]])
     >>> # The class indices [1, 2] select probabilities 0.95 and 0.1.
     >>> # The mean crossentropy is (-log(0.95) - log(0.1)) / 2.
     >>> m = keras.metrics.SparseCategoricalCrossentropy()
     >>> m.update_state(y_true, y_pred)
-    >>> m.result()
+    >>> round(float(m.result()), 7)
     1.1769392
 
     >>> m.reset_state()
-    >>> m.update_state(y_true, y_pred, sample_weight=np.array([0.3, 0.7]))
-    >>> m.result()
+    >>> m.update_state(y_true, y_pred, sample_weight=[0.3, 0.7])
+    >>> round(float(m.result()), 7)
     1.6271976
 
     Usage with `compile()` API:

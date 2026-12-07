@@ -2703,7 +2703,7 @@ def sparse_categorical_crossentropy(
     """Computes the sparse categorical crossentropy loss.
 
     Args:
-        y_true: Labels with one integer class index per target position.
+        y_true: Tensor of integer class indices, one per target position.
         y_pred: The predicted values.
         from_logits: Whether `y_pred` is expected to be a logits tensor. By
             default, we assume that `y_pred` encodes a probability distribution.
@@ -2724,8 +2724,8 @@ def sparse_categorical_crossentropy(
 
     Examples:
 
-    >>> y_true = np.array([1, 2])
-    >>> y_pred = np.array([[0.05, 0.95, 0], [0.1, 0.8, 0.1]], dtype="float32")
+    >>> y_true = keras.ops.array([1, 2])
+    >>> y_pred = keras.ops.array([[0.05, 0.95, 0], [0.1, 0.8, 0.1]])
     >>> loss = keras.losses.sparse_categorical_crossentropy(y_true, y_pred)
     >>> assert loss.shape == (2,)
     >>> loss
