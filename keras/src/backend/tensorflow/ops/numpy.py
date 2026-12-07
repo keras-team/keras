@@ -1691,6 +1691,8 @@ def geomspace(start, stop, num=50, endpoint=True, dtype=None, axis=0):
     )
     # Handle sign: start and stop must have the same sign (or be zero)
     start_sign = tf.cast(tf.sign(tf.cast(start, log_start.dtype)), result.dtype)
+    if start.shape.rank:
+        start_sign = tf.expand_dims(start_sign, axis)
     return result * start_sign
 
 

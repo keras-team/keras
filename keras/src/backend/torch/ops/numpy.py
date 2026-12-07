@@ -1085,11 +1085,6 @@ def gcd(x1, x2):
 
 
 def geomspace(start, stop, num=50, endpoint=True, dtype=None, axis=0):
-    if axis != 0:
-        raise ValueError(
-            "torch does not support an `axis` argument for geomspace. "
-            f"Received axis={axis}"
-        )
     if dtype is None:
         dtypes_to_resolve = [
             getattr(start, "dtype", type(start)),
@@ -1106,9 +1101,18 @@ def geomspace(start, stop, num=50, endpoint=True, dtype=None, axis=0):
     log_stop = torch.log10(torch.abs(stop))
 
     result = logspace(
-        log_start, log_stop, num=num, endpoint=endpoint, base=10, dtype=dtype
+        log_start,
+        log_stop,
+        num=num,
+        endpoint=endpoint,
+        base=10,
+        dtype=dtype,
+        axis=axis,
     )
-    return result * torch.sign(start)
+    sign = torch.sign(start)
+    if start.ndim > 0:
+        sign = torch.unsqueeze(sign, axis)
+    return result * sign
 
 
 def greater(x1, x2):
@@ -1273,11 +1277,6 @@ def less_equal(x1, x2):
 def linspace(
     start, stop, num=50, endpoint=True, retstep=False, dtype=None, axis=0
 ):
-    if axis != 0:
-        raise ValueError(
-            "torch.linspace does not support an `axis` argument. "
-            f"Received axis={axis}"
-        )
     if dtype is None:
         dtypes_to_resolve = [
             getattr(start, "dtype", type(start)),
@@ -1318,6 +1317,9 @@ def linspace(
             dtype=dtype,
             device=get_device(),
         )
+    if axis != 0:
+        # The samples are generated along the first axis.
+        linspace = torch.movedim(linspace, 0, axis)
     if retstep is True:
         return (linspace, step)
     return linspace
@@ -1381,11 +1383,6 @@ def logical_or(x1, x2):
 
 
 def logspace(start, stop, num=50, endpoint=True, base=10, dtype=None, axis=0):
-    if axis != 0:
-        raise ValueError(
-            "torch.logspace does not support an `axis` argument. "
-            f"Received axis={axis}"
-        )
     if dtype is None:
         dtypes_to_resolve = [
             getattr(start, "dtype", type(start)),
@@ -1428,6 +1425,9 @@ def logspace(start, stop, num=50, endpoint=True, base=10, dtype=None, axis=0):
             ),
             dtype,
         )
+    if axis != 0:
+        # The samples are generated along the first axis.
+        logspace = torch.movedim(logspace, 0, axis)
     return logspace
 
 
