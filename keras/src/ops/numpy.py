@@ -4518,8 +4518,19 @@ def isposinf(x):
     return backend.ops.numpy.isposinf(x)
 
 
+def _isreal(x):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "isreal"
+    ):
+        return backend.ops.numpy.isreal(x)
+    x = backend.ops.convert_to_tensor(x)
+    if "complex" in standardize_dtype(x.dtype):
+        return backend.ops.numpy.equal(backend.ops.numpy.imag(x), 0)
+    return backend.ops.numpy.ones_like(x, dtype="bool")
+
+
 class Isreal(ElementwiseUnaryOperation):
-    call_fn = backend.ops.numpy.isreal
+    call_fn = _isreal
     output_dtype = "bool"
 
 
@@ -4541,7 +4552,7 @@ def isreal(x):
     """
     if any_symbolic_tensors((x,)):
         return Isreal().symbolic_call(x)
-    return backend.ops.numpy.isreal(x)
+    return _isreal(x)
 
 
 class Kron(Operation):
