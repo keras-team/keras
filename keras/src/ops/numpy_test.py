@@ -6646,7 +6646,10 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(knp.isneginf(x), np.isneginf(x))
         self.assertAllClose(knp.Isneginf()(x), np.isneginf(x))
 
-    def test_isposinf(self):
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_isposinf(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = np.array(
             [[1, 2, np.inf, -np.inf], [np.nan, np.nan, np.nan, np.nan]]
         )
@@ -11265,10 +11268,14 @@ class NumpyDtypeTest(testing.TestCase):
             expected_dtype,
         )
 
-    @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
-    def test_isposinf(self, dtype):
+    @parameterized.named_parameters(
+        named_product(BACKEND_AGNOSTIC_OPS, dtype=ALL_DTYPES)
+    )
+    def test_isposinf(self, backend_agnostic_ops, dtype):
         import jax.numpy as jnp
 
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = knp.ones((), dtype=dtype)
         x_jax = jnp.ones((), dtype=dtype)
         expected_dtype = standardize_dtype(jnp.isposinf(x_jax).dtype)
