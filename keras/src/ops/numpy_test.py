@@ -7539,6 +7539,14 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
         ):
             self.assertAllClose(split_knp, split_np)
 
+    def test_stack_zero_size_tensors(self):
+        x = np.zeros((0, 3), dtype="float32")
+        for axis in (0, 1, -1):
+            self.assertEqual(
+                tuple(knp.stack([x, x], axis=axis).shape),
+                np.stack([x, x], axis=axis).shape,
+            )
+
     def test_stack(self):
         x = np.array([[1, 2, 3], [3, 2, 1]])
         y = np.array([[4, 5, 6], [6, 5, 4]])
