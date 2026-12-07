@@ -260,7 +260,7 @@ def _normalize_einsum_subscripts(subscripts):
         # Implicit output with an ellipsis: broadcast dimensions come first,
         # followed by the labels that appear exactly once, in sorted order.
         inputs = subscripts.replace(" ", "")
-        labels = inputs.replace("...", "").replace(",", "")
+        labels = [c for c in inputs if c in string.ascii_letters]
         once = "".join(sorted(c for c in set(labels) if labels.count(c) == 1))
         subscripts = f"{inputs}->...{once}"
     # string.ascii_letters
