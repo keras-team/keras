@@ -1789,7 +1789,7 @@ def isclose(x1, x2, rtol=1e-5, atol=1e-8, equal_nan=False):
     x1 = convert_to_tensor(x1)
     x2 = convert_to_tensor(x2)
     dtype = dtypes.result_type(x1.dtype, x2.dtype)
-    if "float" not in dtype and dtype != "bool":
+    if dtypes.is_int_dtype(dtype):
         dtype = dtypes.result_type(dtype, "float32")
     x1 = tf.cast(x1, dtype)
     x2 = tf.cast(x2, dtype)
@@ -1808,7 +1808,7 @@ def allclose(x1, x2, rtol=1e-5, atol=1e-8, equal_nan=False):
     x1 = convert_to_tensor(x1)
     x2 = convert_to_tensor(x2)
     dtype = dtypes.result_type(x1.dtype, x2.dtype)
-    if "float" not in dtype and dtype != "bool":
+    if dtypes.is_int_dtype(dtype):
         dtype = dtypes.result_type(dtype, "float32")
     x1 = tf.cast(x1, dtype)
     x2 = tf.cast(x2, dtype)
