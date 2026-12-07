@@ -531,12 +531,7 @@ class LinalgOpsCorrectnessTest(testing.TestCase):
             lower = np.tril(lu[:, : min(m, n)], -1) + np.eye(m, min(m, n))
             upper = np.triu(lu[: min(m, n)])
 
-            # pivots are defined differently in tensorflow
-            # compared to the other backends
-            if config.backend() == "tensorflow":
-                p_matrix = np.eye(m)[pivots]
-            else:
-                p_matrix = _pivot_matrix(pivots, m)
+            p_matrix = _pivot_matrix(pivots, m)
             out = p_matrix @ lower @ upper
             return out
 
@@ -545,6 +540,15 @@ class LinalgOpsCorrectnessTest(testing.TestCase):
         lu, pivots = map(ops.convert_to_numpy, linalg.lu_factor(x))
         x_reconstructed = _reconstruct(lu, pivots, m, n)
         self.assertAllClose(x_reconstructed, x, atol=1e-5)
+
+        # A matrix that needs row swaps has LAPACK-style pivots.
+        x = np.array(
+            [[0.1, 2, 3, 1], [5, 1, 1, 2], [1, 9, 2, 2], [2, 3, 8, 0.5]],
+            "float32",
+        )
+        lu, pivots = map(ops.convert_to_numpy, linalg.lu_factor(x))
+        self.assertAllEqual(pivots, [1, 2, 3, 3])
+        self.assertAllClose(_reconstruct(lu, pivots, 4, 4), x, atol=1e-5)
 
         # The symbolic pivots dtype must match the eager one.
         _, symbolic_pivots = linalg.LuFactor().symbolic_call(
@@ -562,6 +566,14 @@ class LinalgOpsCorrectnessTest(testing.TestCase):
             x_reconstructed = _reconstruct(lu, pivots, m, n)
             self.assertAllClose(x_reconstructed, x, atol=1e-5)
 
+        # batched square case
+        x = np.random.rand(3, 5, 5)
+        lu, pivots = map(ops.convert_to_numpy, linalg.lu_factor(x))
+        for i in range(3):
+            self.assertAllClose(
+                _reconstruct(lu[i], pivots[i], 5, 5), x[i], atol=1e-5
+            )
+
         # batched case
         m, n = 3, 4
         x = np.random.rand(2, m, n)
@@ -574,6 +586,27 @@ class LinalgOpsCorrectnessTest(testing.TestCase):
                 self.assertAllClose(
                     _reconstruct(lu[i], pivots[i], m, n), x[i], atol=1e-5
                 )
+
+    @pytest.mark.skipif(
+        backend.backend() != "tensorflow", reason="Requires tf.function"
+    )
+    def test_lu_factor_dynamic_shape(self):
+        import tensorflow as tf
+
+        x = np.random.rand(3, 5, 5).astype("float32")
+        expected_lu, expected_pivots = map(
+            ops.convert_to_numpy, linalg.lu_factor(x)
+        )
+
+        @tf.function(
+            input_signature=[tf.TensorSpec([None, None, None], tf.float32)]
+        )
+        def fn(x):
+            return linalg.lu_factor(x)
+
+        lu, pivots = map(ops.convert_to_numpy, fn(x))
+        self.assertAllClose(lu, expected_lu, atol=1e-5)
+        self.assertAllEqual(pivots, expected_pivots)
 
     @parameterized.named_parameters(
         named_product(
