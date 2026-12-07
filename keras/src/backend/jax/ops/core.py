@@ -700,7 +700,24 @@ def remat(f):
         A function wrapping f that defines a custom gradient, which
         recomputes f on the backwards pass of a gradient call.
     """
-    return jax.checkpoint(f)
+
+    def wrapper(*args, **kwargs):
+        # Only arrays can be traced by `jax.checkpoint`. Other call arguments,
+        # such as `use_causal_mask=True`, are closed over so that they stay
+        # static Python values.
+        flat, treedef = jax.tree_util.tree_flatten((args, kwargs))
+        is_array = [isinstance(x, jax.Array) for x in flat]
+        arrays = [x for x, a in zip(flat, is_array) if a]
+
+        def fn(*arrays):
+            arrays = iter(arrays)
+            merged = [next(arrays) if a else x for x, a in zip(flat, is_array)]
+            fn_args, fn_kwargs = jax.tree_util.tree_unflatten(treedef, merged)
+            return f(*fn_args, **fn_kwargs)
+
+        return jax.checkpoint(fn)(*arrays)
+
+    return wrapper
 
 
 class name_scope(base_name_scope):

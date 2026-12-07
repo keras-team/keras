@@ -291,6 +291,46 @@ class LayerTest(testing.TestCase):
             self.assertAllClose(actual_grads[1], expected_grads[1])
             self.assertAllClose(actual_grads[2], expected_grads[2])
 
+    @parameterized.parameters("full", "list_of_layers", "larger_than")
+    @pytest.mark.skipif(
+        not backend.SUPPORTS_GRADIENT,
+        reason="remat requires gradient support",
+    )
+    def test_remat_fit_matches_plain_model(self, mode):
+        def build_model(use_remat):
+            with RematScope(
+                mode=mode,
+                layer_names=["hidden", "attention"],
+                output_size_threshold=0,
+            ):
+                attention = layers.MultiHeadAttention(
+                    2, 4, name="attention", seed=1
+                )
+                hidden = layers.Dense(8, activation="relu", name="hidden")
+            if not use_remat:
+                attention = layers.MultiHeadAttention(
+                    2, 4, name="attention", seed=1
+                )
+                hidden = layers.Dense(8, activation="relu", name="hidden")
+            inputs = Input((5, 8))
+            x = attention(inputs, inputs, use_causal_mask=True)
+            outputs = layers.Dense(1)(hidden(x))
+            model = models.Model(inputs, outputs)
+            model.compile(optimizer="sgd", loss="mse")
+            return model
+
+        plain = build_model(use_remat=False)
+        rematerialized = build_model(use_remat=True)
+        rematerialized.set_weights(plain.get_weights())
+        x = np.random.random((8, 5, 8)).astype("float32")
+        y = np.random.random((8, 5, 1)).astype("float32")
+        for model in (plain, rematerialized):
+            model.fit(x, y, batch_size=4, shuffle=False, epochs=2, verbose=0)
+        for expected, actual in zip(
+            plain.get_weights(), rematerialized.get_weights()
+        ):
+            self.assertAllClose(expected, actual, atol=1e-5)
+
     def test_quantized_layer_with_remat(self):
         """Test rematerialization on a quantized layer."""
         mock_remat = MockRemat()
