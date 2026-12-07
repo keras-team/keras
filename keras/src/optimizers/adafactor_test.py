@@ -1,6 +1,9 @@
 import numpy as np
 
 from keras.src import backend
+from keras.src import layers
+from keras.src import models
+from keras.src import saving
 from keras.src import testing
 from keras.src.optimizers.adafactor import Adafactor
 
@@ -99,3 +102,23 @@ class AdafactorTest(testing.TestCase):
         grad = [np.array([100.0, 100.0])]
         clipped_grad = optimizer._clip_gradients(grad)
         self.assertAllClose(clipped_grad[0], [1.0, 1.0])
+
+    def test_variable_names_are_unique(self):
+        model = models.Sequential([layers.Input((4,)), layers.Dense(3)])
+        model.compile(optimizer=Adafactor(0.01), loss="mse")
+        model.optimizer.build(model.trainable_variables)
+        paths = [v.path for v in model.optimizer.variables]
+        self.assertLen(set(paths), len(paths))
+
+    def test_legacy_h5_save_and_load(self):
+        model = models.Sequential([layers.Input((4,)), layers.Dense(3)])
+        model.compile(optimizer=Adafactor(0.01), loss="mse")
+        model.optimizer.build(model.trainable_variables)
+        path = self.get_temp_dir() + "/model.h5"
+        model.save(path)
+        loaded = saving.load_model(path)
+        self.assertIsInstance(loaded.optimizer, Adafactor)
+        for expected, actual in zip(
+            model.optimizer.variables, loaded.optimizer.variables
+        ):
+            self.assertAllClose(expected, actual)
