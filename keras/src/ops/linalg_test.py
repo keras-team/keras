@@ -648,6 +648,16 @@ class LinalgOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(output, expected_result)
 
     @parameterized.named_parameters(
+        named_product(ndim=[3, 4], keepdims=[False, True])
+    )
+    def test_norm_flattens_high_rank_input(self, ndim, keepdims):
+        x = np.random.random((2, 3, 4, 5)[:ndim]).astype("float32")
+        output = linalg.norm(x, keepdims=keepdims)
+        expected_result = np.linalg.norm(x, keepdims=keepdims)
+        self.assertEqual(output.shape, expected_result.shape)
+        self.assertAllClose(output, expected_result)
+
+    @parameterized.named_parameters(
         named_product(batch_shape=[(), (1,), (2,), (3,), (2, 3)])
     )
     def test_solve_vector_rhs(self, batch_shape):
