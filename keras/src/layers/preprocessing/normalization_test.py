@@ -57,7 +57,9 @@ class NormalizationTest(testing.TestCase):
             supports_masking=True,
         )
 
-    @parameterized.parameters([("np",), ("tensor",), ("tf.data")])
+    @parameterized.named_parameters(
+        ("np", "np"), ("tensor", "tensor"), ("tf_data", "tf.data")
+    )
     def test_normalization_adapt(self, input_type):
         x = np.random.random((32, 4))
         if input_type == "np":

@@ -84,7 +84,7 @@ keras/src/layers/preprocessing/image_preprocessing/resizing_test.py::ResizingTes
 keras/src/layers/preprocessing/image_preprocessing/resizing_test.py::ResizingTest::test_tf_data_compatibility
 keras/src/layers/preprocessing/mel_spectrogram_test.py::MelSpectrogramTest::test_tf_data_compatibility
 keras/src/layers/preprocessing/normalization_test.py::NormalizationTest::test_adapt_tf_dataset_with_labels
-keras/src/layers/preprocessing/normalization_test.py::NormalizationTest::test_normalization_adapt2
+keras/src/layers/preprocessing/normalization_test.py::NormalizationTest::test_normalization_adapt_tf_data
 keras/src/layers/preprocessing/normalization_test.py::NormalizationTest::test_tf_data_compatibility
 keras/src/layers/preprocessing/pipeline_test.py::PipelineTest::test_tf_data_compatibility
 keras/src/layers/preprocessing/rescaling_test.py::RescalingTest::test_tf_data_compatibility
