@@ -4071,6 +4071,29 @@ class NumpyTwoInputOpsCorrectnessTest(testing.TestCase):
         )
         self.assertAllClose(knp.Einsum(",ijk")(5, y), np.einsum(",ijk", 5, y))
 
+    @parameterized.named_parameters(
+        ("batched_matmul", "...ij,...jk", (2, 5, 5), (2, 5, 3)),
+        ("batched_dot", "...i,...i", (2, 5, 5), (2, 5, 5)),
+        ("broadcast_operand", "...ij,jk", (2, 5, 5), (5, 3)),
+        ("leading_and_trailing", "i...,...j", (2, 3, 4), (3, 4, 5)),
+        ("repeated_label_summed", "...ii", (2, 4, 4), None),
+    )
+    def test_einsum_implicit_output_with_ellipsis(
+        self, subscripts, x_shape, y_shape
+    ):
+        x = np.random.rand(*x_shape).astype("float32")
+        operands = [x]
+        if y_shape is not None:
+            operands.append(np.random.rand(*y_shape).astype("float32"))
+        self.assertAllClose(
+            knp.einsum(subscripts, *operands),
+            np.einsum(subscripts, *operands),
+        )
+        self.assertAllClose(
+            knp.Einsum(subscripts)(*operands),
+            np.einsum(subscripts, *operands),
+        )
+
     @pytest.mark.skipif(
         config.backend() != "tensorflow",
         reason=f"{config.backend()} doesn't implement custom ops for einsum.",

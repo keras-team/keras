@@ -256,6 +256,13 @@ def bincount(x, weights=None, minlength=0, sparse=False):
 
 @functools.lru_cache(512)
 def _normalize_einsum_subscripts(subscripts):
+    if "..." in subscripts and "->" not in subscripts:
+        # Implicit output with an ellipsis: broadcast dimensions come first,
+        # followed by the labels that appear exactly once, in sorted order.
+        inputs = subscripts.replace(" ", "")
+        labels = inputs.replace("...", "").replace(",", "")
+        once = "".join(sorted(c for c in set(labels) if labels.count(c) == 1))
+        subscripts = f"{inputs}->...{once}"
     # string.ascii_letters
     mapping = {}
     normalized_subscripts = ""
