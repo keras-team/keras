@@ -4383,6 +4383,33 @@ class NumpyTwoInputOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(knp.Isclose()(x, 2), np.isclose(x, 2))
         self.assertAllClose(knp.Isclose()(2, x), np.isclose(2, x))
 
+    @parameterized.named_parameters(
+        named_product(
+            dtype=["int8", "uint8", "int32"],
+            tolerances=[
+                {"atol": 1, "rtol": 0.0},
+                {"atol": 0, "rtol": 0.5},
+                {"atol": 1, "rtol": 0.5},
+            ],
+        )
+    )
+    def test_isclose_allclose_integer_tolerance(self, dtype, tolerances):
+        x = np.array([1, 2, 10, 20], dtype=dtype)
+        y = np.array([1, 3, 12, 40], dtype=dtype)
+        self.assertAllClose(
+            knp.isclose(x, y, **tolerances), np.isclose(x, y, **tolerances)
+        )
+        self.assertEqual(
+            bool(knp.allclose(x, y, **tolerances)),
+            bool(np.allclose(x, y, **tolerances)),
+        )
+
+    def test_isclose_allclose_bool(self):
+        x = np.array([True, False, True])
+        y = np.array([True, True, False])
+        self.assertAllClose(knp.isclose(x, y), np.isclose(x, y))
+        self.assertEqual(bool(knp.allclose(x, y)), bool(np.allclose(x, y)))
+
     def test_isin(self):
         x = np.array([[1, 2, 3], [3, 2, 1]])
         y = np.array([[4, 5, 6], [3, 2, 1]])
