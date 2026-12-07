@@ -1796,10 +1796,10 @@ def depth_to_space(x, block_size, data_format="channels_last"):
         # NCHW format
         n, c, h, w = x.shape
         new_c = c // (block_size**2)
-        # Reshape: (N, C, H, W) -> (N, new_C, block_size, block_size, H, W)
-        x = x.reshape(n, new_c, block_size, block_size, h, w)
-        # Permute: (N, C, bH, bW, H, W) -> (N, C, H, bH, W, bW)
-        x = x.permute(0, 1, 4, 2, 5, 3)
+        # Reshape: (N, C, H, W) -> (N, bH, bW, new_C, H, W)
+        x = x.reshape(n, block_size, block_size, new_c, h, w)
+        # Permute: -> (N, new_C, H, bH, W, bW)
+        x = x.permute(0, 3, 4, 1, 5, 2)
         # Reshape: (N, C, H, bH, W, bW) -> (N, C, H*bH, W*bW)
         x = x.reshape(n, new_c, h * block_size, w * block_size)
     return x
@@ -1841,9 +1841,9 @@ def space_to_depth(x, block_size, data_format="channels_last"):
         new_w = w // block_size
         # Reshape: (N, C, H, W) -> (N, C, new_H, bH, new_W, bW)
         x = x.reshape(n, c, new_h, block_size, new_w, block_size)
-        # Permute: (N, C, new_H, bH, new_W, bW) -> (N, C, bH, bW, new_H, new_W)
-        x = x.permute(0, 1, 3, 5, 2, 4)
-        # Reshape: (N, C, bH, bW, new_H, new_W) -> (N, C*bH*bW, new_H, new_W)
+        # Permute: -> (N, bH, bW, C, new_H, new_W)
+        x = x.permute(0, 3, 5, 1, 2, 4)
+        # Reshape: (N, bH, bW, C, new_H, new_W) -> (N, bH*bW*C, new_H, new_W)
         x = x.reshape(n, c * block_size**2, new_h, new_w)
     return x
 
