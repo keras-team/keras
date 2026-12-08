@@ -1615,7 +1615,10 @@ class NumpyOneInputOpsDynamicShapeTest(testing.TestCase):
         x = np.random.randint(1, 100 + 1)
         self.assertEqual(knp.hanning(x).shape[0], x)
 
-    def test_kaiser(self):
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_kaiser(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = np.random.randint(1, 100 + 1)
         beta = float(np.random.randint(10, 20 + 1))
         self.assertEqual(knp.kaiser(x, beta).shape[0], x)
@@ -5940,14 +5943,20 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
             jax.jit(lambda: knp.kaiser(5, 14.0))(), np.kaiser(5, 14.0)
         )
 
-    def test_kaiser(self):
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_kaiser(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = 1 + 2 ** int(np.random.randint(1, 5 + 1))
         beta = float(np.random.randint(10, 20 + 1))
         self.assertAllClose(
             knp.kaiser(x, beta), np.kaiser(x, beta), atol=1e-5, rtol=1e-5
         )
 
-    def test_kaiser_length_1(self):
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_kaiser_length_1(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = 1
         x_tensor = keras.ops.convert_to_tensor(x)
         beta = float(np.random.randint(10, 20 + 1))
@@ -9509,8 +9518,12 @@ class NumpyDtypeTest(testing.TestCase):
             standardize_dtype(knp.hanning(x).dtype), expected_dtype
         )
 
-    @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
-    def test_kaiser(self, dtype):
+    @parameterized.named_parameters(
+        named_product(BACKEND_AGNOSTIC_OPS, dtype=ALL_DTYPES)
+    )
+    def test_kaiser(self, backend_agnostic_ops, dtype):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = knp.ones((), dtype=dtype)
         beta = knp.ones((), dtype=dtype)
         expected_dtype = config.floatx()

@@ -1496,7 +1496,25 @@ def kaiser(x, beta):
             f"Kaiser operation does not support symbolic tensors. "
             f"Received input x = {x} of type {type(x)}"
         )
-    return backend.ops.numpy.kaiser(x, beta)
+    return _kaiser(x, beta)
+
+
+def _kaiser(x, beta):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "kaiser"
+    ):
+        return backend.ops.numpy.kaiser(x, beta)
+    dtype = config.floatx()
+    compute_dtype = result_type(dtype, "float32")
+    x = backend.ops.cast(x, "int32") if backend.ops.is_tensor(x) else int(x)
+    beta = backend.ops.cast(beta, compute_dtype)
+    n = backend.ops.numpy.arange(x, dtype=compute_dtype)
+    x_minus_1 = backend.ops.cast(x - 1, compute_dtype)
+    ratio = (2 * n - x_minus_1) / backend.ops.numpy.maximum(x_minus_1, 1.0)
+    window = _i0(
+        beta * backend.ops.numpy.sqrt(1.0 - backend.ops.numpy.square(ratio))
+    ) / _i0(beta)
+    return backend.ops.cast(window, dtype)
 
 
 class Bincount(Operation):
