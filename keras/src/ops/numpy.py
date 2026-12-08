@@ -4623,8 +4623,20 @@ def isneginf(x):
     return _isneginf(x)
 
 
+def _isposinf(x):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "isposinf"
+    ):
+        return backend.ops.numpy.isposinf(x)
+    x = backend.ops.convert_to_tensor(x)
+    if not is_float_dtype(x.dtype):
+        return backend.ops.numpy.zeros_like(x, dtype="bool")
+    pos_inf = backend.ops.cast(float("inf"), x.dtype)
+    return backend.ops.numpy.equal(x, pos_inf)
+
+
 class Isposinf(ElementwiseUnaryOperation):
-    call_fn = backend.ops.numpy.isposinf
+    call_fn = _isposinf
     output_dtype = "bool"
 
 
@@ -4640,7 +4652,7 @@ def isposinf(x):
     """
     if any_symbolic_tensors((x,)):
         return Isposinf().symbolic_call(x)
-    return backend.ops.numpy.isposinf(x)
+    return _isposinf(x)
 
 
 class Isreal(ElementwiseUnaryOperation):
