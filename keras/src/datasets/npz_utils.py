@@ -159,10 +159,27 @@ class _RestrictedArray(np.ndarray):
                 "5-element tuple while loading a Keras dataset."
             )
         version, shape, dtype, _is_fortran_order, raw_data = state
-        if version != 1:
+        # `True == 1` and `1.0 == 1` both survive a bare `version != 1`, and
+        # numpy answers either with a bare `TypeError` from C, so the check is
+        # on the plain `int` numpy itself writes.
+        if (
+            isinstance(version, bool)
+            or not isinstance(version, int)
+            or version != 1
+        ):
             raise pickle.UnpicklingError(
                 f"Refusing to deserialize an array with unknown state version "
                 f"{version} while loading a Keras dataset."
+            )
+        # The Fortran-order flag is fed straight to numpy's C `array_setstate`,
+        # which only accepts a bool; an `ndarray` or an int there escaped with a
+        # bare `TypeError` instead of an unpickling error.
+        if not isinstance(_is_fortran_order, bool):
+            raise pickle.UnpicklingError(
+                "Refusing to deserialize an array whose pickle state carries a "
+                "non-boolean Fortran-order flag "
+                f"({type(_is_fortran_order).__name__}) while loading a Keras "
+                "dataset."
             )
         shape = _validate_shape(shape)
         dtype = _validate_dtype(dtype)
@@ -253,13 +270,19 @@ class _RestrictedArray(np.ndarray):
                 f"({type(raw_data).__name__}) instead of raw bytes while "
                 "loading a Keras dataset."
             )
-        elif isinstance(raw_data, bytes) and len(raw_data) != declared:
+        elif len(raw_data) != declared:
             raise pickle.UnpicklingError(
                 "Refusing to deserialize an array whose pickle state holds "
                 f"{len(raw_data)} bytes for a {declared}-byte array while "
                 "loading a Keras dataset."
             )
-        super().__setstate__(state)
+        # `array_setstate()` receives the *validated* tuple: a state carrying a
+        # dtype spec such as the string `"i8"` passes `_validate_dtype` and
+        # compares equal to the allocated dtype, but numpy's C code only takes
+        # a `np.dtype` and escaped with a bare `TypeError`. Handing it the
+        # normalized shape and dtype keeps every rejection above in the
+        # `pickle.UnpicklingError` domain.
+        super().__setstate__((1, shape, dtype, _is_fortran_order, raw_data))
 
 
 class RestrictedUnpickler(pickle.Unpickler):
@@ -370,7 +393,13 @@ def _read_npy_header(fp):
         raise ValueError(str(e)) from e
 
 
-def _normalize_array(obj):
+# Marker stored in the memo of `_normalize_array` while a tuple is being
+# rebuilt. A tuple is immutable, so a cycle that reaches it again cannot be
+# reconstructed; the marker is how that is detected without a second pass.
+_IN_PROGRESS = object()
+
+
+def _normalize_array(obj, _memo=None):
     """Recursively turns `_RestrictedArray` nodes back into plain `np.ndarray`.
 
     `_reconstruct_array` returns `_RestrictedArray` so that numpy's own
@@ -381,24 +410,58 @@ def _normalize_array(obj):
     `type(sequence) is np.ndarray` check, `np.concatenate`, `np.asarray`, ...)
     would then see the validating subclass. Walk the result and unwrap every
     nested array before handing it back.
+
+    `_memo` maps the identity of every container already visited to what it
+    normalized to, so a container reached twice is walked once. Without it a
+    tiny crafted pickle can nest a container inside itself (a `RecursionError`,
+    no globals required) or share one node between many parents (`x = [x, x]`
+    repeated thirty levels is a two-object graph that walks as 2**30 paths).
     """
+    if _memo is None:
+        _memo = {}
+    obj_id = id(obj)
+    if obj_id in _memo:
+        cached = _memo[obj_id]
+        if cached is _IN_PROGRESS:
+            # A tuple has to be built in one go, so a cycle that enters one
+            # again cannot be reconstructed; refuse it instead of returning a
+            # half-built object.
+            raise pickle.UnpicklingError(
+                "Refusing to deserialize a cyclic container while loading a "
+                "Keras dataset."
+            )
+        return cached
     if isinstance(obj, _RestrictedArray):
         obj = obj.view(np.ndarray)
     if isinstance(obj, np.ndarray):
+        # Registered before the object elements are walked: an object array is
+        # allowed to hold itself, and the reference resolves to the plain view.
+        _memo[obj_id] = obj
         if obj.dtype == object:
             # `ndarray.flat` writes through even for non-contiguous arrays,
             # where `reshape(-1)` would return a copy and lose the change.
             for index in range(obj.size):
-                obj.flat[index] = _normalize_array(obj.flat[index])
+                obj.flat[index] = _normalize_array(obj.flat[index], _memo)
         return obj
     if isinstance(obj, dict):
         # Only the values can hold arrays (an `ndarray` is unhashable, so it can
         # never be a key); recurse into them.
-        return {key: _normalize_array(value) for key, value in obj.items()}
+        normalized = {}
+        _memo[obj_id] = normalized
+        for key, value in obj.items():
+            normalized[key] = _normalize_array(value, _memo)
+        return normalized
     if isinstance(obj, list):
-        return [_normalize_array(item) for item in obj]
+        normalized = []
+        _memo[obj_id] = normalized
+        for item in obj:
+            normalized.append(_normalize_array(item, _memo))
+        return normalized
     if isinstance(obj, tuple):
-        return tuple(_normalize_array(item) for item in obj)
+        _memo[obj_id] = _IN_PROGRESS
+        normalized = tuple(_normalize_array(item, _memo) for item in obj)
+        _memo[obj_id] = normalized
+        return normalized
     return obj
 
 

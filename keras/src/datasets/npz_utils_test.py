@@ -578,3 +578,120 @@ class LoadNpzStateHardeningTest(testing.TestCase):
         _crafted_npz(path, (np.ndarray, (0,), "<i8"), state)
         with self.assertRaisesRegex(pickle.UnpicklingError, "Refusing"):
             npz_utils.load_npz(path)
+
+    def test_rejects_cyclic_container(self):
+        # A self-referential payload needs no globals at all: the unpickler
+        # rebuilds it with its own memo. Walking it without tracking identity
+        # used to end in a `RecursionError`, i.e. a bug report for the user's
+        # case rather than an unpickling error.
+        loop = []
+        loop.append((loop,))
+
+        path = _crafted_npz(
+            os.path.join(self.get_temp_dir(), "cyclic.npz"),
+            (np.ndarray, (1,), np.dtype("O")),
+            # The tuple is the array element, so the walk enters the cycle
+            # through it: a list reached first registers itself before its items
+            # and the cycle closes silently, but a tuple cannot be filled in
+            # after it is built.
+            lambda: (1, (1,), np.dtype("O"), False, [loop[0]]),
+        )
+
+        with self.assertRaisesRegex(pickle.UnpicklingError, "cyclic"):
+            npz_utils.load_npz(path)
+
+    def test_normalizes_self_referential_list_without_recursing(self):
+        # A list can hold itself and stays reconstructible: the cycle must be
+        # reproduced, not walked to death.
+        loop = []
+        loop.append(loop)
+
+        path = _crafted_npz(
+            os.path.join(self.get_temp_dir(), "selflist.npz"),
+            (np.ndarray, (1,), np.dtype("O")),
+            lambda: (1, (1,), np.dtype("O"), False, [loop]),
+        )
+
+        loaded = npz_utils.load_npz(path)
+        element = loaded["x"][0]
+        self.assertIsInstance(element, list)
+        self.assertIs(element[0], element)
+
+    def test_normalizes_shared_containers_once(self):
+        # `x = [x, x]` nested a few dozen levels is a handful of objects but
+        # 2**depth paths; visiting each object once keeps the walk linear and
+        # preserves the sharing instead of duplicating every branch.
+        shared = [np.arange(3)]
+        for _ in range(30):
+            shared = [shared, shared]
+
+        path = _crafted_npz(
+            os.path.join(self.get_temp_dir(), "dag.npz"),
+            (np.ndarray, (1,), np.dtype("O")),
+            lambda: (1, (1,), np.dtype("O"), False, [shared]),
+        )
+
+        loaded = npz_utils.load_npz(path)
+        element = loaded["x"][0]
+        self.assertIs(element[0], element[1])
+        leaf = element
+        for _ in range(30):
+            leaf = leaf[0]
+        self.assertIsInstance(leaf, list)
+        self.assertIs(type(leaf[0]), np.ndarray)
+        self.assertAllEqual(leaf[0], np.arange(3))
+
+    def test_accepts_state_carrying_a_dtype_spec(self):
+        # A state may spell the dtype as `"<i8"` instead of a `np.dtype`; it
+        # used to pass validation, compare equal, and then escape from numpy's
+        # C code with a bare `TypeError`. It is normalized before it is applied.
+        path = _crafted_npz(
+            os.path.join(self.get_temp_dir(), "dtypespec.npz"),
+            (np.ndarray, (2,), "<i8"),
+            lambda: (
+                1,
+                (2,),
+                "<i8",
+                False,
+                np.arange(2, dtype="<i8").tobytes(),
+            ),
+        )
+
+        loaded = npz_utils.load_npz(path)
+        self.assertAllEqual(loaded["x"], np.arange(2))
+
+    def test_rejects_non_integer_state_version(self):
+        # `True == 1` and `1.0 == 1` both passed the old `version != 1` check
+        # and reached numpy, which raised a bare `TypeError`.
+        for name, version in (("bool", True), ("float", 1.0), ("string", "1")):
+            path = _crafted_npz(
+                os.path.join(self.get_temp_dir(), f"version_{name}.npz"),
+                (np.ndarray, (1,), "<i8"),
+                lambda version=version: (
+                    version,
+                    (1,),
+                    "<i8",
+                    False,
+                    b"\x00" * 8,
+                ),
+            )
+
+            with self.assertRaisesRegex(pickle.UnpicklingError, "version"):
+                npz_utils.load_npz(path)
+
+    def test_rejects_non_boolean_fortran_order_flag(self):
+        # The flag goes straight to numpy's C `array_setstate`, which only
+        # accepts a bool; anything else used to escape as a bare `TypeError`.
+        for name, flag in (
+            ("int", 1),
+            ("array", np.array([True])),
+            ("none", None),
+        ):
+            path = _crafted_npz(
+                os.path.join(self.get_temp_dir(), f"fortran_{name}.npz"),
+                (np.ndarray, (1,), "<i8"),
+                lambda flag=flag: (1, (1,), "<i8", flag, b"\x00" * 8),
+            )
+
+            with self.assertRaisesRegex(pickle.UnpicklingError, "Fortran"):
+                npz_utils.load_npz(path)
