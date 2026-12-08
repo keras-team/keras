@@ -4683,7 +4683,7 @@ def isreal(x):
 
 class Kron(Operation):
     def call(self, x1, x2):
-        return backend.ops.numpy.kron(x1, x2)
+        return _kron(x1, x2)
 
     def compute_output_spec(self, x1, x2):
         # As in NumPy, the input of lower rank gets leading dimensions of 1.
@@ -4719,7 +4719,37 @@ def kron(x1, x2):
     """
     if any_symbolic_tensors((x1, x2)):
         return Kron().symbolic_call(x1, x2)
-    return backend.ops.numpy.kron(x1, x2)
+    return _kron(x1, x2)
+
+
+def _kron(x1, x2):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "kron"
+    ):
+        return backend.ops.numpy.kron(x1, x2)
+    if not isinstance(x1, (int, float)):
+        x1 = backend.ops.convert_to_tensor(x1)
+    if not isinstance(x2, (int, float)):
+        x2 = backend.ops.convert_to_tensor(x2)
+    dtype = dtypes.result_type(
+        getattr(x1, "dtype", type(x1)), getattr(x2, "dtype", type(x2))
+    )
+    x1 = backend.ops.convert_to_tensor(x1, dtype)
+    x2 = backend.ops.convert_to_tensor(x2, dtype)
+    for _ in range(len(x2.shape) - len(x1.shape)):
+        x1 = backend.ops.numpy.expand_dims(x1, 0)
+    for _ in range(len(x1.shape) - len(x2.shape)):
+        x2 = backend.ops.numpy.expand_dims(x2, 0)
+    ndim = len(x1.shape)
+    output_shape = [
+        a * b
+        for a, b in zip(backend.ops.core.shape(x1), backend.ops.core.shape(x2))
+    ]
+    x1 = backend.ops.numpy.expand_dims(x1, tuple(range(1, 2 * ndim, 2)))
+    x2 = backend.ops.numpy.expand_dims(x2, tuple(range(0, 2 * ndim, 2)))
+    return backend.ops.numpy.reshape(
+        backend.ops.numpy.multiply(x1, x2), output_shape
+    )
 
 
 class Lcm(ElementwiseBinaryOperation):

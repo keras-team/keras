@@ -13995,3 +13995,10 @@ class KronTest(BinaryOpTest):
 
     def test_input_dtypes_bool_bool(self):
         self.skipTest("`jnp.kron` does not support bool inputs.")
+
+
+class KronBackendAgnosticTest(KronTest):
+    def setUp(self):
+        super().setUp()
+        config._set_use_backend_agnostic_ops(True)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
