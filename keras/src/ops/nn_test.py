@@ -4355,9 +4355,7 @@ class NNOpsBehaviorTest(testing.TestCase):
             x, block_size, data_format="channels_first"
         )
         out_last = knn.depth_to_space(x_last, block_size)
-        self.assertAllClose(
-            out_first, ops.convert_to_numpy(out_last).transpose(0, 3, 1, 2)
-        )
+        self.assertAllClose(out_first, ops.transpose(out_last, (0, 3, 1, 2)))
 
     @parameterized.parameters(2, 3)
     def test_space_to_depth_channels_first_matches_channels_last(
@@ -4371,9 +4369,7 @@ class NNOpsBehaviorTest(testing.TestCase):
             x, block_size, data_format="channels_first"
         )
         out_last = knn.space_to_depth(x_last, block_size)
-        self.assertAllClose(
-            out_first, ops.convert_to_numpy(out_last).transpose(0, 3, 1, 2)
-        )
+        self.assertAllClose(out_first, ops.transpose(out_last, (0, 3, 1, 2)))
 
     def test_depth_to_space_block_size_validation(self):
         x = ops.arange(48, dtype="float32")
