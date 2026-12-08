@@ -4574,8 +4574,20 @@ def isnan(x):
     return backend.ops.numpy.isnan(x)
 
 
+def _isneginf(x):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "isneginf"
+    ):
+        return backend.ops.numpy.isneginf(x)
+    x = backend.ops.convert_to_tensor(x)
+    if not is_float_dtype(x.dtype):
+        return backend.ops.numpy.zeros_like(x, dtype="bool")
+    neg_inf = backend.ops.cast(float("-inf"), x.dtype)
+    return backend.ops.numpy.equal(x, neg_inf)
+
+
 class Isneginf(ElementwiseUnaryOperation):
-    call_fn = backend.ops.numpy.isneginf
+    call_fn = _isneginf
     output_dtype = "bool"
 
 
@@ -4591,7 +4603,7 @@ def isneginf(x):
     """
     if any_symbolic_tensors((x,)):
         return Isneginf().symbolic_call(x)
-    return backend.ops.numpy.isneginf(x)
+    return _isneginf(x)
 
 
 class Isposinf(ElementwiseUnaryOperation):
