@@ -1166,6 +1166,8 @@ def isclose(x1, x2, rtol=1e-5, atol=1e-8, equal_nan=False):
     x1 = convert_to_tensor(x1)
     x2 = convert_to_tensor(x2)
     result_dtype = dtypes.result_type(x1.dtype, x2.dtype)
+    if dtypes.is_int_dtype(result_dtype):
+        result_dtype = dtypes.result_type(result_dtype, "float32")
     x1 = cast(x1, result_dtype)
     x2 = cast(x2, result_dtype)
     if "float" in standardize_dtype(result_dtype):
@@ -1177,6 +1179,8 @@ def allclose(x1, x2, rtol=1e-5, atol=1e-8, equal_nan=False):
     x1 = convert_to_tensor(x1)
     x2 = convert_to_tensor(x2)
     result_dtype = dtypes.result_type(x1.dtype, x2.dtype)
+    if dtypes.is_int_dtype(result_dtype):
+        result_dtype = dtypes.result_type(result_dtype, "float32")
     x1 = cast(x1, result_dtype)
     x2 = cast(x2, result_dtype)
     if "float" in standardize_dtype(result_dtype):
