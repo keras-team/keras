@@ -298,16 +298,17 @@ class LayerTest(testing.TestCase):
     )
     def test_remat_fit_matches_plain_model(self, mode):
         def build_model(use_remat):
-            with RematScope(
-                mode=mode,
-                layer_names=["hidden", "attention"],
-                output_size_threshold=0,
-            ):
-                attention = layers.MultiHeadAttention(
-                    2, 4, name="attention", seed=1
-                )
-                hidden = layers.Dense(8, activation="relu", name="hidden")
-            if not use_remat:
+            if use_remat:
+                with RematScope(
+                    mode=mode,
+                    layer_names=["hidden", "attention"],
+                    output_size_threshold=0,
+                ):
+                    attention = layers.MultiHeadAttention(
+                        2, 4, name="attention", seed=1
+                    )
+                    hidden = layers.Dense(8, activation="relu", name="hidden")
+            else:
                 attention = layers.MultiHeadAttention(
                     2, 4, name="attention", seed=1
                 )
