@@ -70,7 +70,7 @@ class Trainer(base_trainer.BaseTrainer):
 
     def _resolve_auto_jit_compile(self):
         devices = tf.config.list_physical_devices()
-        if not list(filter(lambda x: x.device_type != "CPU", devices)):
+        if not any(x.device_type != "CPU" for x in devices):
             # Disable XLA on CPU-only machines.
             return False
         if self._distribute_strategy or tf.distribute.has_strategy():
