@@ -419,9 +419,16 @@ def _normalize_array(obj, _memo=None):
     """
     if _memo is None:
         _memo = {}
+    # Leaves make up most of the walk (a sequence of token ids is a list of
+    # ints), and a memo entry for them would cost an `id()` and two dict
+    # operations per element on every dataset load. Only containers need it,
+    # so the cheap types return before anything is hashed.
+    if type(obj) in (int, float, bool, str, bytes, type(None)):
+        return obj
     obj_id = id(obj)
-    if obj_id in _memo:
-        cached = _memo[obj_id]
+    # `None` is never a normalized value, so it doubles as "not visited".
+    cached = _memo.get(obj_id)
+    if cached is not None:
         if cached is _IN_PROGRESS:
             # A tuple has to be built in one go, so a cycle that enters one
             # again cannot be reconstructed; refuse it instead of returning a
