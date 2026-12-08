@@ -547,3 +547,39 @@ class DiscretizationTest(testing.TestCase):
         layer = layers.Discretization(num_bins=4)
         layer.adapt(CustomDataset())
         self.assertLen(layer.bin_boundaries, 3)
+
+
+class _NoTensorFlow:
+    """Stand-in for the lazy `tf` module when TensorFlow is not installed."""
+
+    available = False
+
+    def __getattr__(self, name):
+        raise ImportError("This requires the tensorflow module.")
+
+
+class DiscretizationAdaptWithoutTensorFlowTest(testing.TestCase):
+    """`adapt()` must not touch TensorFlow for plain Python iterables."""
+
+    def _adapted(self, make_input):
+        from unittest import mock
+
+        from keras.src.layers.preprocessing import discretization as module
+
+        data = np.random.RandomState(0).normal(size=(40, 1)).astype("float32")
+        layer = layers.Discretization(num_bins=4)
+        with mock.patch.object(module, "tf", _NoTensorFlow()):
+            layer.adapt(make_input(data))
+        return layer, data
+
+    def test_adapt_list_of_batches(self):
+        layer, data = self._adapted(lambda d: [d[:20], d[20:]])
+        self.assertEqual(len(np.unique(np.array(layer(data)))), 4)
+
+    def test_adapt_generator_of_batches(self):
+        layer, data = self._adapted(lambda d: (d[i : i + 20] for i in (0, 20)))
+        self.assertEqual(len(np.unique(np.array(layer(data)))), 4)
+
+    def test_adapt_numpy_array(self):
+        layer, data = self._adapted(lambda d: d)
+        self.assertEqual(len(np.unique(np.array(layer(data)))), 4)
