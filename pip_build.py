@@ -39,16 +39,48 @@ to_copy = ["pyproject.toml", "README.md"]
 def export_version_string(version, is_nightly=False):
     """Export Version and Package Name."""
     if is_nightly:
+        import tomlkit
+
         date = datetime.datetime.now()
         # Strip any suffix such as `.dev0` before adding the nightly suffix.
         version = re.sub(r"([0-9]+\.[0-9]+\.[0-9]+).*", r"\1", version)
         version += f".dev{date:%Y%m%d%H}"
-        # Update `name = "keras"` with "keras-nightly"
+        # Update `name` and point every `keras-*` extra in
+        # `[project.optional-dependencies]` at its nightly package, with a
+        # `.dev0` specifier so that nightly versions satisfy it.
         pyproj_pth = pathlib.Path("pyproject.toml")
-        pyproj_str = pyproj_pth.read_text().replace(
-            'name = "keras"', 'name = "keras-nightly"'
-        )
-        pyproj_pth.write_text(pyproj_str)
+        doc = tomlkit.parse(pyproj_pth.read_text())
+        project = doc.get("project")
+        if not project or project.get("name") != package:
+            raise ValueError(
+                f"Could not find `[project]` name `{package}` for nightly"
+            )
+        project["name"] = f"{package}-nightly"
+
+        optional_deps = project.get("optional-dependencies")
+        if optional_deps is None:
+            raise ValueError(
+                "Could not find `[project.optional-dependencies]` for nightly"
+            )
+        extra_subs = 0
+        for reqs in optional_deps.values():
+            for i, req in enumerate(reqs):
+                match = re.match(
+                    r"^(keras-[a-z0-9_-]+)"
+                    r"(?:(~=[0-9]+\.[0-9]+\.[0-9]+)(?:\.dev[0-9]+)?\Z)?",
+                    req,
+                )
+                if not match or match.group(1).endswith("-nightly"):
+                    continue
+                if not match.group(2):
+                    raise ValueError(
+                        f"Could not rewrite `{req}` extra for nightly"
+                    )
+                reqs[i] = f"{match.group(1)}-nightly{match.group(2)}.dev0"
+                extra_subs += 1
+        if extra_subs == 0:
+            raise ValueError("Could not rewrite `keras-*` extras for nightly")
+        pyproj_pth.write_text(tomlkit.dumps(doc))
 
     # Make sure to export the __version__ string
     with open(os.path.join(package, "src", "version.py")) as f:
@@ -97,7 +129,10 @@ def build(root_path, is_nightly=False):
         version = export_version_string(__version__, is_nightly)
         return build_and_save_output(root_path, version)
     finally:
-        shutil.rmtree(build_directory)
+        # A failure can leave us inside the build directory.
+        os.chdir(root_path)
+        if os.path.exists(build_directory_path):
+            shutil.rmtree(build_directory_path)
 
 
 def build_and_save_output(root_path, __version__):
