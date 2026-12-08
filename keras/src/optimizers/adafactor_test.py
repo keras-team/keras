@@ -1,3 +1,5 @@
+import os
+
 import numpy as np
 
 from keras.src import backend
@@ -114,7 +116,7 @@ class AdafactorTest(testing.TestCase):
         model = models.Sequential([layers.Input((4,)), layers.Dense(3)])
         model.compile(optimizer=Adafactor(0.01), loss="mse")
         model.optimizer.build(model.trainable_variables)
-        path = self.get_temp_dir() + "/model.h5"
+        path = os.path.join(self.get_temp_dir(), "model.h5")
         model.save(path)
         loaded = saving.load_model(path)
         self.assertIsInstance(loaded.optimizer, Adafactor)
