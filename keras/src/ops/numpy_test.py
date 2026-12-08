@@ -7551,6 +7551,18 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
             knp.percentile(x, q * 100, axis=-1),
             np.percentile(x, q * 100, axis=-1),
         )
+        self.assertAllClose(knp.nanmedian(x, axis=1), np.nanmedian(x, axis=1))
+        self.assertAllClose(
+            knp.nanquantile(x, 0.5, axis=1, keepdims=True),
+            np.nanquantile(x, 0.5, axis=1, keepdims=True),
+        )
+        self.assertAllClose(
+            knp.nanquantile(x, q, axis=-1), np.quantile(x, q, axis=-1)
+        )
+        self.assertAllClose(
+            knp.nanpercentile(x, q * 100, axis=-1),
+            np.percentile(x, q * 100, axis=-1),
+        )
 
     def test_stack(self):
         x = np.array([[1, 2, 3], [3, 2, 1]])

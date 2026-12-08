@@ -1659,7 +1659,12 @@ def nanquantile(x, q, axis=None, method="linear", keepdims=False):
         full_shape = other_shape + end_shape
         y = reshape(x_permed, full_shape)
 
-    y = torch.nanquantile(y, q, dim=-1, interpolation=method)
+    if y.numel() == 0 and y.shape[-1] > 0:
+        y = torch.empty(
+            (*q.shape, *y.shape[:-1]), dtype=y.dtype, device=y.device
+        )
+    else:
+        y = torch.nanquantile(y, q, dim=-1, interpolation=method)
 
     if keepdims:
         if axis is None:
