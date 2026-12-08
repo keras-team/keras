@@ -4742,8 +4742,7 @@ def _kron(x1, x2):
         x2 = backend.ops.numpy.expand_dims(x2, 0)
     ndim = len(x1.shape)
     output_shape = [
-        a * b
-        for a, b in zip(backend.ops.core.shape(x1), backend.ops.core.shape(x2))
+        a * b for a, b in zip(backend.ops.shape(x1), backend.ops.shape(x2))
     ]
     x1 = backend.ops.numpy.expand_dims(x1, tuple(range(1, 2 * ndim, 2)))
     x2 = backend.ops.numpy.expand_dims(x2, tuple(range(0, 2 * ndim, 2)))
