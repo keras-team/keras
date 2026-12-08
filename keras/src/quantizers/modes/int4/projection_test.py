@@ -219,11 +219,12 @@ class Int4EinsumLayoutTest(testing.TestCase):
         )
 
         # The forward pass contracts the dequantized kernel in its own
-        # layout.
+        # layout. Use `ops.einsum` so both sides run with the same backend
+        # precision (e.g. bfloat16 MXU matmuls on TPU).
         x = _inputs(input_shape, seed=2)
         self.assertAllClose(
             layer(x),
-            np.einsum(equation, x, _dequantized(layer)),
+            ops.einsum(equation, x, _dequantized(layer)),
             atol=1e-5,
             rtol=1e-5,
             tpu_atol=1e-2,
