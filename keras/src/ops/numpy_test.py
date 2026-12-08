@@ -6609,8 +6609,11 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
         y = np.array([[3, 4], [5, 6]])
         self.assertAllClose(knp.column_stack([x, y]), np.column_stack([x, y]))
 
-    def test_i0(self):
-        x = np.array([0.0, 1.0, 2.0, 3.0, 4.0])
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_i0(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
+        x = np.array([0.0, 1.0, 2.0, 3.0, 4.0, 9.0, 20.0])
         self.assertAllClose(knp.i0(x), np.i0(x))
         self.assertAllClose(knp.I0()(x), np.i0(x))
 
