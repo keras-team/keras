@@ -4752,8 +4752,38 @@ def kron(x1, x2):
     return backend.ops.numpy.kron(x1, x2)
 
 
+def _lcm(x1, x2):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "lcm"
+    ):
+        return backend.ops.numpy.lcm(x1, x2)
+    if not isinstance(x1, (int, float)):
+        x1 = backend.ops.convert_to_tensor(x1)
+    if not isinstance(x2, (int, float)):
+        x2 = backend.ops.convert_to_tensor(x2)
+    dtype = dtypes.result_type(
+        getattr(x1, "dtype", type(x1)),
+        getattr(x2, "dtype", type(x2)),
+    )
+    if not is_int_dtype(dtype):
+        raise ValueError(
+            f"Arguments to lcm must be integers. Received: dtype={dtype}"
+        )
+    x1 = backend.ops.numpy.absolute(backend.ops.convert_to_tensor(x1, dtype))
+    x2 = backend.ops.numpy.absolute(backend.ops.convert_to_tensor(x2, dtype))
+    divisor = _gcd(x1, x2)
+    divisor = backend.ops.numpy.where(
+        backend.ops.numpy.equal(divisor, 0),
+        backend.ops.numpy.ones_like(divisor),
+        divisor,
+    )
+    return backend.ops.numpy.multiply(
+        x1, backend.ops.numpy.floor_divide(x2, divisor)
+    )
+
+
 class Lcm(ElementwiseBinaryOperation):
-    call_fn = backend.ops.numpy.lcm
+    call_fn = _lcm
 
 
 @keras_export(["keras.ops.lcm", "keras.ops.numpy.lcm"])
@@ -4775,7 +4805,7 @@ def lcm(x1, x2):
     """
     if any_symbolic_tensors((x1, x2)):
         return Lcm().symbolic_call(x1, x2)
-    return backend.ops.numpy.lcm(x1, x2)
+    return _lcm(x1, x2)
 
 
 class Ldexp(ElementwiseBinaryOperation):
