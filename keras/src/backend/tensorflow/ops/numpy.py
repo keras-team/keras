@@ -2780,6 +2780,9 @@ def roll(x, shift, axis=None):
 def searchsorted(sorted_sequence, values, side="left"):
     sorted_sequence = convert_to_tensor(sorted_sequence)
     values = convert_to_tensor(values)
+    dtype = dtypes.result_type(sorted_sequence.dtype, values.dtype)
+    sorted_sequence = tf.cast(sorted_sequence, dtype)
+    values = tf.cast(values, dtype)
     if ndim(sorted_sequence) != 1:
         raise ValueError(
             "`searchsorted` only supports 1-D sorted sequences. "
