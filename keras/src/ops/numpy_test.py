@@ -3907,6 +3907,7 @@ class NumpyTwoInputOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(
             knp.BitwiseLeftShift()(False, y), np.left_shift(False, y)
         )
+        self.assertAllClose(knp.LeftShift()(x, y), np.left_shift(x, y))
 
     def test_bitwise_right_shift(self):
         x = np.array([5, 6, 7])
@@ -3930,6 +3931,7 @@ class NumpyTwoInputOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(
             knp.BitwiseRightShift()(False, x), np.right_shift(False, x)
         )
+        self.assertAllClose(knp.RightShift()(x, y), np.right_shift(x, y))
 
     def test_cross(self):
         def cross_3d_2d(a, b):
