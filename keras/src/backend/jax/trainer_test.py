@@ -161,10 +161,9 @@ class JAXEpochIteratorTest(testing.TestCase):
             while True:
                 yield (np.ones((2, 4), dtype="float32"),)
 
-        raw_iter = _infinite_generator()
-        raw_iter_ref = weakref.ref(raw_iter)
-
         def _run_epoch():
+            raw_iter = _infinite_generator()
+            raw_iter_ref = weakref.ref(raw_iter)
             epoch_iterator = jax_trainer.JAXEpochIterator(
                 x=raw_iter, steps_per_epoch=1
             )
@@ -172,15 +171,12 @@ class JAXEpochIteratorTest(testing.TestCase):
             with mock.patch.object(jax, "default_backend", return_value="tpu"):
                 for _, _, iterator in epoch_iterator.enumerate_epoch():
                     next(iterator)
-            return epoch_iterator_ref
+            return epoch_iterator_ref, raw_iter_ref
 
-        gc_was_enabled = gc.isenabled()
-        gc.disable()
-        try:
-            epoch_iterator_ref = _run_epoch()
-            del raw_iter
-            self.assertIsNone(epoch_iterator_ref())
-            self.assertIsNone(raw_iter_ref())
-        finally:
-            if gc_was_enabled:
-                gc.enable()
+        if gc.isenabled():
+            gc.disable()
+            self.addCleanup(gc.enable)
+
+        epoch_iterator_ref, raw_iter_ref = _run_epoch()
+        self.assertIsNone(epoch_iterator_ref())
+        self.assertIsNone(raw_iter_ref())
