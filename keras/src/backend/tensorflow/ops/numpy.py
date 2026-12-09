@@ -1907,23 +1907,17 @@ def kron(x1, x2):
     for _ in range(len(x1.shape) - len(x2.shape)):
         x2 = tf.expand_dims(x2, axis=0)
 
-    x1_reshaped = tf.reshape(
-        x1,
-        tf.reshape(
-            tf.stack([tf.shape(x1), tf.ones_like(tf.shape(x1))], axis=1), [-1]
-        ),
-    )
-    x2_reshaped = tf.reshape(
-        x2,
-        tf.reshape(
-            tf.stack([tf.ones_like(tf.shape(x2)), tf.shape(x2)], axis=1), [-1]
-        ),
-    )
-
-    out = tf.multiply(x1_reshaped, x2_reshaped)
-    out_shape = tf.multiply(tf.shape(x1), tf.shape(x2))
-    out = tf.reshape(out, out_shape)
-    return out
+    # Take the outer product of the flattened inputs, which only needs a 2D
+    # broadcast (`tf.multiply` does not broadcast beyond 5 dimensions), then
+    # interleave the axes of `x1` and `x2` and merge each pair.
+    ndim = len(x1.shape)
+    shape1 = tf.shape(x1)
+    shape2 = tf.shape(x2)
+    out = tf.multiply(tf.reshape(x1, [-1, 1]), tf.reshape(x2, [1, -1]))
+    out = tf.reshape(out, tf.concat([shape1, shape2], axis=0))
+    perm = [i for pair in zip(range(ndim), range(ndim, 2 * ndim)) for i in pair]
+    out = tf.transpose(out, perm)
+    return tf.reshape(out, tf.multiply(shape1, shape2))
 
 
 def lcm(x1, x2):

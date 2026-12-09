@@ -5077,6 +5077,26 @@ class NumpyTwoInputOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(knp.outer(x, y), np.outer(x, y))
         self.assertAllClose(knp.Outer()(x, y), np.outer(x, y))
 
+    @parameterized.named_parameters(
+        named_product(
+            shapes=[
+                ((2, 3), (3, 4)),
+                ((2, 3), (4,)),
+                ((3,), (2, 2)),
+                ((2, 3, 2), (2, 2, 2)),
+                ((2, 1, 3), (1, 2, 2, 2)),
+                ((2, 2, 2, 2), (2, 1, 3, 2)),
+                ((2, 3, 2, 2), (2, 2)),
+                ((4,), (2, 3, 2, 2)),
+            ]
+        )
+    )
+    def test_kron(self, shapes):
+        x = np.random.rand(*shapes[0]).astype("float32")
+        y = np.random.rand(*shapes[1]).astype("float32")
+        self.assertAllClose(knp.kron(x, y), np.kron(x, y))
+        self.assertAllClose(knp.Kron()(x, y), np.kron(x, y))
+
     def test_percentile(self):
         x = np.arange(24).reshape([2, 3, 4]).astype("float32")
 
