@@ -2,6 +2,7 @@ import jax
 import jax.numpy as jnp
 import jax.scipy as jsp
 
+from keras.src.backend import config
 from keras.src.backend.common import dtypes
 from keras.src.backend.jax.ops.core import cast
 from keras.src.backend.jax.ops.core import convert_to_tensor
@@ -105,7 +106,7 @@ def matrix_rank(x, tol=None):
             "Expected input to have rank >= 2. "
             f"Received input with shape {x.shape}."
         )
-    return jnp.linalg.matrix_rank(x, tol=tol).astype("int32")
+    return jnp.linalg.matrix_rank(x, tol=tol).astype(config.intx())
 
 
 def matrix_power(a, n):

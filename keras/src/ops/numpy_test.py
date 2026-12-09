@@ -12,6 +12,7 @@ import keras
 from keras.src import backend
 from keras.src import ops
 from keras.src import testing
+from keras.src import tree
 from keras.src.backend import config
 from keras.src.backend.common import KerasTensor
 from keras.src.backend.common import dtypes
@@ -20,9 +21,13 @@ from keras.src.backend.common import result_type
 from keras.src.backend.common import standardize_dtype
 from keras.src.ops import numpy as knp
 from keras.src.testing.op_test_case import BinaryOpTest
+from keras.src.testing.op_test_case import CreationOpTest
+from keras.src.testing.op_test_case import IntxOpTest
 from keras.src.testing.op_test_case import ReductionOpTest
 from keras.src.testing.op_test_case import UnaryOpTest
 from keras.src.testing.op_test_case import X
+from keras.src.testing.op_test_case import Y
+from keras.src.testing.op_test_case import Z
 from keras.src.testing.op_test_case import named_dtype_combinations
 from keras.src.testing.test_utils import named_product
 from keras.src.testing.test_utils import x64_mode_scope
@@ -328,11 +333,6 @@ class NumpyTwoInputOpsDynamicShapeTest(testing.TestCase):
         x = KerasTensor((None, 3))
         y = KerasTensor((2, None))
         self.assertEqual(knp.isin(x, y).shape, (None, 3))
-
-    def test_kron(self):
-        x = KerasTensor((None, 3))
-        y = KerasTensor((2, None))
-        self.assertEqual(knp.kron(x, y).shape, (None, None))
 
     def test_lcm(self):
         x = KerasTensor((None, 3))
@@ -1028,11 +1028,6 @@ class NumpyTwoInputOpsStaticShapeTest(testing.TestCase):
         x = KerasTensor((2, 3))
         self.assertEqual(knp.isin(x, 2).shape, (2, 3))
 
-    def test_kron(self):
-        x = KerasTensor((2, 3))
-        y = KerasTensor((2, 3))
-        self.assertEqual(knp.kron(x, y).shape, (4, 9))
-
     def test_lcm(self):
         x = KerasTensor((2, 3))
         y = KerasTensor((2, 3))
@@ -1528,30 +1523,6 @@ class NumpyOneInputOpsDynamicShapeTest(testing.TestCase):
         x = KerasTensor((None, 3))
         self.assertEqual(knp.arctanh(x).shape, (None, 3))
 
-    def test_argmax(self):
-        x = KerasTensor((None, 3))
-        self.assertEqual(knp.argmax(x).shape, ())
-        self.assertEqual(knp.argmax(x, keepdims=True).shape, (1, 1))
-        self.assertEqual(knp.argmax(x, axis=0, keepdims=True).shape, (1, 3))
-        self.assertEqual(knp.argmax(x, axis=1, keepdims=True).shape, (None, 1))
-
-        x = KerasTensor((None, 3, 3))
-        self.assertEqual(knp.argmax(x, axis=1).shape, (None, 3))
-        self.assertEqual(knp.argmax(x, keepdims=True).shape, (1, 1, 1))
-        self.assertEqual(knp.argmax(x, axis=0, keepdims=True).shape, (1, 3, 3))
-        self.assertEqual(
-            knp.argmax(x, axis=1, keepdims=True).shape, (None, 1, 3)
-        )
-
-    @pytest.mark.skipif(
-        testing.jax_uses_tpu(), reason="JAX TPU doesn't support this"
-    )
-    def test_argmax_negative_zero(self):
-        input_data = np.array(
-            [-1.0, -0.0, 1.401298464324817e-45], dtype=np.float32
-        )
-        self.assertEqual(knp.argmax(input_data), 2)
-
     @pytest.mark.skipif(
         testing.jax_uses_tpu(), reason="JAX TPU doesn't support this"
     )
@@ -1582,13 +1553,6 @@ class NumpyOneInputOpsDynamicShapeTest(testing.TestCase):
         self.assertEqual(
             knp.argmin(x, axis=1, keepdims=True).shape, (None, 1, 3)
         )
-
-    def test_argsort(self):
-        x = KerasTensor((None, 3))
-        self.assertEqual(knp.argsort(x).shape, (None, 3))
-
-        x = KerasTensor((None, 3, 3))
-        self.assertEqual(knp.argsort(x, axis=1).shape, (None, 3, 3))
 
     def test_array(self):
         x = KerasTensor((None, 3))
@@ -1651,7 +1615,10 @@ class NumpyOneInputOpsDynamicShapeTest(testing.TestCase):
         x = np.random.randint(1, 100 + 1)
         self.assertEqual(knp.hanning(x).shape[0], x)
 
-    def test_kaiser(self):
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_kaiser(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = np.random.randint(1, 100 + 1)
         beta = float(np.random.randint(10, 20 + 1))
         self.assertEqual(knp.kaiser(x, beta).shape[0], x)
@@ -2289,12 +2256,6 @@ class NumpyOneInputOpsDynamicShapeTest(testing.TestCase):
             knp.pad(x, ((1, 2), (3, 4), (5, 6))).shape, (None, 10, 14)
         )
 
-    def test_prod(self):
-        x = KerasTensor((None, 3))
-        self.assertEqual(knp.prod(x).shape, ())
-        self.assertEqual(knp.prod(x, axis=0).shape, (3,))
-        self.assertEqual(knp.prod(x, axis=1, keepdims=True).shape, (None, 1))
-
     def test_ptp(self):
         x = KerasTensor((None, 3))
         self.assertEqual(knp.ptp(x).shape, ())
@@ -2642,24 +2603,12 @@ class NumpyOneInputOpsStaticShapeTest(testing.TestCase):
         x = KerasTensor((2, 3))
         self.assertEqual(knp.arctanh(x).shape, (2, 3))
 
-    def test_argmax(self):
-        x = KerasTensor((2, 3))
-        self.assertEqual(knp.argmax(x).shape, ())
-        self.assertEqual(knp.argmax(x, axis=0).shape, (3,))
-        self.assertEqual(knp.argmax(x, axis=1).shape, (2,))
-        self.assertEqual(knp.argmax(x, keepdims=True).shape, (1, 1))
-
     def test_argmin(self):
         x = KerasTensor((2, 3))
         self.assertEqual(knp.argmin(x).shape, ())
         self.assertEqual(knp.argmin(x, axis=0).shape, (3,))
         self.assertEqual(knp.argmin(x, axis=1).shape, (2,))
         self.assertEqual(knp.argmin(x, keepdims=True).shape, (1, 1))
-
-    def test_argsort(self):
-        x = KerasTensor((2, 3))
-        self.assertEqual(knp.argsort(x).shape, (2, 3))
-        self.assertEqual(knp.argsort(x, axis=None).shape, (6,))
 
     def test_array(self):
         x = KerasTensor((2, 3))
@@ -3090,12 +3039,6 @@ class NumpyOneInputOpsStaticShapeTest(testing.TestCase):
         with self.assertRaises(ValueError):
             x = KerasTensor((2, 3))
             knp.pad(x, ((1, 2), (3, 4), (5, 6)))
-
-    def test_prod(self):
-        x = KerasTensor((2, 3))
-        self.assertEqual(knp.prod(x).shape, ())
-        self.assertEqual(knp.prod(x, axis=0).shape, (3,))
-        self.assertEqual(knp.prod(x, axis=1).shape, (2,))
 
     def test_ptp(self):
         x = KerasTensor((2, 3))
@@ -4443,7 +4386,10 @@ class NumpyTwoInputOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(knp.Isclose()(x, 2), np.isclose(x, 2))
         self.assertAllClose(knp.Isclose()(2, x), np.isclose(2, x))
 
-    def test_isin(self):
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_isin(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = np.array([[1, 2, 3], [3, 2, 1]])
         y = np.array([[4, 5, 6], [3, 2, 1]])
         self.assertAllClose(knp.isin(x, y), np.isin(x, y))
@@ -4502,15 +4448,6 @@ class NumpyTwoInputOpsCorrectnessTest(testing.TestCase):
             knp.IsIn(assume_unique=True, invert=True)(x, y),
             np.isin(x, y, assume_unique=True, invert=True),
         )
-
-    def test_kron(self):
-        x = np.array([[1, 2, 3], [3, 2, 1]])
-        y = np.array([[4, 5, 6], [3, 2, 1]])
-        self.assertAllClose(knp.kron(x, y), np.kron(x, y))
-        self.assertAllClose(knp.Kron()(x, y), np.kron(x, y))
-
-        x = np.arange(6.0).reshape(2, 3)
-        self.assertAllClose(knp.kron(x, x.T), np.kron(x, x.T))
 
     def test_lcm(self):
         x = np.array([[1, 2, 3], [3, 2, 1]])
@@ -5473,7 +5410,10 @@ class NumpyTwoInputOpsCorrectnessTest(testing.TestCase):
         x, y = np.array(2.0), np.array(3.0)
         self.assertAllClose(knp.vdot(x, y), np.vdot(x, y))
 
-    def test_inner(self):
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_inner(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = np.array([1.0, 2.0, 3.0])
         y = np.array([4.0, 5.0, 6.0])
         self.assertAllClose(knp.inner(x, y), np.inner(x, y))
@@ -5804,26 +5744,6 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
 
         self.assertAllClose(knp.Arctanh()(x), np.arctanh(x))
 
-    def test_argmax(self):
-        x = np.array([[1, 2, 3], [3, 2, 1], [4, 5, 6]])
-        self.assertAllClose(knp.argmax(x), np.argmax(x))
-        self.assertAllClose(knp.argmax(x, axis=1), np.argmax(x, axis=1))
-        self.assertAllClose(
-            knp.argmax(x, axis=1, keepdims=True),
-            np.argmax(x, axis=1, keepdims=True),
-        )
-        self.assertAllClose(
-            knp.argmax(x, keepdims=True), np.argmax(x, keepdims=True)
-        )
-
-        self.assertAllClose(knp.Argmax()(x), np.argmax(x))
-        self.assertAllClose(knp.Argmax(axis=1)(x), np.argmax(x, axis=1))
-
-        self.assertAllClose(knp.Argmax()(x), np.argmax(x))
-        self.assertAllClose(
-            knp.Argmax(keepdims=True)(x), np.argmax(x, keepdims=True)
-        )
-
     def test_argmin(self):
         x = np.array([[1, 2, 3], [3, 2, 1]])
         self.assertAllClose(knp.argmin(x), np.argmin(x))
@@ -5837,20 +5757,6 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(
             knp.Argmin(keepdims=True)(x), np.argmin(x, keepdims=True)
         )
-
-    def test_argsort(self):
-        x = np.array([[1, 2, 3], [4, 5, 6]])
-        self.assertAllClose(knp.argsort(x), np.argsort(x))
-        self.assertAllClose(knp.argsort(x, axis=1), np.argsort(x, axis=1))
-        self.assertAllClose(knp.argsort(x, axis=None), np.argsort(x, axis=None))
-
-        self.assertAllClose(knp.Argsort()(x), np.argsort(x))
-        self.assertAllClose(knp.Argsort(axis=1)(x), np.argsort(x, axis=1))
-        self.assertAllClose(knp.Argsort(axis=None)(x), np.argsort(x, axis=None))
-
-        x = np.array(1)  # rank == 0
-        self.assertAllClose(knp.argsort(x), np.argsort(x))
-        self.assertAllClose(knp.Argsort()(x), np.argsort(x))
 
     def test_array(self):
         x = np.array([[1, 2, 3], [3, 2, 1]])
@@ -6037,14 +5943,20 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
             jax.jit(lambda: knp.kaiser(5, 14.0))(), np.kaiser(5, 14.0)
         )
 
-    def test_kaiser(self):
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_kaiser(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = 1 + 2 ** int(np.random.randint(1, 5 + 1))
         beta = float(np.random.randint(10, 20 + 1))
         self.assertAllClose(
             knp.kaiser(x, beta), np.kaiser(x, beta), atol=1e-5, rtol=1e-5
         )
 
-    def test_kaiser_length_1(self):
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_kaiser_length_1(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = 1
         x_tensor = keras.ops.convert_to_tensor(x)
         beta = float(np.random.randint(10, 20 + 1))
@@ -6709,8 +6621,11 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
         y = np.array([[3, 4], [5, 6]])
         self.assertAllClose(knp.column_stack([x, y]), np.column_stack([x, y]))
 
-    def test_i0(self):
-        x = np.array([0.0, 1.0, 2.0, 3.0, 4.0])
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_i0(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
+        x = np.array([0.0, 1.0, 2.0, 3.0, 4.0, 9.0, 20.0])
         self.assertAllClose(knp.i0(x), np.i0(x))
         self.assertAllClose(knp.I0()(x), np.i0(x))
 
@@ -6742,25 +6657,34 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(knp.isnan(x), np.isnan(x))
         self.assertAllClose(knp.Isnan()(x), np.isnan(x))
 
-    def test_isneginf(self):
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_isneginf(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = np.array(
             [[1, 2, np.inf, -np.inf], [np.nan, np.nan, np.nan, np.nan]]
         )
         self.assertAllClose(knp.isneginf(x), np.isneginf(x))
         self.assertAllClose(knp.Isneginf()(x), np.isneginf(x))
 
-    def test_isposinf(self):
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_isposinf(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = np.array(
             [[1, 2, np.inf, -np.inf], [np.nan, np.nan, np.nan, np.nan]]
         )
         self.assertAllClose(knp.isposinf(x), np.isposinf(x))
         self.assertAllClose(knp.Isposinf()(x), np.isposinf(x))
 
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
     @pytest.mark.skipif(
         not backend.SUPPORTS_COMPLEX_DTYPES,
         reason=f"{config.backend()} backend doesn't support complex dtypes.",
     )
-    def test_isreal(self):
+    def test_isreal(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = np.array([1 + 1j, 1 + 0j, 4.5, 3, 2, 2j], dtype=complex)
         self.assertAllClose(knp.isreal(x), np.isreal(x))
         self.assertAllClose(knp.Isreal()(x), np.isreal(x))
@@ -7147,34 +7071,6 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
                 ),
                 np.pad(x, pad_width, mode=mode, **kwargs),
             )
-
-    def test_prod(self):
-        x = np.array([[1, 2, 3], [3, 2, 1]])
-        self.assertAllClose(knp.prod(x), np.prod(x))
-        self.assertAllClose(knp.prod(x, axis=()), np.prod(x, axis=()))
-        self.assertAllClose(knp.prod(x, axis=1), np.prod(x, axis=1))
-        self.assertAllClose(knp.prod(x, axis=(1,)), np.prod(x, axis=(1,)))
-        self.assertAllClose(
-            knp.prod(x, axis=1, keepdims=True),
-            np.prod(x, axis=1, keepdims=True),
-        )
-        self.assertAllClose(
-            knp.prod(x, axis=None, keepdims=True),
-            np.prod(x, axis=None, keepdims=True),
-        )
-
-        # Multi-axis test
-        x = np.array([[[1, 2], [3, 4]], [[5, 6], [7, 8]]])
-        self.assertAllClose(knp.prod(x, axis=(0, 1)), np.prod(x, axis=(0, 1)))
-        self.assertAllClose(knp.prod(x, axis=(0, 2)), np.prod(x, axis=(0, 2)))
-        self.assertAllClose(knp.prod(x, axis=(1, 2)), np.prod(x, axis=(1, 2)))
-
-        self.assertAllClose(knp.Prod()(x), np.prod(x))
-        self.assertAllClose(knp.Prod(axis=1)(x), np.prod(x, axis=1))
-        self.assertAllClose(
-            knp.Prod(axis=1, keepdims=True)(x),
-            np.prod(x, axis=1, keepdims=True),
-        )
 
     def test_ptp(self):
         x = np.array([[1, 2, 3], [3, 2, 1]])
@@ -8911,9 +8807,6 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
 
 
 class NumpyArrayCreateOpsCorrectnessTest(testing.TestCase):
-    def test_ones(self):
-        self.assertAllClose(knp.ones([2, 3]), np.ones([2, 3]))
-
     def test_zeros(self):
         self.assertAllClose(knp.zeros([2, 3]), np.zeros([2, 3]))
 
@@ -8983,20 +8876,6 @@ class NumpyArrayCreateOpsCorrectnessTest(testing.TestCase):
             knp.eye(v)
         with self.assertRaises(TypeError):
             knp.eye(knp.array(3, dtype="bfloat16"))
-
-    def test_arange(self):
-        self.assertAllClose(knp.arange(3), np.arange(3))
-        self.assertAllClose(knp.arange(3, 7), np.arange(3, 7))
-        self.assertAllClose(knp.arange(3, 7, 2), np.arange(3, 7, 2))
-
-        self.assertAllClose(knp.Arange()(3), np.arange(3))
-        self.assertAllClose(knp.Arange()(3, 7), np.arange(3, 7))
-        self.assertAllClose(knp.Arange()(3, 7, 2), np.arange(3, 7, 2))
-
-        self.assertEqual(standardize_dtype(knp.arange(3).dtype), "int32")
-        with warnings.catch_warnings(record=True) as record:
-            knp.arange(3, dtype="int")
-        self.assertEqual(len(record), 0)
 
     def test_full(self):
         self.assertAllClose(knp.full([2, 3], 0), np.full([2, 3], 0))
@@ -9639,8 +9518,12 @@ class NumpyDtypeTest(testing.TestCase):
             standardize_dtype(knp.hanning(x).dtype), expected_dtype
         )
 
-    @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
-    def test_kaiser(self, dtype):
+    @parameterized.named_parameters(
+        named_product(BACKEND_AGNOSTIC_OPS, dtype=ALL_DTYPES)
+    )
+    def test_kaiser(self, backend_agnostic_ops, dtype):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = knp.ones((), dtype=dtype)
         beta = knp.ones((), dtype=dtype)
         expected_dtype = config.floatx()
@@ -9849,17 +9732,6 @@ class NumpyDtypeTest(testing.TestCase):
         )
 
     @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
-    def test_ones(self, dtype):
-        import jax.numpy as jnp
-
-        expected_dtype = standardize_dtype(jnp.ones([2, 3], dtype=dtype).dtype)
-
-        self.assertEqual(
-            standardize_dtype(knp.ones([2, 3], dtype=dtype).dtype),
-            expected_dtype,
-        )
-
-    @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
     def test_zeros(self, dtype):
         import jax.numpy as jnp
 
@@ -9954,24 +9826,6 @@ class NumpyDtypeTest(testing.TestCase):
         )
 
     @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
-    def test_argmax(self, dtype):
-        import jax.numpy as jnp
-
-        if dtype == "bool":
-            value = [[True, False, True], [False, True, False]]
-        else:
-            value = [[1, 2, 3], [3, 2, 1]]
-        x = knp.array(value, dtype=dtype)
-        x_jax = jnp.array(value, dtype=dtype)
-        expected_dtype = standardize_dtype(jnp.argmax(x_jax).dtype)
-
-        self.assertEqual(standardize_dtype(knp.argmax(x).dtype), expected_dtype)
-        self.assertEqual(
-            standardize_dtype(knp.Argmax().symbolic_call(x).dtype),
-            expected_dtype,
-        )
-
-    @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
     def test_argmin(self, dtype):
         import jax.numpy as jnp
 
@@ -10009,58 +9863,6 @@ class NumpyDtypeTest(testing.TestCase):
         )
         self.assertEqual(
             standardize_dtype(knp.Argpartition(1).symbolic_call(x).dtype),
-            expected_dtype,
-        )
-
-    @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
-    def test_argsort(self, dtype):
-        import jax.numpy as jnp
-
-        if dtype == "bool":
-            value = [[True, False, True], [False, True, False]]
-        else:
-            value = [[1, 2, 3], [4, 5, 6]]
-        x = knp.array(value, dtype=dtype)
-        x_jax = jnp.array(value, dtype=dtype)
-        expected_dtype = standardize_dtype(jnp.argsort(x_jax).dtype)
-
-        self.assertEqual(
-            standardize_dtype(knp.argsort(x).dtype), expected_dtype
-        )
-        self.assertEqual(
-            standardize_dtype(knp.Argsort().symbolic_call(x).dtype),
-            expected_dtype,
-        )
-
-    @parameterized.parameters(
-        (10, None, None, None),  # stop
-        (2, 10, None, None),  # start, stop
-        (10, None, 2, None),  # stop, step
-        (0, 10, 2, None),  # start, stop, step
-        (0, 10, 0.5, None),
-        (10.0, None, 1, None),
-        (0, 10.0, 1, None),
-        (0.0, 10, 1, None),
-        (10, None, 1, "float32"),
-        (10, None, 1, "int32"),
-        (10, None, 1, "int16"),
-        (10, None, 1, "float16"),
-    )
-    def test_arange(self, start, stop, step, dtype):
-        import jax.numpy as jnp
-
-        expected_dtype = standardize_dtype(
-            jnp.arange(start, stop, step, dtype).dtype
-        )
-
-        self.assertEqual(
-            standardize_dtype(knp.arange(start, stop, step, dtype).dtype),
-            expected_dtype,
-        )
-        self.assertEqual(
-            standardize_dtype(
-                knp.Arange(dtype).symbolic_call(start, stop, step).dtype
-            ),
             expected_dtype,
         )
 
@@ -11380,6 +11182,20 @@ class NumpyDtypeTest(testing.TestCase):
         )
 
     @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
+    def test_i0(self, dtype):
+        import jax.numpy as jnp
+
+        x = knp.ones((1,), dtype=dtype)
+        x_jax = jnp.ones((1,), dtype=dtype)
+        expected_dtype = standardize_dtype(jnp.i0(x_jax).dtype)
+
+        self.assertEqual(standardize_dtype(knp.i0(x).dtype), expected_dtype)
+        self.assertEqual(
+            standardize_dtype(knp.I0().symbolic_call(x).dtype),
+            expected_dtype,
+        )
+
+    @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
     def test_identity(self, dtype):
         import jax.numpy as jnp
 
@@ -11430,9 +11246,13 @@ class NumpyDtypeTest(testing.TestCase):
         )
 
     @parameterized.named_parameters(
-        named_product(dtypes=itertools.combinations(ALL_DTYPES, 2))
+        named_product(
+            BACKEND_AGNOSTIC_OPS, dtypes=itertools.combinations(ALL_DTYPES, 2)
+        )
     )
-    def test_isin(self, dtypes):
+    def test_isin(self, backend_agnostic_ops, dtypes):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         import jax.numpy as jnp
 
         dtype1, dtype2 = dtypes
@@ -11478,9 +11298,14 @@ class NumpyDtypeTest(testing.TestCase):
             expected_dtype,
         )
 
-    @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
-    def test_isneginf(self, dtype):
+    @parameterized.named_parameters(
+        named_product(BACKEND_AGNOSTIC_OPS, dtype=ALL_DTYPES)
+    )
+    def test_isneginf(self, backend_agnostic_ops, dtype):
         import jax.numpy as jnp
+
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
 
         x = knp.ones((), dtype=dtype)
         x_jax = jnp.ones((), dtype=dtype)
@@ -11494,10 +11319,14 @@ class NumpyDtypeTest(testing.TestCase):
             expected_dtype,
         )
 
-    @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
-    def test_isposinf(self, dtype):
+    @parameterized.named_parameters(
+        named_product(BACKEND_AGNOSTIC_OPS, dtype=ALL_DTYPES)
+    )
+    def test_isposinf(self, backend_agnostic_ops, dtype):
         import jax.numpy as jnp
 
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = knp.ones((), dtype=dtype)
         x_jax = jnp.ones((), dtype=dtype)
         expected_dtype = standardize_dtype(jnp.isposinf(x_jax).dtype)
@@ -11510,8 +11339,12 @@ class NumpyDtypeTest(testing.TestCase):
             expected_dtype,
         )
 
-    @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
-    def test_isreal(self, dtype):
+    @parameterized.named_parameters(
+        named_product(BACKEND_AGNOSTIC_OPS, dtype=ALL_DTYPES)
+    )
+    def test_isreal(self, backend_agnostic_ops, dtype):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         import jax.numpy as jnp
 
         x = knp.ones((), dtype=dtype)
@@ -11521,27 +11354,6 @@ class NumpyDtypeTest(testing.TestCase):
         self.assertEqual(standardize_dtype(knp.isreal(x).dtype), expected_dtype)
         self.assertEqual(
             standardize_dtype(knp.Isreal().symbolic_call(x).dtype),
-            expected_dtype,
-        )
-
-    @parameterized.named_parameters(
-        named_product(dtypes=itertools.combinations(INT_DTYPES, 2))
-    )
-    def test_kron(self, dtypes):
-        import jax.numpy as jnp
-
-        dtype1, dtype2 = dtypes
-        x1 = knp.ones((), dtype=dtype1)
-        x2 = knp.ones((), dtype=dtype2)
-        x1_jax = jnp.ones((), dtype=dtype1)
-        x2_jax = jnp.ones((), dtype=dtype2)
-        expected_dtype = standardize_dtype(jnp.kron(x1_jax, x2_jax).dtype)
-
-        self.assertEqual(
-            standardize_dtype(knp.kron(x1, x2).dtype), expected_dtype
-        )
-        self.assertEqual(
-            standardize_dtype(knp.Kron().symbolic_call(x1, x2).dtype),
             expected_dtype,
         )
 
@@ -12723,25 +12535,6 @@ class NumpyDtypeTest(testing.TestCase):
         )
 
     @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
-    def test_prod(self, dtype):
-        import jax.numpy as jnp
-
-        x = knp.ones((1, 1, 1), dtype=dtype)
-        x_jax = jnp.ones((1, 1, 1), dtype=dtype)
-        expected_dtype = standardize_dtype(jnp.prod(x_jax).dtype)
-        # TODO: torch doesn't support uint32
-        if config.backend() == "torch" and expected_dtype == "uint32":
-            expected_dtype = "int32"
-
-        self.assertEqual(
-            standardize_dtype(knp.prod(x).dtype),
-            expected_dtype,
-        )
-        self.assertEqual(
-            standardize_dtype(knp.Prod().symbolic_call(x).dtype), expected_dtype
-        )
-
-    @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
     def test_ptp(self, dtype):
         import jax.numpy as jnp
 
@@ -13485,9 +13278,14 @@ class NumpyDtypeTest(testing.TestCase):
         self.assertEqual(knp.Vdot().symbolic_call(x1, x2).dtype, expected_dtype)
 
     @parameterized.named_parameters(
-        named_product(dtypes=itertools.combinations(ALL_DTYPES, 2))
+        named_product(
+            BACKEND_AGNOSTIC_OPS,
+            dtypes=itertools.combinations(ALL_DTYPES, 2),
+        )
     )
-    def test_inner(self, dtypes):
+    def test_inner(self, backend_agnostic_ops, dtypes):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         import jax.numpy as jnp
 
         dtype1, dtype2 = dtypes
@@ -13644,6 +13442,50 @@ class NumpyDtypeTest(testing.TestCase):
             standardize_dtype(symbolic_output.dtype),
             standardize_dtype(expected_output.dtype),
         )
+
+    @parameterized.named_parameters(
+        ("argmin", knp.argmin, (X,), {}, ["int64"]),
+        ("bincount", knp.bincount, (X[0],), {}, ["int64"]),
+        ("count_nonzero", knp.count_nonzero, (X,), {}, ["int64"]),
+        ("cumprod", knp.cumprod, (X.astype("bool"),), {}, ["int64"]),
+        ("cumsum", knp.cumsum, (X.astype("bool"),), {}, ["int64"]),
+        ("nanargmax", knp.nanargmax, (X,), {}, ["int64"]),
+        ("nanargmin", knp.nanargmin, (X,), {}, ["int64"]),
+        ("nancumprod", knp.nancumprod, (X.astype("bool"),), {}, ["int64"]),
+        ("nancumsum", knp.nancumsum, (X.astype("bool"),), {}, ["int64"]),
+        ("nanprod", knp.nanprod, (X,), {}, ["int64"]),
+        ("nansum", knp.nansum, (X,), {}, ["int64"]),
+        # 1-D, because PyTorch returns the indices as one tensor.
+        ("nonzero", knp.nonzero, (X[0],), {}, ["int64"]),
+        ("trace", knp.trace, (X,), {}, ["int64"]),
+        (
+            "unique",
+            knp.unique,
+            (X[0],),
+            {
+                "return_index": True,
+                "return_inverse": True,
+                "return_counts": True,
+            },
+            ["int32", "int64", "int64", "int64"],
+        ),
+    )
+    @pytest.mark.skipif(
+        config.backend() not in config._X64_BACKENDS,
+        reason="Needs `explicit_x64`.",
+    )
+    def test_intx(self, op, args, kwargs, expected):
+        # TODO: give each op an `OpTest` class with `IntxOpTest` instead.
+        self.addCleanup(config.set_intx, config.intx())
+        config.set_intx("int64")
+        # JAX computes in 32 bits in `off`.
+        with x64_mode_scope("explicit_x64"):
+            eager = op(*args, **kwargs)
+            specs = [KerasTensor(x.shape, x.dtype) for x in args]
+            symbolic = op(*specs, **kwargs)
+        eager_dtypes = [standardize_dtype(x.dtype) for x in tree.flatten(eager)]
+        self.assertEqual(eager_dtypes, expected)
+        self.assertEqual([x.dtype for x in tree.flatten(symbolic)], expected)
 
 
 @pytest.mark.skipif(
@@ -14006,7 +13848,7 @@ class DivideTest(BinaryOpTest):
             knp.divide(KerasTensor((2, 3)), KerasTensor((2, 3, 4)))
 
 
-class SumTest(ReductionOpTest):
+class SumTest(ReductionOpTest, IntxOpTest):
     op, op_class = knp.sum, knp.Sum
     reference_fn, jax_fn = np.sum, jnp.sum
 
@@ -14032,6 +13874,101 @@ class MeanTest(ReductionOpTest):
         ):
             x = np.full((count,), value, dtype)
             self.assertAllClose(knp.mean(x), np.array(value, dtype))
+
+
+class ProdTest(ReductionOpTest, IntxOpTest):
+    op, op_class = knp.prod, knp.Prod
+    reference_fn, jax_fn = np.prod, jnp.prod
+    cases = {
+        **ReductionOpTest.cases,
+        "rank3_axes02": ((Z,), {"axis": (0, 2)}),
+        "rank3_axes12": ((Z,), {"axis": (1, 2)}),
+    }
+
+    @pytest.mark.skipif(
+        config.backend() == "torch",
+        reason="`Prod.compute_output_spec` returns int32 on torch, which has "
+        "no uint32; JAX returns uint32.",
+    )
+    def test_input_dtypes_uint8(self):
+        self.check_input_dtypes(("uint8",))
+
+
+class ArgmaxTest(UnaryOpTest, IntxOpTest):
+    op, op_class = knp.argmax, knp.Argmax
+    reference_fn, jax_fn = np.argmax, jnp.argmax
+    cases = {
+        "all": ((X,), {}),
+        "all_keepdims": ((X,), {"keepdims": True}),
+        "axis0": ((X,), {"axis": 0}),
+        "axis1_keepdims": ((X,), {"axis": 1, "keepdims": True}),
+        "last": ((X,), {"axis": -1}),
+        "rank3": ((Z,), {"axis": 1}),
+    }
+
+    @parameterized.named_parameters(named_dtype_combinations(1))
+    def test_input_dtypes(self, dtypes):
+        if config.x64_mode() == "explicit_x64" and dtypes[0] in (
+            "int64",
+            "uint64",
+            "float64",
+        ):
+            self.skipTest(
+                "In `explicit_x64`, `jnp.argmax` raises for 64-bit inputs "
+                "(#24040)."
+            )
+        self.check_input_dtypes(dtypes)
+
+    @pytest.mark.skipif(
+        testing.jax_uses_tpu(), reason="JAX TPU doesn't support this"
+    )
+    def test_negative_zero(self):
+        x = np.array([-1.0, -0.0, 1.401298464324817e-45], dtype="float32")
+        self.assertEqual(knp.argmax(x), 2)
+
+
+class ArgsortTest(UnaryOpTest, IntxOpTest):
+    op, op_class = knp.argsort, knp.Argsort
+    reference_fn, jax_fn = np.argsort, jnp.argsort
+    # `Y` has no ties, which NumPy's default sort may order either way.
+    cases = {
+        "last": ((Y,), {}),
+        "axis0": ((Y,), {"axis": 0}),
+        "flat": ((Y,), {"axis": None}),
+    }
+
+    def test_scalar(self):
+        # TODO: make this a case once `Argsort.compute_output_spec` accepts
+        # scalars.
+        x = np.array(1, dtype="int32")
+        self.assertAllClose(knp.argsort(x), np.argsort(x))
+        self.assertAllClose(knp.Argsort()(x), np.argsort(x))
+
+
+class ArangeTest(CreationOpTest):
+    op, op_class = knp.arange, knp.Arange
+    reference_fn, jax_fn = np.arange, jnp.arange
+    cases = {
+        "stop": ((10,), {}),
+        "start_stop": ((2, 10), {}),
+        "stop_step": ((10, None, 2), {}),
+        "start_stop_step": ((0, 10, 2), {}),
+        "float_step": ((0, 10, 0.5), {}),
+        "float_stop_only": ((10.0, None, 1), {}),
+        "float_stop": ((0, 10.0, 1), {}),
+        "float_start": ((0.0, 10, 1), {}),
+    }
+
+    def test_int_dtype_does_not_warn(self):
+        with warnings.catch_warnings(record=True) as record:
+            knp.arange(3, dtype="int")
+        self.assertEqual(len(record), 0)
+
+
+class OnesTest(CreationOpTest):
+    op = knp.ones
+    reference_fn, jax_fn = np.ones, jnp.ones
+    inputs = ((2, 3),)
 
 
 class SqueezeTest(UnaryOpTest):
@@ -14070,3 +14007,11 @@ class SqueezeTest(UnaryOpTest):
             knp.squeeze(KerasTensor((None, 1)), axis=0)
         with self.assertRaises(ValueError):
             knp.squeeze(KerasTensor((2, 1, 3)), axis=0)
+
+
+class KronTest(BinaryOpTest):
+    op, op_class = knp.kron, knp.Kron
+    reference_fn, jax_fn = np.kron, jnp.kron
+
+    def test_input_dtypes_bool_bool(self):
+        self.skipTest("`jnp.kron` does not support bool inputs.")

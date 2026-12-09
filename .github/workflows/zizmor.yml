@@ -10,4 +10,4 @@ permissions:
 
 jobs:
   zizmor:
-    uses: keras-team/shared-workflows/.github/workflows/zizmor.yml@32f8421420f190c8c1b3cbe98326bc011687a933
+    uses: keras-team/shared-workflows/.github/workflows/zizmor.yml@094066fe96657194003e06eba9f596224efcf94b

@@ -224,7 +224,7 @@ def bincount(x, weights=None, minlength=0, sparse=False):
             else:
                 weights = tf.cast(weights, tf.float32)
     else:
-        dtype = "int32"
+        dtype = config.intx()
     if sparse or isinstance(x, tf.SparseTensor):
         output = tf.sparse.bincount(
             x,
@@ -938,7 +938,7 @@ def argmax(x, axis=None, keepdims=False):
         _x = x
         if axis is None:
             x = tf.reshape(x, [-1])
-        y = tf.argmax(x, axis=axis, output_type="int32")
+        y = tf.argmax(x, axis=axis, output_type=config.intx())
         if keepdims:
             y = _keepdims(_x, y, axis)
         return y
@@ -954,7 +954,7 @@ def argmax(x, axis=None, keepdims=False):
     _x = x
     if axis is None:
         x = tf.reshape(x, [-1])
-    y = tf.argmax(x, axis=axis, output_type="int32")
+    y = tf.argmax(x, axis=axis, output_type=config.intx())
     if keepdims:
         y = _keepdims(_x, y, axis)
     return y
@@ -967,7 +967,7 @@ def argmin(x, axis=None, keepdims=False):
         _x = x
         if axis is None:
             x = tf.reshape(x, [-1])
-        y = tf.argmin(x, axis=axis, output_type="int32")
+        y = tf.argmin(x, axis=axis, output_type=config.intx())
         if keepdims:
             y = _keepdims(_x, y, axis)
         return y
@@ -983,7 +983,7 @@ def argmin(x, axis=None, keepdims=False):
     _x = x
     if axis is None:
         x = tf.reshape(x, [-1])
-    y = tf.argmin(x, axis=axis, output_type="int32")
+    y = tf.argmin(x, axis=axis, output_type=config.intx())
     if keepdims:
         y = _keepdims(_x, y, axis)
     return y
@@ -996,12 +996,12 @@ def argsort(x, axis=-1):
 
     x_shape = x.shape
     if x_shape.rank == 0:
-        return tf.cast([0], "int32")
+        return tf.cast([0], config.intx())
 
     if axis is None:
         x = tf.reshape(x, [-1])
         axis = 0
-    return tf.argsort(x, axis=axis)
+    return tf.cast(tf.argsort(x, axis=axis), config.intx())
 
 
 def array(x, dtype=None):
@@ -1279,7 +1279,7 @@ def cosh(x):
 
 
 def count_nonzero(x, axis=None):
-    return tf.math.count_nonzero(x, axis=axis, dtype="int32")
+    return tf.math.count_nonzero(x, axis=axis, dtype=config.intx())
 
 
 def cross(x1, x2, axisa=-1, axisb=-1, axisc=-1, axis=None):
@@ -1349,7 +1349,7 @@ def cumprod(x, axis=None, dtype=None):
     x = convert_to_tensor(x, dtype=dtype)
     # tf.math.cumprod doesn't support bool
     if standardize_dtype(x.dtype) == "bool":
-        x = tf.cast(x, "int32")
+        x = tf.cast(x, config.intx())
     if axis is None:
         x = tf.reshape(x, [-1])
         axis = 0
@@ -1360,7 +1360,7 @@ def cumsum(x, axis=None, dtype=None):
     x = convert_to_tensor(x, dtype=dtype)
     # tf.math.cumprod doesn't support bool
     if standardize_dtype(x.dtype) == "bool":
-        x = tf.cast(x, "int32")
+        x = tf.cast(x, config.intx())
     if axis is None:
         x = tf.reshape(x, [-1])
         axis = 0
@@ -1556,13 +1556,6 @@ def exp(x):
     x = convert_to_tensor(x)
     x = tf.cast(x, dtypes.promote_to_float_dtype(x.dtype))
     return tf.exp(x)
-
-
-@sparse.densifying_unary(1)
-def exp2(x):
-    x = convert_to_tensor(x)
-    x = tf.cast(x, dtypes.promote_to_float_dtype(x.dtype))
-    return tf.math.pow(2.0, x)
 
 
 def expand_dims(x, axis):
@@ -1779,8 +1772,10 @@ def imag(x):
 
 def i0(x):
     x = convert_to_tensor(x)
-    x = tf.cast(x, dtypes.promote_to_float_dtype(x.dtype))
-    return tf.math.bessel_i0(x)
+    dtype = dtypes.promote_to_float_dtype(x.dtype)
+    if dtype == "bfloat16":
+        return tf.cast(tf.math.bessel_i0(tf.cast(x, "float32")), dtype)
+    return tf.math.bessel_i0(tf.cast(x, dtype))
 
 
 def isclose(x1, x2, rtol=1e-5, atol=1e-8, equal_nan=False):
@@ -1896,31 +1891,21 @@ def isreal(x):
 
 
 def kron(x1, x2):
-    x1 = convert_to_tensor(x1)
-    x2 = convert_to_tensor(x2)
-
-    dtype = dtypes.result_type(x1.dtype, x2.dtype)
-    x1 = tf.cast(x1, dtype)
-    x2 = tf.cast(x2, dtype)
-
-    ndim_x1 = tf.rank(x1)
-    ndim_x2 = tf.rank(x2)
-
-    def expand_front(x, num):
-        for _ in range(num):
-            x = tf.expand_dims(x, axis=0)
-        return x
-
-    x1 = tf.cond(
-        ndim_x1 < ndim_x2,
-        lambda: expand_front(x1, ndim_x2 - ndim_x1),
-        lambda: x1,
+    if not isinstance(x1, (int, float)):
+        x1 = convert_to_tensor(x1)
+    if not isinstance(x2, (int, float)):
+        x2 = convert_to_tensor(x2)
+    dtype = dtypes.result_type(
+        getattr(x1, "dtype", type(x1)),
+        getattr(x2, "dtype", type(x2)),
     )
-    x2 = tf.cond(
-        ndim_x2 < ndim_x1,
-        lambda: expand_front(x2, ndim_x1 - ndim_x2),
-        lambda: x2,
-    )
+    x1 = convert_to_tensor(x1, dtype)
+    x2 = convert_to_tensor(x2, dtype)
+    # The input of lower rank gets leading dimensions of 1.
+    for _ in range(len(x2.shape) - len(x1.shape)):
+        x1 = tf.expand_dims(x1, axis=0)
+    for _ in range(len(x1.shape) - len(x2.shape)):
+        x2 = tf.expand_dims(x2, axis=0)
 
     x1_reshaped = tf.reshape(
         x1,
@@ -2347,7 +2332,7 @@ def nanargmax(x, axis=None, keepdims=False):
 
     return tf.where(
         tf.reduce_all(nan_mask, axis=axis, keepdims=keepdims),
-        tf.constant(-1, dtype=tf.int32),
+        tf.constant(-1, dtype=config.intx()),
         argmax(
             tf.where(nan_mask, tf.constant(float("-inf"), dtype=x.dtype), x),
             axis=axis,
@@ -2366,7 +2351,7 @@ def nanargmin(x, axis=None, keepdims=False):
 
     return tf.where(
         tf.reduce_all(nan_mask, axis=axis, keepdims=keepdims),
-        tf.constant(-1, dtype=tf.int32),
+        tf.constant(-1, dtype=config.intx()),
         argmin(
             tf.where(nan_mask, tf.constant(float("inf"), dtype=x.dtype), x),
             axis=axis,
@@ -2424,15 +2409,6 @@ def nanmean(x, axis=None, keepdims=False):
     return tf.divide(total_sum, normalizer)
 
 
-def nanmedian(x, axis=None, keepdims=False):
-    x = convert_to_tensor(x)
-
-    if axis == () or axis == []:
-        return tf.cast(x, dtypes.promote_to_float_dtype(x.dtype))
-
-    return nanquantile(x, q=0.5, axis=axis, keepdims=keepdims)
-
-
 def nanmin(x, axis=None, keepdims=False):
     x = convert_to_tensor(x)
 
@@ -2453,12 +2429,6 @@ def nanmin(x, axis=None, keepdims=False):
     )
 
 
-def nanpercentile(x, q, axis=None, method="linear", keepdims=False):
-    x = convert_to_tensor(x)
-    q = convert_to_tensor(q, dtype=config.floatx()) / 100.0
-    return nanquantile(x, q, axis=axis, method=method, keepdims=keepdims)
-
-
 def nanprod(x, axis=None, keepdims=False):
     x = convert_to_tensor(x)
 
@@ -2467,73 +2437,6 @@ def nanprod(x, axis=None, keepdims=False):
 
     x_safe = tf.where(tf.math.is_nan(x), tf.ones((), dtype=x.dtype), x)
     return prod(x_safe, axis=axis, keepdims=keepdims)
-
-
-def nanquantile(x, q, axis=None, method="linear", keepdims=False):
-    x = convert_to_tensor(x)
-    x = tf.cast(x, dtypes.promote_to_float_dtype(x.dtype))
-    q = convert_to_tensor(q, dtype=config.floatx())
-
-    def _nanquantile_1d(v):
-        valid = tf.boolean_mask(v, ~tf.math.is_nan(cast(v, config.floatx())))
-        return tf.cond(
-            tf.size(valid) > 0,
-            lambda: quantile(valid, q, method=method, keepdims=False),
-            lambda: tf.constant(float("nan"), dtype=x.dtype),
-        )
-
-    if axis is None:
-        x_flat = tf.reshape(x, [-1])
-        result = _nanquantile_1d(x_flat)
-
-        if keepdims:
-            new_shape = tf.concat(
-                [tf.shape(result), tf.ones(tf.rank(x), dtype=tf.int32)], axis=0
-            )
-            result = tf.reshape(result, new_shape)
-
-        return result
-
-    if isinstance(axis, int):
-        axis = [axis]
-    elif isinstance(axis, tuple):
-        axis = list(axis)
-
-    ndims = x.shape.rank
-    axis = [a if a >= 0 else a + ndims for a in axis]
-    other_axes = [i for i in range(ndims) if i not in axis]
-
-    perm = other_axes + axis
-    x_t = tf.transpose(x, perm)
-
-    shape = tf.shape(x_t)
-    other_rank = len(other_axes)
-    other_shape = shape[:other_rank]
-    reduce_shape = shape[other_rank:]
-
-    batch_size = tf.reduce_prod(other_shape)
-    reduction_size = tf.reduce_prod(reduce_shape)
-    x_flat = tf.reshape(x_t, [batch_size, reduction_size])
-
-    q_shape = tf.shape(q)
-
-    results = tf.map_fn(
-        _nanquantile_1d,
-        x_flat,
-        fn_output_signature=tf.TensorSpec(shape=q_shape, dtype=x.dtype),
-    )
-
-    if tf.rank(q) > 0:
-        results = tf.transpose(results)
-        results = tf.reshape(results, tf.concat([q_shape, other_shape], axis=0))
-    else:
-        results = tf.reshape(results, other_shape)
-
-    if keepdims:
-        for ax in sorted(axis):
-            results = tf.expand_dims(results, axis=ax + tf.rank(q))
-
-    return results
 
 
 def nanstd(x, axis=None, keepdims=False):
@@ -2548,10 +2451,7 @@ def nansum(x, axis=None, keepdims=False):
         tf.math.is_nan(cast(x, config.floatx())), tf.zeros((), dtype=dtype), x
     )
 
-    if dtype in ("bool", "int8", "int16"):
-        dtype = "int32"
-    elif dtype in ("uint8", "uint16"):
-        dtype = "uint32"
+    dtype = dtypes.accumulator_dtype(dtype)
     x_clean = cast(x_clean, dtype)
 
     return tf.reduce_sum(x_clean, axis=axis, keepdims=keepdims)
@@ -2614,7 +2514,9 @@ def ndim(x):
 def nonzero(x):
     x = convert_to_tensor(x)
     result = tf.unstack(tf.where(tf.cast(x, "bool")), x.shape.rank, axis=1)
-    return tree.map_structure(lambda indices: tf.cast(indices, "int32"), result)
+    return tree.map_structure(
+        lambda indices: tf.cast(indices, config.intx()), result
+    )
 
 
 def not_equal(x1, x2):
@@ -2672,14 +2574,8 @@ def percentile(x, q, axis=None, method="linear", keepdims=False):
 def prod(x, axis=None, keepdims=False, dtype=None):
     x = convert_to_tensor(x)
     if dtype is None:
-        dtype = dtypes.result_type(x.dtype)
-        if dtype == "bool":
-            dtype = "int32"
-        elif dtype in ("int8", "int16"):
-            dtype = "int32"
-        elif dtype in ("uint8", "uint16"):
-            dtype = "uint32"
-        x = tf.cast(x, dtype)
+        dtype = dtypes.accumulator_dtype(dtypes.result_type(x.dtype))
+    x = tf.cast(x, dtype)
     return tf.reduce_prod(x, axis=axis, keepdims=keepdims)
 
 
@@ -3278,11 +3174,7 @@ def tile(x, repeats):
 
 def trace(x, offset=0, axis1=0, axis2=1):
     x = convert_to_tensor(x)
-    dtype = standardize_dtype(x.dtype)
-    if dtype in ("bool", "int8", "int16"):
-        dtype = "int32"
-    elif dtype in ("uint8", "uint16"):
-        dtype = "uint32"
+    dtype = dtypes.accumulator_dtype(x.dtype)
     x = tf.cast(x, dtype)
     x_shape = tf.shape(x)
     x = moveaxis(x, (axis1, axis2), (-2, -1))
@@ -3681,12 +3573,7 @@ def var(x, axis=None, keepdims=False):
 
 def sum(x, axis=None, keepdims=False):
     x = convert_to_tensor(x)
-    dtype = standardize_dtype(x.dtype)
-    # follow jax's rule
-    if dtype in ("bool", "int8", "int16"):
-        dtype = "int32"
-    elif dtype in ("uint8", "uint16"):
-        dtype = "uint32"
+    dtype = dtypes.accumulator_dtype(x.dtype)
     x = cast(x, dtype)
     if isinstance(x, tf.SparseTensor):
         return tf.sparse.reduce_sum(
@@ -3855,70 +3742,6 @@ def slogdet(x):
     return tuple(tf.linalg.slogdet(x))
 
 
-def argpartition(x, kth, axis=-1):
-    x = convert_to_tensor(x, tf.int32)
-
-    if axis is None:
-        x = tf.reshape(x, [-1])
-        axis = 0
-        original_axis = None
-    else:
-        original_axis = axis
-
-    x = swapaxes(x, axis, -1)
-
-    n = tf.shape(x)[-1]
-    kth = tf.clip_by_value(tf.cast(kth, tf.int32), 0, n - 1)
-
-    bottom_ind = tf.math.top_k(-x, kth + 1).indices
-
-    mask = tf.reduce_sum(tf.one_hot(bottom_ind, n, dtype=tf.int32), axis=0)
-    indices = tf.where(mask)
-    updates = tf.zeros(tf.shape(indices)[0], dtype=tf.int32)
-    final_mask = tf.tensor_scatter_nd_update(x, indices, updates)
-
-    top_ind = tf.math.top_k(final_mask, n - kth - 1).indices
-
-    out = tf.concat([bottom_ind, top_ind], axis=-1)
-
-    if original_axis is None:
-        return out
-
-    return swapaxes(out, -1, axis)
-
-
-def histogram(x, bins=10, range=None):
-    """Computes a histogram of the data tensor `x`.
-
-    Note: the `tf.histogram_fixed_width()` and
-    `tf.histogram_fixed_width_bins()` functions
-    yield slight numerical differences for some edge cases.
-    """
-
-    x = tf.convert_to_tensor(x, dtype=x.dtype)
-
-    # Handle the range argument
-    if range is None:
-        min_val = tf.reduce_min(x)
-        max_val = tf.reduce_max(x)
-    else:
-        min_val, max_val = range
-
-    x = tf.boolean_mask(x, (x >= min_val) & (x <= max_val))
-    bin_edges = tf.linspace(min_val, max_val, bins + 1)
-    bin_edges = tf.cast(bin_edges, x.dtype)
-    bin_indices = tf.searchsorted(bin_edges[1:-1], x, side="right")
-
-    # tf.math.bincount does not work with XLA in this case. So, we use
-    # `scatter_nd`.
-    bin_counts = tf.scatter_nd(
-        indices=tf.expand_dims(bin_indices, axis=-1),
-        updates=tf.ones_like(bin_indices, dtype=x.dtype),
-        shape=(bins,),
-    )
-    return bin_counts, bin_edges
-
-
 def unique(
     x,
     sorted=True,
@@ -4041,6 +3864,7 @@ def unique(
         results.append(inverse)
     if return_counts:
         results.append(counts)
+    results[1:] = [tf.cast(r, config.intx()) for r in results[1:]]
 
     return tuple(results) if len(results) > 1 else results[0]
 

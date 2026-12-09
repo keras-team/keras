@@ -14,6 +14,7 @@ from keras.src.backend.common.variables import standardize_dtype
 from keras.src.layers.layer import Layer
 from keras.src.random.seed_generator import draw_seed
 from keras.src.saving import serialization_lib
+from keras.src.utils import backend_utils
 from keras.src.utils import jax_utils
 from keras.src.utils import tracking
 from keras.src.utils.module_utils import jax
@@ -525,7 +526,7 @@ class JaxLayer(Layer):
             return None
 
     def _initialize_weights(self, input_shape):
-        if tf.inside_function():
+        if backend_utils.in_tf_graph():
             raise ValueError("'JaxLayer' cannot be built inside tf function")
 
         # Initialize `params` and `state` if needed by calling `init_fn`.
