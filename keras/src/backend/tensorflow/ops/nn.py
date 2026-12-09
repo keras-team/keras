@@ -2115,7 +2115,6 @@ def ragged_dot(lhs, rhs, group_sizes):
     n = rhs_shape[2]
     row_idx = tf.range(m, dtype=tf.int32)
     zero_in = tf.zeros((), dtype=lhs.dtype)
-    zero_out = tf.zeros((), dtype=out_dtype)
 
     def cond(i, acc):
         return i < num_groups
@@ -2126,7 +2125,7 @@ def ragged_dot(lhs, rhs, group_sizes):
         )
         lhs_masked = tf.where(mask, lhs, zero_in)
         chunk = tf_matmul(lhs_masked, rhs[i])
-        acc = acc + tf.where(mask, chunk, zero_out)
+        acc = tf.where(mask, chunk, acc)
         return i + 1, acc
 
     init_acc = tf.zeros((m, n), dtype=out_dtype)

@@ -2,8 +2,6 @@
 
 import warnings
 
-import numpy as np
-
 from keras.src import backend
 from keras.src.api_export import keras_export
 from keras.src.backend import config
@@ -3641,8 +3639,8 @@ def _ragged_dot_shape_and_dtype(x):
     shape = getattr(x, "shape", None)
     dtype = getattr(x, "dtype", None)
     if shape is None or dtype is None:
-        arr = np.asarray(x)
-        return tuple(arr.shape), standardize_dtype(arr.dtype)
+        tensor = backend.ops.convert_to_tensor(x)
+        return tuple(tensor.shape), standardize_dtype(tensor.dtype)
     return tuple(shape), standardize_dtype(dtype)
 
 
@@ -3775,12 +3773,18 @@ def _ragged_dot(lhs, rhs, group_sizes):
     # Check static shape dims only; backend.ops.shape returns symbolic tensors
     # in TF graph mode, which cannot be used as Python bools.
     if lhs.shape[0] == 0 or rhs.shape[0] == 0:
-        return backend.ops.numpy.zeros((m, n), dtype=out_dtype)
+        out = backend.ops.numpy.zeros((m, n), dtype=out_dtype)
+        if dtypes.is_float_dtype(out_dtype):
+            zero_grad = backend.ops.numpy.add(
+                backend.ops.cast(backend.ops.numpy.sum(lhs[:0]), out_dtype),
+                backend.ops.cast(backend.ops.numpy.sum(rhs[:0]), out_dtype),
+            )
+            out = backend.ops.numpy.add(out, zero_grad)
+        return out
     ends = backend.ops.numpy.cumsum(group_sizes, axis=0)
     starts = ends - group_sizes
     row_idx = backend.ops.numpy.arange(m, dtype=ends.dtype)
     zero_in = backend.ops.numpy.zeros((), dtype=lhs.dtype)
-    zero_out = backend.ops.numpy.zeros((), dtype=out_dtype)
 
     def step(carry, weight):
         idx, acc = carry
@@ -3795,9 +3799,7 @@ def _ragged_dot(lhs, rhs, group_sizes):
         chunk = backend.ops.numpy.matmul(lhs_masked, weight)
         if standardize_dtype(chunk.dtype) != out_dtype:
             chunk = backend.ops.cast(chunk, out_dtype)
-        acc = backend.ops.numpy.add(
-            acc, backend.ops.numpy.where(mask_2d, chunk, zero_out)
-        )
+        acc = backend.ops.numpy.where(mask_2d, chunk, acc)
         next_carry = (idx + 1, acc)
         return next_carry, next_carry
 

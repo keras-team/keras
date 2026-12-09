@@ -1942,7 +1942,7 @@ def _can_use_torch_grouped_mm(lhs, rhs, group_sizes, out_dtype):
         return False
     lhs_dtype = standardize_dtype(lhs.dtype)
     rhs_dtype = standardize_dtype(rhs.dtype)
-    if lhs_dtype != rhs_dtype:
+    if lhs_dtype != out_dtype or rhs_dtype != out_dtype:
         return False
     if device_type == "cuda":
         if out_dtype != "bfloat16":
@@ -2005,18 +2005,29 @@ def ragged_dot(lhs, rhs, group_sizes):
         device_mesh = lhs.device_mesh
         placements = lhs.placements
         lhs = lhs.to_local()
-        rhs = rhs.to_local() if isinstance(rhs, DTensor) else rhs
-        group_sizes = (
-            group_sizes.to_local()
-            if isinstance(group_sizes, DTensor)
-            else group_sizes
-        )
+    if isinstance(rhs, DTensor):
+        rhs = rhs.to_local()
+    if isinstance(group_sizes, DTensor):
+        group_sizes = group_sizes.to_local()
+
+    def _attach_zero_grad(out_tensor):
+        if not (out_tensor.is_floating_point() or out_tensor.is_complex()):
+            return out_tensor
+        zero_grad = None
+        if lhs.requires_grad:
+            zero_grad = lhs[:0].sum().to(torch_out_dtype)
+        if rhs.requires_grad:
+            rhs_zero = rhs[:0].sum().to(torch_out_dtype)
+            zero_grad = rhs_zero if zero_grad is None else zero_grad + rhs_zero
+        return out_tensor if zero_grad is None else out_tensor + zero_grad
 
     m = lhs.shape[0]
     g, _, n = rhs.shape
     torch_out_dtype = to_torch_dtype(out_dtype)
     if m == 0 or g == 0:
-        out = torch.zeros((m, n), dtype=torch_out_dtype, device=lhs.device)
+        out = _attach_zero_grad(
+            torch.zeros((m, n), dtype=torch_out_dtype, device=lhs.device)
+        )
     elif (
         not torch.compiler.is_compiling()
         and not isinstance(m, torch.SymInt)
@@ -2040,6 +2051,8 @@ def ragged_dot(lhs, rhs, group_sizes):
                 )
             )
         out = torch.cat(chunks, dim=0)
+        if cur == 0:
+            out = _attach_zero_grad(out)
     else:
         gs_int = group_sizes.to(device=lhs.device, dtype=torch.int64)
         ends = torch.cumsum(gs_int, dim=0)

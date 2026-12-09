@@ -3482,9 +3482,9 @@ class NNOpsCorrectnessTest(testing.TestCase):
                             )
                         )
 
-        # int8 x int8 -> int32
-        lhs_i8 = rng.randint(-4, 5, size=(6, 8), dtype="int8")
-        rhs_i8 = rng.randint(-4, 5, size=(3, 8, 4), dtype="int8")
+        # int8 x int8 -> int32 (values large enough to overflow int8/int16)
+        lhs_i8 = rng.randint(-128, 128, size=(6, 16), dtype="int8")
+        rhs_i8 = rng.randint(-128, 128, size=(3, 16, 4), dtype="int8")
         gs_i8 = np.array([2, 1, 2], dtype="int32")
         out_i8 = knn.ragged_dot(lhs_i8, rhs_i8, gs_i8)
         self.assertDType(out_i8, "int32")
@@ -3521,6 +3521,52 @@ class NNOpsCorrectnessTest(testing.TestCase):
             self.assertAllClose(grad_lhs_np[5:], np.zeros((2, 4)), atol=1e-6)
             self.assertAllClose(grad_rhs_np[1], np.zeros((4, 5)), atol=1e-6)
             self.assertAllClose(grad_rhs_np[3], np.zeros((4, 5)), atol=1e-6)
+
+            # Aligned 16-byte shapes (exercises grouped_mm backward on torch)
+            lhs_al = ops.convert_to_tensor(
+                rng.uniform(-1.0, 1.0, size=(8, 16)).astype("float32")
+            )
+            rhs_al = ops.convert_to_tensor(
+                rng.uniform(-1.0, 1.0, size=(2, 16, 16)).astype("float32")
+            )
+            gs_al = ops.convert_to_tensor([3, 3], dtype="int32")
+            gl_al, gr_al = ops.grad(
+                lambda l, r: ops.sum(knn.ragged_dot(l, r, gs_al)),
+                argnums=(0, 1),
+            )(lhs_al, rhs_al)
+            gl_al_np = ops.convert_to_numpy(gl_al)
+            self.assertTrue(np.isfinite(gl_al_np).all())
+            self.assertTrue(np.isfinite(ops.convert_to_numpy(gr_al)).all())
+            self.assertAllClose(gl_al_np[6:], np.zeros((2, 16)), atol=1e-5)
+
+            # All-zero groups and empty M=0 / G=0 gradients stay finite zero
+            for l_z, r_z, g_z in (
+                (lhs_t, rhs_t, ops.convert_to_tensor([0, 0, 0, 0], "int32")),
+                (
+                    ops.zeros((0, 4), dtype="float32"),
+                    rhs_t,
+                    ops.zeros((4,), dtype="int32"),
+                ),
+                (
+                    lhs_t,
+                    ops.zeros((0, 4, 5), dtype="float32"),
+                    ops.zeros((0,), dtype="int32"),
+                ),
+            ):
+                gl_z, gr_z = ops.grad(
+                    lambda l, r, g=g_z: ops.sum(knn.ragged_dot(l, r, g)),
+                    argnums=(0, 1),
+                )(l_z, r_z)
+                self.assertAllClose(
+                    ops.convert_to_numpy(gl_z),
+                    np.zeros(l_z.shape, dtype="float32"),
+                    atol=1e-6,
+                )
+                self.assertAllClose(
+                    ops.convert_to_numpy(gr_z),
+                    np.zeros(r_z.shape, dtype="float32"),
+                    atol=1e-6,
+                )
 
 
 class NNOpsDtypeTest(testing.TestCase):
