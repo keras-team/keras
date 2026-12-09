@@ -363,7 +363,8 @@ def get_file(
             ):
                 io_utils.print_msg(
                     "A local file was found, but it seems to be "
-                    f"incomplete or outdated because the {hash_algorithm} "
+                    "incomplete or outdated because the "
+                    f"{resolve_hasher(hash_algorithm, file_hash).name} "
                     "file hash does not match the original value of "
                     f"{file_hash} so we will re-download the data."
                 )
@@ -419,7 +420,7 @@ def get_file(
             ):
                 raise ValueError(
                     "Incomplete or corrupted file detected. "
-                    f"The {hash_algorithm} "
+                    f"The {resolve_hasher(hash_algorithm, file_hash).name} "
                     "file hash does not match the provided value "
                     f"of {file_hash}."
                 )
@@ -495,7 +496,12 @@ def validate_file(fpath, file_hash, algorithm="auto", chunk_size=65535):
     """
     hasher = resolve_hasher(algorithm, file_hash)
 
-    if str(hash_file(fpath, hasher, chunk_size)) == str(file_hash):
+    # Hex digests are case-insensitive; `hashlib` returns lowercase, but some
+    # tools (e.g. PowerShell's `Get-FileHash`) print uppercase.
+    if (
+        str(hash_file(fpath, hasher, chunk_size)).lower()
+        == str(file_hash).lower()
+    ):
         return True
     else:
         return False
