@@ -491,6 +491,19 @@ class CoreOpsCorrectnessTest(testing.TestCase):
         result = core.associative_scan(f=operator.add, elems=arr, reverse=True)
         self.assertAllClose(result, [10, 10, 9, 7, 4])
 
+        # Test negative axis, with and without reverse
+        mat = np.arange(6).reshape((2, 3))
+        self.assertAllClose(
+            core.associative_scan(f=operator.add, elems=mat, axis=-1),
+            np.cumsum(mat, axis=-1),
+        )
+        self.assertAllClose(
+            core.associative_scan(
+                f=operator.add, elems=mat, reverse=True, axis=-1
+            ),
+            np.cumsum(mat[:, ::-1], axis=-1)[:, ::-1],
+        )
+
         # Test multiple dimensions, across different axes
         batched_arr = np.stack([arr, arr + 1, arr + 2])
         result = core.associative_scan(
