@@ -20,8 +20,8 @@ backends in `pyproject.toml`, and each pluggable backend declares a compatible
 | Repository | Default branch | Version file | Coupled `pyproject.toml` field |
 | :--- | :--- | :--- | :--- |
 | [`keras-team/keras`](https://github.com/keras-team/keras) | `master` | `keras/src/version.py` | `[project.optional-dependencies]` (`openvino`, `mlx`) |
-| [`keras-team/keras-openvino`](https://github.com/keras-team/keras-openvino) | `main` | `keras_openvino/src/version.py` | `dependencies` (`keras~=...`) |
-| [`keras-team/keras-mlx`](https://github.com/keras-team/keras-mlx) | `main` | `keras_mlx/src/version.py` | `dependencies` (`keras~=...`) |
+| [`keras-team/keras-openvino`](https://github.com/keras-team/keras-openvino) | `main` | `keras_openvino/__init__.py` | `dependencies` (`keras~=...`) |
+| [`keras-team/keras-mlx`](https://github.com/keras-team/keras-mlx) | `main` | `keras_mlx/__init__.py` | `dependencies` (`keras~=...`) |
 
 Each pluggable backend repo also has its own concise `RELEASE_PROCESS.md` for
 repo-specific commands and standalone backend patch releases.
@@ -140,10 +140,10 @@ the team test PyPI wheels and extras end-to-end before publishing stable `X.Y.0`
        mlx = ["keras-mlx~=X.Y.0"]
        ```
    - **`keras-openvino`:**
-     - `keras_openvino/src/version.py`: `__version__ = "X.Y.0"`
+     - `keras_openvino/__init__.py`: `__version__ = "X.Y.0"`
      - `pyproject.toml`: `"keras~=X.Y.0"`
    - **`keras-mlx`:**
-     - `keras_mlx/src/version.py`: `__version__ = "X.Y.0"`
+     - `keras_mlx/__init__.py`: `__version__ = "X.Y.0"`
      - `pyproject.toml`: `"keras~=X.Y.0"`
 
 2. Confirm CI is green and merge all three `rX.Y` PRs **before** publishing any
@@ -171,10 +171,10 @@ targeting `master` (`keras`) or `main` (`keras-openvino`, `keras-mlx`) to bump
   - `pyproject.toml`: `openvino = ["keras-openvino~=X.(Y+1).0.dev0"]`,
     `mlx = ["keras-mlx~=X.(Y+1).0.dev0"]`
 - **`keras-openvino`** (target `main`):
-  - `keras_openvino/src/version.py`: `__version__ = "X.(Y+1).0.dev0"`
+  - `keras_openvino/__init__.py`: `__version__ = "X.(Y+1).0.dev0"`
   - `pyproject.toml`: `"keras~=X.(Y+1).0.dev0"`
 - **`keras-mlx`** (target `main`):
-  - `keras_mlx/src/version.py`: `__version__ = "X.(Y+1).0.dev0"`
+  - `keras_mlx/__init__.py`: `__version__ = "X.(Y+1).0.dev0"`
   - `pyproject.toml`: `"keras~=X.(Y+1).0.dev0"`
 
 Updating both files in a single PR guarantees the next minor release branch
