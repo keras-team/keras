@@ -24,6 +24,8 @@ pytest-split
 packaging
 # for tree_test.py
 dm_tree
+# for keras_saveable_test.py (embedding custom objects in pickles)
+cloudpickle
 coverage
 # for onnx_test.py
 onnxruntime
