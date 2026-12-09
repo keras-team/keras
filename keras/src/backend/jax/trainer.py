@@ -1234,6 +1234,7 @@ class JAXEpochIterator(EpochIterator):
             return iterator
         return self._one_batch_ahead_iterator(iterator)
 
+    @staticmethod
     def _one_batch_ahead_iterator(iterator):
         """Initiate transfers to the device one batch ahead.
 
