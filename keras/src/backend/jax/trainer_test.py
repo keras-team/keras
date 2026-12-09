@@ -2,6 +2,7 @@ import gc
 import warnings
 import weakref
 from unittest import mock
+
 import jax
 import numpy as np
 import pytest
