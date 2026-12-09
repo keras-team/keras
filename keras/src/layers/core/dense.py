@@ -218,7 +218,6 @@ class Dense(Layer):
             )
         self._check_lora_supported(self.quantization_mode)
         self._tracker.unlock()
-        input_dim_for_lora = self.kernel_shape[0]
 
         # LoRA weights should be float32 to avoid the risk of underflow or
         # overflow during fine-tuning.
@@ -226,7 +225,7 @@ class Dense(Layer):
         # original kernel while maintaining the original kernel's dtype.
         self.lora_kernel_a = self.add_weight(
             name="lora_kernel_a",
-            shape=(input_dim_for_lora, rank),
+            shape=(self.kernel_shape[0], rank),
             initializer=initializers.get(a_initializer),
             dtype="float32",
             regularizer=self.kernel_regularizer,
@@ -238,10 +237,7 @@ class Dense(Layer):
             dtype="float32",
             regularizer=self.kernel_regularizer,
         )
-        if self._quantized_weight() is None:
-            # The float kernel is the weight of an unquantized layer (float8,
-            # which keeps it, refuses LoRA above); a quantized weight's codes
-            # were built non-trainable.
+        if not self._strategy_owns_weight_storage():
             self._kernel.trainable = False
         self._tracker.lock()
         self.lora_enabled = True

@@ -407,10 +407,9 @@ def _lora_equations(equation):
     if last in output_spec:
         # A last axis the inputs share too (a batch axis) is carried
         # through the first einsum rather than replaced by the rank.
-        if last in inputs_spec:
-            mid = f"{output_spec}{rank}"
-        else:
-            mid = output_spec.replace(last, rank)
+        mid = output_spec.replace(
+            last, f"{last}{rank}" if last in inputs_spec else rank
+        )
         return (
             f"{inputs_spec},{kernel_spec[:-1]}{rank}->{mid}",
             f"{mid},{rank}{last}->{output_spec}",

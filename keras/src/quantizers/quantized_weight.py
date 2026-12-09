@@ -4,8 +4,9 @@ A quantization mode stores a weight as integer codes (often packed several
 to a byte), a scale, and for a grouped scheme a zero point and a group
 index. `QuantizedWeight` gathers those variables with a `PackLayout`, which
 says how the codes are packed, and a `WeightScheme`, which says what they
-mean. `dequantize` reads the real-valued weight; `code_image` and
-`pack_image` write a real-valued weight back onto the stored grid.
+mean. `dequantize` reads the real-valued weight; `step_size` reports its
+grid spacing and `merge_delta` rounds a real-valued update onto the
+stored grid without mutating the view.
 """
 
 import copy
@@ -21,7 +22,6 @@ from keras.src.quantizers.packing import pack_ternary
 from keras.src.quantizers.packing import unpack_int2
 from keras.src.quantizers.packing import unpack_int4
 from keras.src.quantizers.packing import unpack_ternary
-from keras.src.quantizers.quantizers import _take_group_params
 from keras.src.quantizers.quantizers import dequantize_with_sz_map
 
 # The stored tensors of a view, in the order `read_tensors` returns them.
@@ -357,44 +357,86 @@ class QuantizedWeight:
                 weight = ops.divide(codes, self._align(self.scale))
         if self.input_scales is not None:
             weight = ops.divide(
-                weight, self._along_axis(self.input_scales, weight)
+                weight, self._along_axis(self.input_scales, len(weight.shape))
             )
         return self._restore_shape(ops.cast(weight, dtype))
 
-    def code_image(self, weight):
-        """Returns the unrounded codes of a real-valued `weight`.
+    def step_size(self):
+        """Returns the weight change per code step in `shape`, as `float32`."""
+        step = ops.broadcast_to(
+            self._code_step(), self.layout.unpacked_shape(self.codes.shape)
+        )
+        return self._restore_shape(step)
 
-        The inverse of `dequantize` under the stored parameters of a
-        grouped multiplier scheme: `weight`, in `shape`, is laid out in
-        stored coordinates, multiplied by `input_scales`, divided by its
-        group's scale and shifted by its zero point, in `float32`. An entry
-        that rounds outside `scheme.code_range` is a weight the stored
-        parameters do not cover.
+    def merge_delta(self, delta):
+        """Rounds a real-valued `delta` onto the stored grid without mutating.
+
+        Computes the nearest codes for `dequantize() + delta` under the
+        stored scale, zero point, group index, and `input_scales` in
+        `float32`, clipping out-of-range codes to `scheme.code_range`.
+
+        Returns:
+            `(packed, clipped_fraction, retained_fraction)`: the packed
+            updated codes, the fraction of codes clipped to
+            `scheme.code_range`, and the share `<new - base, delta> /
+            <delta, delta>` of `delta` kept by those codes (`1.0` for a
+            zero `delta`).
         """
-        if self.g_idx is None or self.scheme.scale_form != "multiplier":
-            raise NotImplementedError(
-                "`code_image` supports grouped multiplier schemes only. "
-                f"Received: scheme={self.scheme!r}"
+        old_codes = ops.cast(self.layout.unpack(self.codes), "float32")
+        delta_stored = self._as_stored(ops.cast(delta, "float32"))
+        step = self._code_step()
+        safe_step = ops.where(ops.equal(step, 0.0), 1e-8, step)
+        rounded = ops.round(
+            ops.add(old_codes, ops.divide(delta_stored, safe_step))
+        )
+        low, high = self.scheme.code_range
+        clipped = ops.clip(rounded, low, high)
+        packed = self.layout.pack(ops.cast(clipped, self.codes.dtype))
+        clipped_fraction = float(
+            ops.convert_to_numpy(
+                ops.mean(ops.cast(ops.not_equal(clipped, rounded), "float32"))
             )
-        image = self._as_stored(ops.cast(weight, "float32"))
+        )
+        squared_norm = float(
+            ops.convert_to_numpy(ops.sum(ops.square(delta_stored)))
+        )
+        if squared_norm == 0.0:
+            retained_fraction = 1.0
+        else:
+            change = ops.sum(
+                ops.multiply(
+                    ops.multiply(ops.subtract(clipped, old_codes), step),
+                    delta_stored,
+                )
+            )
+            retained_fraction = (
+                float(ops.convert_to_numpy(change)) / squared_norm
+            )
+        return packed, clipped_fraction, retained_fraction
+
+    def _code_step(self):
+        """Returns the real-valued step per code in stored coordinates."""
+        if self.g_idx is not None:
+            groups = ops.cast(self.g_idx, "int32")
+            step = ops.cast(
+                ops.take(self.scale, groups, axis=self.axis), "float32"
+            )
+        else:
+            scale = ops.cast(self._align(self.scale), "float32")
+            if self.scheme.scale_form == "multiplier":
+                step = scale
+            else:
+                safe_scale = ops.where(ops.equal(scale, 0.0), 1e-8, scale)
+                step = ops.divide(1.0, safe_scale)
         if self.input_scales is not None:
             input_scales = ops.cast(self.input_scales, "float32")
-            image = ops.multiply(image, self._along_axis(input_scales, image))
-        scales, zeros = _take_group_params(
-            self.scale, self.zero_point, self.g_idx, self.axis
-        )
-        image = ops.divide(image, ops.cast(scales, "float32"))
-        return ops.add(image, ops.cast(zeros, "float32"))
-
-    def pack_image(self, image):
-        """Returns the stored codes of a rounded code image.
-
-        `image` is `code_image(weight)` rounded. It is clipped to
-        `scheme.code_range`, cast to the dtype of `codes` and packed.
-        """
-        low, high = self.scheme.code_range
-        codes = ops.cast(ops.clip(image, low, high), self.codes.dtype)
-        return self.layout.pack(codes)
+            safe_input_scales = ops.where(
+                ops.equal(input_scales, 0.0), 1e-8, input_scales
+            )
+            step = ops.divide(
+                step, self._along_axis(safe_input_scales, len(self.codes.shape))
+            )
+        return step
 
     def _align(self, tensor):
         """Lays a per-channel scale or zero point out against the codes."""
@@ -404,9 +446,9 @@ class QuantizedWeight:
             return tensor
         return ops.expand_dims(tensor, self.axis)
 
-    def _along_axis(self, tensor, like):
-        """Reshapes a 1-D `tensor` to broadcast along `axis` of `like`."""
-        shape = [1] * len(like.shape)
+    def _along_axis(self, tensor, ndim):
+        """Reshapes a 1-D `tensor` to broadcast along `axis` of rank `ndim`."""
+        shape = [1] * ndim
         shape[self.axis] = -1
         return ops.reshape(tensor, shape)
 

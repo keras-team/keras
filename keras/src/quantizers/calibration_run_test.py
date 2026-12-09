@@ -293,6 +293,27 @@ class RecipeOnlyProjection(layers.Layer):
         self._load_serialized_variables(store, "kernel")
 
 
+class MissingFloatKernelProjection(RecipeOnlyProjection):
+    """A projection layer with `kernel` instead of `_kernel`."""
+
+    def build(self, input_shape):
+        self.kernel_shape = (input_shape[-1], self.units)
+        if not self._strategy_owns_weight_storage():
+            self.kernel = self.add_weight(
+                name="kernel", shape=self.kernel_shape
+            )
+        self.bias = self.add_weight(
+            name="bias", shape=(self.units,), initializer="zeros"
+        )
+
+    def call(self, inputs):
+        outputs = ops.add(ops.matmul(inputs, self.kernel), self.bias)
+        return self.activation(outputs)
+
+    def _quantization_geometry(self):
+        return ProjectionGeometry(self)
+
+
 class SamePathBlock(layers.Layer):
     """A block whose two `Dense` layers share the name, and so the path."""
 
@@ -1068,6 +1089,22 @@ class CalibrationRunModelTest(testing.TestCase):
         twin.load_weights(filepath)
         x = config.dataset[0]
         self.assertAllClose(twin(x), model(x))
+
+    @parameterized.named_parameters(("gptq", "gptq"), ("awq", "awq"))
+    def test_a_layer_without_a_float_kernel_is_skipped(self, mode):
+        # The calibrators read the float weight from `_kernel`, so a layer
+        # without `_kernel` is refused upfront and skipped by `model.quantize`.
+        custom = MissingFloatKernelProjection(16)
+        dense = layers.Dense(8)
+        model, config = _tiny_model(mode, block_layers=[custom, dense])
+        report = model.quantize(mode, config=config)
+        self.assertIn(
+            (custom.path, QuantizationReport.SKIP_NO_SUPPORT), report.skipped
+        )
+        self.assertIsNone(custom.quantization_mode)
+        self.assertFalse(custom._is_quantized)
+        self.assertIsNone(custom.quantization_config)
+        assert_calibrated(self, dense, mode)
 
     @parameterized.named_parameters(("gptq", "gptq"), ("awq", "awq"))
     def test_layers_that_share_a_path_are_both_calibrated(self, mode):

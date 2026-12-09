@@ -2353,6 +2353,13 @@ class EinsumDenseLoRAEquationsTest(testing.TestCase):
         # The kernel's last axis is a batch axis, shared with the inputs.
         ("batch_last_int8", "bce,dce->bde", (2, 3, 6), (4, 6), "int8"),
         ("batch_last_int4", "bce,dce->bde", (2, 3, 6), (4, 6), "int4"),
+        (
+            "batch_last_postcast_int8",
+            "bce...,dce->bde...",
+            (2, 3, 6, 2),
+            (4, 6),
+            "int8",
+        ),
     )
     def test_quantized_lora_delta_matches_float(
         self, equation, input_shape, output_shape, mode

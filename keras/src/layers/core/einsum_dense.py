@@ -330,10 +330,7 @@ class EinsumDense(Layer):
             dtype="float32",
             regularizer=self.kernel_regularizer,
         )
-        if self._quantized_weight() is None:
-            # The float kernel is the weight of an unquantized layer (float8,
-            # which keeps it, refuses LoRA above); a quantized weight's codes
-            # were built non-trainable.
+        if not self._strategy_owns_weight_storage():
             self._kernel.trainable = False
         self._tracker.lock()
         self.lora_enabled = True

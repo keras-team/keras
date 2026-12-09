@@ -36,10 +36,10 @@ from keras.src.quantizers.strategy_registry import QuantizationStrategy
 
 # Fraction of the codes a LoRA-merged save may clip to the calibrated range
 # before it warns.
-LORA_MERGE_CLIP_WARNING_FRACTION = 0.01
+_LORA_MERGE_MAX_CLIPPED_FRACTION = 0.01
 # Share of the LoRA update that the codes of a merged save must keep, or it
 # warns.
-LORA_MERGE_RETAINED_WARNING_FRACTION = 0.5
+_LORA_MERGE_MIN_RETAINED_FRACTION = 0.5
 
 
 class CalibrationStrategy(QuantizationStrategy):
@@ -62,6 +62,14 @@ class CalibrationStrategy(QuantizationStrategy):
 
     def check_quantizable(self, layer):
         super().check_quantizable(layer)
+        # The calibrators read the float weight from `_kernel`, so a layer
+        # without one is refused before calibration runs.
+        if not hasattr(layer, "_kernel"):
+            raise NotImplementedError(
+                f"{self.name.upper()} reads the float weight of layer "
+                f"'{layer.name}' from `_kernel`, which "
+                f"`{layer.__class__.__name__}` does not define."
+            )
         # A layer whose contraction has no view is refused before it
         # changes, as a layer without support is.
         self.require_geometry(layer).contraction_view()
@@ -274,65 +282,40 @@ class CalibrationStrategy(QuantizationStrategy):
         parameters, in `float32`, so a zero delta keeps every code and an
         update smaller than half a code step of its group is rounded away.
         A weight the delta pushes past its group's range clips to it. A
-        merge that clips more than `LORA_MERGE_CLIP_WARNING_FRACTION` of
+        merge that clips more than `_LORA_MERGE_MAX_CLIPPED_FRACTION` of
         the codes warns; otherwise, a merge whose codes keep less than
-        `LORA_MERGE_RETAINED_WARNING_FRACTION` of the update warns.
+        `_LORA_MERGE_MIN_RETAINED_FRACTION` of the update warns.
         """
         quantized_weight = self.quantized_weight(layer)
-        base = quantized_weight.dequantize("float32")
-        delta = ops.cast(delta, "float32")
-        codes = ops.round(quantized_weight.code_image(ops.add(base, delta)))
-        packed = quantized_weight.pack_image(codes)
-        low, high = quantized_weight.scheme.code_range
-        outside = ops.logical_or(ops.less(codes, low), ops.greater(codes, high))
-        clipped = float(
-            ops.convert_to_numpy(ops.mean(ops.cast(outside, "float32")))
+        packed, clipped_fraction, retained_fraction = (
+            quantized_weight.merge_delta(delta)
         )
+        self._warn_lora_merge_loss(layer, clipped_fraction, retained_fraction)
+        return packed, quantized_weight.scale, quantized_weight.zero_point
+
+    def _warn_lora_merge_loss(self, layer, clipped_fraction, retained_fraction):
+        """Warns when a merged save clips codes or loses most of the delta."""
         remedy = (
             "To keep the whole update, keep the adapter separate (save the "
             "LoRA factors, e.g. with keras-hub's `save_lora_weights`) or "
             "merge it into the float model and calibrate again."
         )
-        if clipped > LORA_MERGE_CLIP_WARNING_FRACTION:
+        if clipped_fraction > _LORA_MERGE_MAX_CLIPPED_FRACTION:
             warnings.warn(
                 f"Merging the LoRA update into layer '{layer.name}' clipped "
-                f"{clipped:.1%} of its {self.name.upper()} codes to the "
-                "range its calibrated scale and zero point cover, so the "
-                f"saved weights lose that part of the update. {remedy}",
-                stacklevel=2,
+                f"{clipped_fraction:.1%} of its {self.name.upper()} codes to "
+                "the range its calibrated scale and zero point cover, so the "
+                f"saved weights lose that part of the update. {remedy}"
             )
-        else:
-            retained = self._retained_share(
-                quantized_weight, packed, base, delta
+        elif retained_fraction < _LORA_MERGE_MIN_RETAINED_FRACTION:
+            warnings.warn(
+                f"Merging the LoRA update into layer '{layer.name}' kept "
+                f"{max(retained_fraction, 0.0):.0%} of the update in its "
+                f"{self.name.upper()} codes. A merged save rounds and clips "
+                "the merged weight onto the calibrated grid, so updates "
+                "smaller than half a code step of their group are rounded "
+                f"away and out-of-range updates are clipped. {remedy}"
             )
-            if retained < LORA_MERGE_RETAINED_WARNING_FRACTION:
-                warnings.warn(
-                    f"Merging the LoRA update into layer '{layer.name}' "
-                    f"kept {max(retained, 0.0):.0%} of the update in its "
-                    f"{self.name.upper()} codes. A merged save rounds the "
-                    "merged weight onto the calibrated grid, so an update "
-                    "smaller than half a code step of its group is rounded "
-                    f"away. {remedy}",
-                    stacklevel=2,
-                )
-        return packed, quantized_weight.scale, quantized_weight.zero_point
-
-    @staticmethod
-    def _retained_share(quantized_weight, packed, base, delta):
-        """Returns the share of `delta` that the `packed` codes keep.
-
-        `<new - base, delta> / <delta, delta>`, where `new` is the weight
-        `packed` dequantizes to under the stored parameters and `base` the
-        stored weight: 1 when the codes carry the whole update, 0 when
-        they do not move. A zero update loses nothing.
-        """
-        squared_norm = float(ops.convert_to_numpy(ops.sum(ops.square(delta))))
-        if squared_norm == 0.0:
-            return 1.0
-        tensors = (packed,) + quantized_weight.read_tensors()[1:]
-        new = quantized_weight.with_tensors(tensors).dequantize("float32")
-        change = ops.sum(ops.multiply(ops.subtract(new, base), delta))
-        return float(ops.convert_to_numpy(change)) / squared_norm
 
     @staticmethod
     def _get_pack_layout(bits, columns):
@@ -380,8 +363,25 @@ class CalibrationStrategy(QuantizationStrategy):
 
     def call(self, layer, inputs, training=False):
         geometry = self.require_geometry(layer)
-        W = self.quantized_weight(layer).dequantize(layer.compute_dtype)
-        y = geometry.contract(inputs, W)
+        view = self.quantized_weight(layer)
+
+        @ops.custom_gradient
+        def contract_with_inputs_gradient(inputs, *tensors):
+            quantized_weight = view.with_tensors(tensors)
+
+            def grad_fn(*args, upstream=None):
+                if upstream is None:
+                    (upstream,) = args
+                float_kernel = quantized_weight.dequantize(layer.compute_dtype)
+                inputs_grad = geometry.contract_grad(upstream, float_kernel)
+                return (inputs_grad,) + (None,) * len(tensors)
+
+            float_kernel = quantized_weight.dequantize(layer.compute_dtype)
+            return geometry.contract(inputs, float_kernel), grad_fn
+
+        # Read inside the autocast scope: on TensorFlow eager the gradient
+        # runs after it, and the scale variable would then read float32.
+        y = contract_with_inputs_gradient(inputs, *view.read_tensors())
         y = geometry.add_lora_delta(inputs, y)
         return apply_bias_activation(layer, y)
 

@@ -570,8 +570,8 @@ def _save_with_warnings(layer):
     return store, messages
 
 
-def _policy_built(layer, config):
-    """A fresh layer of `layer`'s kind, built under `config`'s policy."""
+def _policy_built(layer):
+    """A fresh layer of `layer`'s kind, built under `layer`'s policy."""
     kwargs = layer.get_config()
     for key in (
         "name",
@@ -581,7 +581,7 @@ def _policy_built(layer, config):
         "lora_alpha",
     ):
         kwargs.pop(key, None)
-    kwargs["dtype"] = f"{config.dtype_policy_string()}_from_float32"
+    kwargs["dtype"] = layer.dtype_policy.name
     new = type(layer).from_config(kwargs)
     new.build(layer._build_shapes_dict["input_shape"])
     return new
@@ -623,20 +623,27 @@ class CalibrationLoRATest(testing.TestCase):
     @pytest.mark.requires_trainable_backend
     def test_lora_fit_updates_factors(self, mode):
         rng = np.random.default_rng(0)
-        layer, x = _make_layer("dense", rng)
-        _calibrate(layer, mode, x, group_size=8)
-        layer.enable_lora(2)
-        a_before = ops.convert_to_numpy(layer.lora_kernel_a).copy()
-        model = models.Sequential([layer])
+        layer1, x = _make_layer("dense", rng)
+        _calibrate(layer1, mode, x, group_size=8)
+        layer2 = layers.Dense(8)
+        layer2.build((None, 16))
+        layer2.kernel.assign(rng.standard_normal(layer2.kernel.shape) * 0.1)
+        _calibrate(layer2, mode, ops.convert_to_numpy(layer1(x)), group_size=8)
+        layer1.enable_lora(2)
+        layer2.enable_lora(2)
+        a_before = [
+            ops.convert_to_numpy(layer.lora_kernel_a).copy()
+            for layer in (layer1, layer2)
+        ]
+        model = models.Sequential([layer1, layer2])
         model.compile(optimizer="sgd", loss="mse")
-        model.fit(x, rng.standard_normal((32, 16)), epochs=2, verbose=0)
-        self.assertGreater(
-            np.abs(ops.convert_to_numpy(layer.lora_kernel_a) - a_before).max(),
-            0.0,
-        )
-        self.assertGreater(
-            np.abs(ops.convert_to_numpy(layer.lora_kernel_b)).max(), 0.0
-        )
+        model.fit(x, rng.standard_normal((32, 8)), epochs=2, verbose=0)
+        for layer, before in zip((layer1, layer2), a_before):
+            after = ops.convert_to_numpy(layer.lora_kernel_a)
+            self.assertGreater(np.abs(after - before).max(), 0.0)
+            self.assertGreater(
+                np.abs(ops.convert_to_numpy(layer.lora_kernel_b)).max(), 0.0
+            )
 
     @parameterized.named_parameters(
         ("gptq_2bit", "gptq", dict(weight_bits=2, group_size=8), "float32"),
@@ -659,8 +666,15 @@ class CalibrationLoRATest(testing.TestCase):
             dict(weight_bits=8, group_size=8),
             "mixed_bfloat16",
         ),
+        (
+            "gptq_4bit_bfloat16",
+            "gptq",
+            dict(weight_bits=4, group_size=8),
+            "bfloat16",
+        ),
         ("awq", "awq", dict(group_size=4), "float32"),
         ("awq_mixed_bfloat16", "awq", dict(group_size=4), "mixed_bfloat16"),
+        ("awq_bfloat16", "awq", dict(group_size=4), "bfloat16"),
     )
     def test_lora_merge_with_zero_delta_is_identity(self, mode, kwargs, dtype):
         # A merged save rounds the merged weight onto the calibrated grid,
@@ -716,37 +730,32 @@ class CalibrationLoRATest(testing.TestCase):
         # the mode's policy reads the merged store back to that weight.
         rng = np.random.default_rng(0)
         layer, x = _make_layer(kind, rng)
-        config = _calibrate(layer, mode, x, group_size=4).config
+        _calibrate(layer, mode, x, group_size=4)
         layer.enable_lora(2)
         _set_adapter(layer, rng, scale=0.002)
         quantized_weight = layer._quantized_weight()
-        merged = ops.convert_to_numpy(
-            quantized_weight.dequantize("float32")
-        ) + _delta(layer)
+        delta = _delta(layer)
+        merged = (
+            ops.convert_to_numpy(quantized_weight.dequantize("float32")) + delta
+        )
 
-        new = _policy_built(layer, config)
+        new = _policy_built(layer)
         new.load_own_variables(_save(layer))
         reloaded = ops.convert_to_numpy(
             new._quantized_weight().dequantize("float32")
         )
 
-        image = ops.convert_to_numpy(quantized_weight.code_image(merged))
+        step_size = ops.convert_to_numpy(quantized_weight.step_size())
+        old_codes = ops.convert_to_numpy(quantized_weight.unpack()).astype(
+            "float32"
+        )
+        unrounded_codes = old_codes + delta / step_size
         low, high = quantized_weight.scheme.code_range
-        covered = (image >= low - 0.5) & (image <= high + 0.5)
-        # One real-valued unit per position, in the stored layout.
-        step = ops.convert_to_numpy(
-            quantized_weight.code_image(
-                np.ones(quantized_weight.shape, "float32")
-            )
-        ) - ops.convert_to_numpy(
-            quantized_weight.code_image(
-                np.zeros(quantized_weight.shape, "float32")
-            )
+        covered = (unrounded_codes >= low - 0.5) & (
+            unrounded_codes <= high + 0.5
         )
-        error = np.abs(
-            ops.convert_to_numpy(quantized_weight._as_stored(reloaded - merged))
-        )
-        bound = 0.5 / np.abs(step) + 1e-6
+        error = np.abs(reloaded - merged)
+        bound = 0.5 * np.abs(step_size) + 1e-6
         self.assertGreater(covered.mean(), 0.9)
         self.assertTrue(np.all(error[covered] <= bound[covered]))
 
@@ -841,13 +850,13 @@ class CalibrationLoRATest(testing.TestCase):
     def test_lora_model_round_trip(self, mode, kind):
         rng = np.random.default_rng(0)
         layer, x = _make_layer(kind, rng)
-        config = _calibrate(layer, mode, x, group_size=8).config
+        _calibrate(layer, mode, x, group_size=8)
         layer.enable_lora(2)
         _set_adapter(layer, rng, scale=0.002)
         model = models.Sequential([layer])
         model(x)
         # What every reload must reproduce: the merged codes.
-        merged = _policy_built(layer, config)
+        merged = _policy_built(layer)
         merged.load_own_variables(_save(layer))
         expected = ops.convert_to_numpy(merged(x))
         self.assertNotAllClose(expected, model(x))
@@ -866,7 +875,7 @@ class CalibrationLoRATest(testing.TestCase):
         # Weights only, into a model built under the mode's policy.
         path = os.path.join(self.get_temp_dir(), "lora.weights.h5")
         model.save_weights(path)
-        fresh = models.Sequential([_policy_built(layer, config)])
+        fresh = models.Sequential([_policy_built(layer)])
         fresh.build((None,) + x.shape[1:])
         fresh.load_weights(path)
         self.assertFalse(fresh.layers[0].lora_enabled)

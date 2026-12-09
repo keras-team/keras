@@ -1661,8 +1661,9 @@ class Layer(BackendLayer, Operation):
         """Saves the variables `variable_serialization_spec` lists.
 
         `name` is the spec entry of the layer's weight (`"kernel"` or
-        `"embeddings"`), held at `_<name>`. The weight and its scale and
-        zero point come from `_get_weight_with_merged_lora`. Each variable
+        `"embeddings"`), held at `_<name>` (or `quantized_<name>` for
+        calibration modes). The weight and its scale and zero point come
+        from `_get_weight_with_merged_lora`. Each variable
         is stored under its position in the spec ("0", "1", ...). Every
         entry of the spec is an attribute of the layer, and an entry whose
         variable is `None` for this configuration is skipped.
