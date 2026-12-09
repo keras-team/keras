@@ -3781,11 +3781,14 @@ class NumpyTwoInputOpsCorrectnessTest(testing.TestCase):
         g_xb1 = ops.grad(f_mixed, argnums=0)(xb1, xb2)
         self.assertTrue(np.isfinite(ops.convert_to_numpy(g_xb1)[0]))
 
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
     @pytest.mark.skipif(
         not backend.SUPPORTS_GRADIENT,
         reason="Backend does not support gradients.",
     )
-    def test_logaddexp2_gradients(self):
+    def test_logaddexp2_gradients(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         # Equal inputs should produce 0.5 partial derivatives
         expected_x1_grad = np.array([0.5, 0.5, 0.5], dtype="float32")
         expected_x2_grad = np.array([0.5, 0.5, 0.5], dtype="float32")
@@ -6731,7 +6734,10 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
             knp.logaddexp(x_inf, y_inf), np.logaddexp(x_inf, y_inf)
         )
 
-    def test_logaddexp2(self):
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_logaddexp2(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = np.array([[1, 2, 3], [3, 2, 1]])
         y = np.array([[1, 2, 3], [3, 2, 1]])
         self.assertAllClose(knp.logaddexp2(x, y), np.logaddexp2(x, y))
@@ -11566,11 +11572,16 @@ class NumpyDtypeTest(testing.TestCase):
         )
 
     @parameterized.named_parameters(
-        named_product(dtypes=itertools.combinations(BINARY_DTYPES, 2))
+        named_product(
+            BACKEND_AGNOSTIC_OPS,
+            dtypes=itertools.combinations(BINARY_DTYPES, 2),
+        )
     )
-    def test_logaddexp2(self, dtypes):
+    def test_logaddexp2(self, backend_agnostic_ops, dtypes):
         import jax.numpy as jnp
 
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         dtype1, dtype2 = dtypes
         x1 = knp.ones((3, 3), dtype=dtype1)
         x2 = knp.ones((3, 3), dtype=dtype2)
