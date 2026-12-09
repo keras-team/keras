@@ -609,6 +609,7 @@ class Trainer(base_trainer.BaseTrainer):
             if training_finished:
                 callbacks.on_train_end(logs=training_logs)
             self._jax_state = None
+            epoch_iterator.reset()
         return self.history
 
     @traceback_utils.filter_traceback
@@ -709,6 +710,7 @@ class Trainer(base_trainer.BaseTrainer):
         logs = pythonify_logs(self._get_metrics_result_or_logs(logs))
         callbacks.on_test_end(logs)
         self._jax_state = None
+        epoch_iterator.reset()
 
         if return_dict:
             return logs
@@ -809,6 +811,7 @@ class Trainer(base_trainer.BaseTrainer):
         self.state_sync()
         callbacks.on_predict_end()
         self._jax_state = None
+        epoch_iterator.reset()
         return tree.map_structure_up_to(batch_outputs, np.concatenate, outputs)
 
     def train_on_batch(
@@ -1231,7 +1234,7 @@ class JAXEpochIterator(EpochIterator):
             return iterator
         return self._one_batch_ahead_iterator(iterator)
 
-    def _one_batch_ahead_iterator(self, iterator):
+    def _one_batch_ahead_iterator(iterator):
         """Initiate transfers to the device one batch ahead.
 
         This utility takes an iterator and returns a new iterator which
