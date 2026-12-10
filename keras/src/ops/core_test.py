@@ -1237,6 +1237,25 @@ class CoreOpsCorrectnessTest(testing.TestCase):
         self.assertEqual(core.shape(x), (None, 3, None, 1))
 
     @pytest.mark.skipif(
+        config.backend() != "tensorflow",
+        reason="TensorFlow-specific graph op check.",
+    )
+    def test_shape_static_tf_no_dynamic_shape_op(self):
+        import tensorflow as tf
+
+        @tf.function
+        def fn(t):
+            return core.shape(t)
+
+        graph_ops = [
+            op.type
+            for op in fn.get_concrete_function(
+                tf.TensorSpec((2, 3, 4))
+            ).graph.get_operations()
+        ]
+        self.assertNotIn("Shape", graph_ops)
+
+    @pytest.mark.skipif(
         not backend.SUPPORTS_SPARSE_TENSORS,
         reason=f"{config.backend()} backend doesn't support sparse tensors.",
     )
