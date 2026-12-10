@@ -1485,17 +1485,16 @@ def categorical_crossentropy(target, output, from_logits=False, axis=-1):
                 "Received: "
                 f"target.shape={target.shape}, output.shape={output.shape}"
             )
+    # `tf.nn.softmax_cross_entropy_with_logits` fails for negative axes
+    # other than -1, so convert `axis` to its non-negative equivalent.
+    axis = canonicalize_axis(axis, len(output.shape))
 
     output, from_logits = _get_logits(
         output, from_logits, "Softmax", "categorical_crossentropy"
     )
     if from_logits:
-        # `tf.nn.softmax_cross_entropy_with_logits` fails for negative axes
-        # other than -1, so convert `axis` to its non-negative equivalent.
         return tf.nn.softmax_cross_entropy_with_logits(
-            labels=target,
-            logits=output,
-            axis=canonicalize_axis(axis, len(output.shape)),
+            labels=target, logits=output, axis=axis
         )
 
     # Adjust the predictions so that the probability of
