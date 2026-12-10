@@ -7446,9 +7446,7 @@ def _percentile(x, q, axis=None, method="linear", keepdims=False):
         return backend.ops.numpy.percentile(
             x, q, axis=axis, method=method, keepdims=keepdims
         )
-    q = backend.ops.numpy.divide(
-        backend.ops.convert_to_tensor(q, dtype=config.floatx()), 100.0
-    )
+    q = backend.ops.numpy.divide(q, 100.0)
     return backend.ops.numpy.quantile(
         x, q, axis=axis, method=method, keepdims=keepdims
     )
