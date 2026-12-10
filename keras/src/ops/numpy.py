@@ -5075,8 +5075,39 @@ def logaddexp(x1, x2):
     return backend.ops.numpy.logaddexp(x1, x2)
 
 
+def _logaddexp2(x1, x2):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "logaddexp2"
+    ):
+        return backend.ops.numpy.logaddexp2(x1, x2)
+    x1 = backend.ops.convert_to_tensor(x1)
+    x2 = backend.ops.convert_to_tensor(x2)
+    dtype = dtypes.promote_to_float_dtype(
+        dtypes.result_type(x1.dtype, x2.dtype)
+    )
+    x1 = backend.ops.cast(x1, dtype)
+    x2 = backend.ops.cast(x2, dtype)
+    x1_is_max = backend.ops.numpy.greater_equal(x1, x2)
+    amax = backend.ops.numpy.where(x1_is_max, x1, x2)
+    amin = backend.ops.numpy.where(x1_is_max, x2, x1)
+    delta = backend.ops.numpy.subtract(amin, amax)
+    delta_is_nan = backend.ops.numpy.isnan(delta)
+    delta = backend.ops.numpy.where(delta_is_nan, 0, delta)
+    return backend.ops.numpy.where(
+        delta_is_nan,
+        backend.ops.numpy.add(x1, x2),
+        backend.ops.numpy.add(
+            amax,
+            backend.ops.numpy.divide(
+                backend.ops.numpy.log1p(_exp2(delta)),
+                backend.ops.numpy.log(backend.ops.cast(2.0, dtype)),
+            ),
+        ),
+    )
+
+
 class Logaddexp2(ElementwiseBinaryOperation):
-    call_fn = backend.ops.numpy.logaddexp2
+    call_fn = _logaddexp2
     promote_to_float = True
 
 
@@ -5102,7 +5133,7 @@ def logaddexp2(x1, x2):
     """
     if any_symbolic_tensors((x1, x2)):
         return Logaddexp2().symbolic_call(x1, x2)
-    return backend.ops.numpy.logaddexp2(x1, x2)
+    return _logaddexp2(x1, x2)
 
 
 class LogicalAnd(ElementwiseBinaryOperation):
