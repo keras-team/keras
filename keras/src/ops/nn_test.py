@@ -2614,6 +2614,33 @@ class NNOpsCorrectnessTest(testing.TestCase):
         )
         self.assertAllClose(result, np.array([1.16825923, 2.55436813]))
 
+    def test_categorical_crossentropy_negative_axis(self):
+        # Class scores on axis 1 (channels-first) of a rank-3 input.
+        rng = np.random.default_rng(0)
+        logits = rng.standard_normal((2, 3, 4)).astype("float32")
+        target = np.eye(3, dtype="float32")[
+            rng.integers(0, 3, size=(2, 4))
+        ].transpose(0, 2, 1)
+
+        # Reference: log-softmax over the class axis.
+        shifted = logits - logits.max(axis=1, keepdims=True)
+        log_probs = shifted - np.log(np.exp(shifted).sum(axis=1, keepdims=True))
+        expected = -(target * log_probs).sum(axis=1)
+
+        for axis in [1, -2]:
+            self.assertAllClose(
+                knn.categorical_crossentropy(
+                    target, logits, from_logits=True, axis=axis
+                ),
+                expected,
+            )
+            self.assertAllClose(
+                knn.categorical_crossentropy(
+                    target, np.exp(log_probs), from_logits=False, axis=axis
+                ),
+                expected,
+            )
+
     def test_sparse_categorical_crossentropy(self):
         target = np.array([0, 1, 2])
         output = np.array(
