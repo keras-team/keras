@@ -3504,22 +3504,6 @@ def transpose(x, axes=None):
 
 
 def trapezoid(y, x=None, dx=1.0, axis=-1):
-    def _move_axis_to_last(tensor, axis):
-        if axis == -1:
-            return tensor
-        rank = tf.rank(tensor)
-        if axis < 0:
-            axis = rank + axis
-        perm = tf.concat(
-            [
-                tf.range(axis, dtype=tf.int32),
-                tf.range(axis + 1, rank, dtype=tf.int32),
-                tf.constant([axis], dtype=tf.int32),
-            ],
-            axis=0,
-        )
-        return tf.transpose(tensor, perm=perm)
-
     y = convert_to_tensor(y)
     dtype = dtypes.promote_to_float_dtype(y.dtype)
     y = tf.cast(y, dtype)
@@ -3528,10 +3512,13 @@ def trapezoid(y, x=None, dx=1.0, axis=-1):
         dx_array = tf.cast(dx, dtype)
     else:
         x = convert_to_tensor(x, dtype=dtype)
-        dx_array = diff(x, axis=axis)
-        dx_array = _move_axis_to_last(dx_array, axis)
+        if x.shape.rank == 1:
+            # Like NumPy, a 1-D `x` gives the sample points along `axis`.
+            dx_array = diff(x)
+        else:
+            dx_array = moveaxis(diff(x, axis=axis), axis, -1)
 
-    y = _move_axis_to_last(y, axis)
+    y = moveaxis(y, axis, -1)
 
     avg_heights = 0.5 * (y[..., 1:] + y[..., :-1])
     result = tf.reduce_sum(avg_heights * dx_array, axis=-1)

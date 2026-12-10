@@ -5594,6 +5594,33 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
             np.trapezoid(y, x=x, axis=1),
         )
 
+    def test_trapezoid_negative_axis(self):
+        y = np.random.random((2, 3, 4))
+        x = np.random.random((2, 3, 4))
+
+        for axis in [-1, -2, -3]:
+            self.assertAllClose(
+                knp.trapezoid(y, axis=axis), np.trapezoid(y, axis=axis)
+            )
+            self.assertAllClose(
+                knp.trapezoid(y, dx=0.5, axis=axis),
+                np.trapezoid(y, dx=0.5, axis=axis),
+            )
+            self.assertAllClose(
+                knp.trapezoid(y, x=x, axis=axis),
+                np.trapezoid(y, x=x, axis=axis),
+            )
+
+    def test_trapezoid_1d_x(self):
+        y = np.random.random((2, 3, 4))
+
+        for axis in [0, 1, -1, -2]:
+            x = np.cumsum(np.random.random((y.shape[axis],)))
+            self.assertAllClose(
+                knp.trapezoid(y, x=x, axis=axis),
+                np.trapezoid(y, x=x, axis=axis),
+            )
+
     def test_vander(self):
         x = np.random.random((3,))
         N = 6
