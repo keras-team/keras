@@ -5077,7 +5077,10 @@ class NumpyTwoInputOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(knp.outer(x, y), np.outer(x, y))
         self.assertAllClose(knp.Outer()(x, y), np.outer(x, y))
 
-    def test_percentile(self):
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_percentile(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = np.arange(24).reshape([2, 3, 4]).astype("float32")
 
         # q as scalar
@@ -5129,11 +5132,14 @@ class NumpyTwoInputOpsCorrectnessTest(testing.TestCase):
             np.percentile(x, q),
         )
 
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
     @pytest.mark.skipif(
         config.backend() != "tensorflow",
         reason="Only test tensorflow backend",
     )
-    def test_percentile_in_tf_function(self):
+    def test_percentile_in_tf_function(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         import tensorflow as tf
 
         x = knp.array([[1, 2, 3], [4, 5, 6]])
@@ -12494,9 +12500,14 @@ class NumpyDtypeTest(testing.TestCase):
                 expected_dtype,
             )
 
-    @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
-    def test_percentile(self, dtype):
+    @parameterized.named_parameters(
+        named_product(BACKEND_AGNOSTIC_OPS, dtype=ALL_DTYPES)
+    )
+    def test_percentile(self, backend_agnostic_ops, dtype):
         import jax.numpy as jnp
+
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
 
         x = knp.ones((3,), dtype=dtype)
         x_jax = jnp.ones((3,), dtype=dtype)
