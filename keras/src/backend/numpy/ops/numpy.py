@@ -410,10 +410,6 @@ def bitwise_left_shift(x, y):
     return np.left_shift(x, y)
 
 
-def left_shift(x, y):
-    return bitwise_left_shift(x, y)
-
-
 def bitwise_right_shift(x, y):
     x = convert_to_tensor(x)
     if not isinstance(y, int):
@@ -422,10 +418,6 @@ def bitwise_right_shift(x, y):
         x = x.astype(dtype)
         y = y.astype(dtype)
     return np.right_shift(x, y)
-
-
-def right_shift(x, y):
-    return bitwise_right_shift(x, y)
 
 
 def blackman(x):

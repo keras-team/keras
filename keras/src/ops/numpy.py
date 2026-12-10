@@ -1729,8 +1729,19 @@ class BitwiseLeftShift(ElementwiseBinaryOperation):
         return self.call_fn(x, y)
 
 
+class LeftShift(BitwiseLeftShift):
+    """Kept for backward compatibility of saved models using `left_shift`."""
+
+    pass
+
+
 @keras_export(
-    ["keras.ops.bitwise_left_shift", "keras.ops.numpy.bitwise_left_shift"]
+    [
+        "keras.ops.bitwise_left_shift",
+        "keras.ops.left_shift",
+        "keras.ops.numpy.bitwise_left_shift",
+        "keras.ops.numpy.left_shift",
+    ]
 )
 def bitwise_left_shift(x, y):
     """Shift the bits of an integer to the left.
@@ -1738,6 +1749,8 @@ def bitwise_left_shift(x, y):
     Bits are shifted to the left by appending `y` 0s at the right of `x`.
     Since the internal representation of numbers is in binary format, this
     operation is equivalent to multiplying `x` by `2**y`.
+
+    `keras.ops.left_shift` is an alias for this function.
 
     Args:
         x: Input integer tensor.
@@ -1751,33 +1764,6 @@ def bitwise_left_shift(x, y):
     return backend.ops.numpy.bitwise_left_shift(x, y)
 
 
-class LeftShift(ElementwiseBinaryOperation):
-    call_fn = backend.ops.numpy.left_shift
-
-    def call(self, x, y):
-        return self.call_fn(x, y)
-
-
-@keras_export(["keras.ops.left_shift", "keras.ops.numpy.left_shift"])
-def left_shift(x, y):
-    """Shift the bits of an integer to the left.
-
-    Bits are shifted to the left by appending `y` 0s at the right of `x`.
-    Since the internal representation of numbers is in binary format, this
-    operation is equivalent to multiplying `x` by `2**y`.
-
-    Args:
-        x: Input integer tensor.
-        y: Input integer tensor.
-
-    Returns:
-        Result tensor.
-    """
-    if any_symbolic_tensors((x, y)):
-        return LeftShift().symbolic_call(x, y)
-    return backend.ops.numpy.left_shift(x, y)
-
-
 class BitwiseRightShift(ElementwiseBinaryOperation):
     call_fn = backend.ops.numpy.bitwise_right_shift
 
@@ -1785,8 +1771,19 @@ class BitwiseRightShift(ElementwiseBinaryOperation):
         return self.call_fn(x, y)
 
 
+class RightShift(BitwiseRightShift):
+    """Kept for backward compatibility of saved models using `right_shift`."""
+
+    pass
+
+
 @keras_export(
-    ["keras.ops.bitwise_right_shift", "keras.ops.numpy.bitwise_right_shift"]
+    [
+        "keras.ops.bitwise_right_shift",
+        "keras.ops.right_shift",
+        "keras.ops.numpy.bitwise_right_shift",
+        "keras.ops.numpy.right_shift",
+    ]
 )
 def bitwise_right_shift(x, y):
     """Shift the bits of an integer to the right.
@@ -1794,6 +1791,8 @@ def bitwise_right_shift(x, y):
     Bits are shifted to the right `y`. Because the internal representation of
     numbers is in binary format, this operation is equivalent to dividing `x` by
     `2**y`.
+
+    `keras.ops.right_shift` is an alias for this function.
 
     Args:
         x: Input integer tensor.
@@ -1805,33 +1804,6 @@ def bitwise_right_shift(x, y):
     if any_symbolic_tensors((x, y)):
         return BitwiseRightShift().symbolic_call(x, y)
     return backend.ops.numpy.bitwise_right_shift(x, y)
-
-
-class RightShift(ElementwiseBinaryOperation):
-    call_fn = backend.ops.numpy.right_shift
-
-    def call(self, x, y):
-        return self.call_fn(x, y)
-
-
-@keras_export(["keras.ops.right_shift", "keras.ops.numpy.right_shift"])
-def right_shift(x, y):
-    """Shift the bits of an integer to the right.
-
-    Bits are shifted to the right `y`. Because the internal representation of
-    numbers is in binary format, this operation is equivalent to dividing `x` by
-    `2**y`.
-
-    Args:
-        x: Input integer tensor.
-        y: Input integer tensor.
-
-    Returns:
-        Result tensor.
-    """
-    if any_symbolic_tensors((x, y)):
-        return RightShift().symbolic_call(x, y)
-    return backend.ops.numpy.right_shift(x, y)
 
 
 @keras_export(["keras.ops.blackman", "keras.ops.numpy.blackman"])
