@@ -53,7 +53,6 @@ _SKIPPED_DTYPES = {
 _TOLERANCES = {"bfloat16": 1e-2, "float16": 1e-3}
 
 _IMPLEMENTATION_INDEPENDENT_TESTS = (
-    "test_symbolic_static",
     "test_symbolic_dynamic",
     "test_functional_model",
     "test_serialization",
@@ -146,9 +145,9 @@ class OpTest(TestCase):
 
     With `has_backend_agnostic`, every test also runs as
     `<test>_backend_agnostic`, with the backend-agnostic implementation
-    forced, except `test_symbolic_static`, `test_symbolic_dynamic`,
-    `test_functional_model` and `test_serialization`, which do not depend on
-    the implementation. A `<test>_backend_agnostic` defined on a subclass
+    forced, except `test_symbolic_dynamic`, `test_functional_model` and
+    `test_serialization`, which would repeat `test_symbolic_static` and
+    `test_eager_class`. A `<test>_backend_agnostic` defined on a subclass
     replaces that variant.
 
     Attributes:

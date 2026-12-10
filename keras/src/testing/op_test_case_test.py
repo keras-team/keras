@@ -418,7 +418,7 @@ class OpTestTest(testing.TestCase):
         self.assertEqual(out["test_flag"], "passed")
         self.assertRegex(out["test_flag_backend_agnostic"], "^failed: ")
         self.assertIn("test_input_dtypes_int8_backend_agnostic", out)
-        self.assertNotIn("test_symbolic_static_backend_agnostic", out)
+        self.assertNotIn("test_serialization_backend_agnostic", out)
         self.assertFalse(config._use_backend_agnostic_ops())
 
     def test_op_model(self):
