@@ -2918,14 +2918,16 @@ def binary_focal_crossentropy(
     if label_smoothing:
         y_true = y_true * (1.0 - label_smoothing) + 0.5 * label_smoothing
 
-    if from_logits:
-        y_pred = ops.sigmoid(y_pred)
-
+    # Compute the cross-entropy from the logits directly, so that it does not
+    # saturate (and keeps its gradient) for large logits.
     bce = ops.binary_crossentropy(
         target=y_true,
         output=y_pred,
-        from_logits=False,
+        from_logits=from_logits,
     )
+
+    if from_logits:
+        y_pred = ops.sigmoid(y_pred)
 
     # Calculate focal factor
     p_t = y_true * y_pred + (1 - y_true) * (1 - y_pred)
