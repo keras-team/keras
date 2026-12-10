@@ -468,6 +468,78 @@ class GPTQTest(testing.TestCase):
         self.assertAllEqual(codes[:, 2], zero[:, g_idx[2]])
         self.assertTrue(np.all(codes[:, 3] != zero[:, g_idx[3]]))
 
+    def test_solve_respects_manually_assigned_hessian(self):
+        # `_solve` checks whether the Hessian has live inputs rather than
+        # `num_samples`, so a Hessian set directly on the calibrator is used
+        # instead of being replaced with identity.
+        layer = _get_test_layer("Dense", kernel_shape=(4, 4))
+        layer.kernel.assign(np.ones((4, 4), dtype="float32"))
+        config = GPTQConfig(dataset=None, tokenizer=None, group_size=2)
+        calibrator = calibrate_layer(layer, config, solve=False)
+        hessian = np.eye(4, dtype="float32")
+        hessian[2, 2] = 0.0
+        calibrator.hessian = ops.convert_to_tensor(hessian)
+        calibrator.quantize()
+
+        strategy = strategy_registry.get_strategy("gptq")
+        quantized_weight = strategy.quantized_weight(layer)
+        codes = ops.convert_to_numpy(quantized_weight.unpack())
+        zero = ops.convert_to_numpy(layer.kernel_zero)
+        g_idx = ops.convert_to_numpy(layer.g_idx).astype("int32")
+        self.assertAllEqual(codes[2, :], zero[g_idx[2], :])
+        self.assertTrue(np.all(codes[3, :] != zero[g_idx[3], :]))
+
+    @parameterized.parameters("float16", "bfloat16")
+    def test_gptq_quantize_matrix_low_precision_weights(self, dtype):
+        # Low-precision weights cast to float32 inside `gptq_quantize_matrix`
+        # match passing float32 directly on every backend.
+        rng = np.random.default_rng(seed=0)
+        weights_low = ops.cast(
+            rng.standard_normal((6, 8)).astype("float32"), dtype
+        )
+        hessian = np.eye(8, dtype="float32")
+        hessian[3, 3] = 0.0
+        hessian_tensor = ops.convert_to_tensor(hessian)
+
+        got = gptq_quantize_matrix(
+            weights_low,
+            hessian_tensor,
+            bits=4,
+            group_size=4,
+            activation_order=True,
+            blocksize=4,
+        )
+        expected = gptq_quantize_matrix(
+            ops.cast(weights_low, "float32"),
+            hessian_tensor,
+            bits=4,
+            group_size=4,
+            activation_order=True,
+            blocksize=4,
+        )
+        for g, e in zip(got, expected):
+            self.assertAllClose(g, e, atol=0, rtol=0)
+
+    def test_activation_order_sorts_by_pre_damping_diagonal(self):
+        # Small live diagonals that would collapse to the same float32 value
+        # after adding damping must keep their pre-damping order, with dead
+        # inputs last.
+        weights = ops.ones((4, 4), dtype="float32")
+        # mean(diag) = 2.5e5 -> damping = 2.5e3, so 2.5e3 + 1e-4 == 2.5e3 + 2e-4
+        # in float32, while pre-damping ordering is [0, 2, 1, 3].
+        hessian = ops.convert_to_tensor(
+            np.diag([1e6, 1e-4, 2e-4, 0.0]).astype("float32")
+        )
+        _, _, _, g_idx = gptq_quantize_matrix(
+            weights,
+            hessian,
+            bits=4,
+            group_size=2,
+            activation_order=True,
+            hessian_damping=0.01,
+        )
+        self.assertAllEqual(g_idx, [0, 1, 0, 1])
+
     def test_ill_conditioned_hessian_produces_finite_weights(self):
         """Severe ill-conditioning must not produce NaNs or infinities.
 
@@ -1244,11 +1316,11 @@ def _reference_gptq(
                 zeros.append(group_zero)
             w = block[:, i]
             scaled = w / group_scale
-            q = np.clip(np.round(scaled) + group_zero, 0, maxq)
+            q = np.round(scaled) + group_zero
             tie = np.abs(scaled - np.floor(scaled) - 0.5) < 1e-4
             chosen = keras_codes[:, order[column]]
             nearest = np.abs(chosen - group_zero - scaled) < 0.5 + 1e-4
-            q = np.where(tie & nearest, chosen, q)
+            q = np.clip(np.where(tie & nearest, chosen, q), 0, maxq)
             codes[:, column] = q
             error = (w - group_scale * (q - group_zero)) / block_inverse[i, i]
             block[:, i:] -= np.outer(error, block_inverse[i, i:])
@@ -1296,9 +1368,12 @@ class GPTQReferenceTest(testing.TestCase):
         mixing = np.eye(in_features) + 0.3 * rng.standard_normal(
             (in_features, in_features)
         )
-        x = (rng.standard_normal((num_rows, in_features)) @ mixing).astype(
-            "float32"
-        )
+        # Scale inputs so live Hessian diagonals sit well below 1.0, ensuring
+        # dead inputs (revived to 1.0) still sort last and do not inflate
+        # damping.
+        x = (
+            0.05 * rng.standard_normal((num_rows, in_features)) @ mixing
+        ).astype("float32")
         x[:, 5] = 0.0
         kernel = 0.2 * rng.standard_normal((in_features, out_features))
         # The dead input's weights would set every row's range.

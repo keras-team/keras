@@ -496,7 +496,8 @@ def quantize_with_zero_point(input_tensor, scale, zero, maxq):
     Args:
         input_tensor: KerasTensor. The input tensor to quantize.
         scale: KerasTensor. The scale tensor for quantization.
-        zero: KerasTensor. The zero tensor for quantization.
+        zero: KerasTensor. Integer zero-point codes for quantization
+            (added after rounding `input_tensor / scale`).
         maxq: KerasTensor. The maximum quantization value.
 
     Returns:

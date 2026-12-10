@@ -632,9 +632,10 @@ class ZeroPointPrimitivesTest(testing.TestCase):
         x = ops.array(rng.standard_normal((64, 32)), "float32")
         scale = ops.array(0.05)  # per-tensor scale
         maxq = ops.array(ops.subtract(ops.power(2, bits), 1), "float32")
-        zero = ops.array(maxq / 2.0 if symmetric else 3.0, "float32")
+        zero = ops.array((maxq + 1.0) / 2.0 if symmetric else 3.0, "float32")
 
         quantized = quantize_with_zero_point(x, scale, zero, maxq)
+        self.assertAllClose(quantized, ops.round(quantized))
         dequantized = dequantize_with_zero_point(quantized, scale, zero)
 
         # Representable dequantization range:

@@ -100,8 +100,9 @@ def gptq_quantize_matrix(
         zero: Zero-point parameters for quantization [out_features, num_groups].
         g_idx: int32. Group indices for each feature [in_features].
     """
+    weights_transpose = ops.cast(weights_transpose, "float32")
+    hessian = ops.cast(hessian, "float32")
     in_features = ops.shape(weights_transpose)[1]
-    effective_group = in_features if group_size == -1 else group_size
     compute_scale_zero = functools.partial(
         _stored_scale_zero,
         scale_dtype=scale_dtype,
@@ -111,51 +112,39 @@ def gptq_quantize_matrix(
     )
     diagonal = ops.diagonal(hessian)
     dead_inputs = ops.equal(diagonal, 0.0)
-    revived = ops.where(dead_inputs, 1.0, ops.zeros_like(diagonal))
+    revived = ops.cast(dead_inputs, diagonal.dtype)
     damping = ops.multiply(hessian_damping, ops.mean(diagonal))
     hessian = ops.add(hessian, ops.diag(ops.add(revived, damping)))
     scale_chunks = []
     zero_chunks = []
-    # Per-group cached params, reused until the column index crosses into
-    # the next group. The cache must live across processing blocks: a group
-    # larger than `blocksize` covers more than one block. Resetting it per
-    # block would recompute and re-append the same group's params once per
-    # block, corrupting the [out_features, n_groups] scale/zero layout.
-    cached_scale = None
-    cached_zero = None
-    cached_maxq = None
-    cached_group_start = -1
     if group_size == -1:
         # One group over every column. Its parameters come from the
         # weights as given, before dead inputs are zeroed (the reference
         # calls `find_params` before it zeroes them).
-        cached_scale, cached_zero, cached_maxq = compute_scale_zero(
-            weights_transpose
-        )
-        scale_chunks.append(cached_scale)
-        zero_chunks.append(cached_zero)
+        scale, zero, maxq = compute_scale_zero(weights_transpose)
+        scale_chunks.append(scale)
+        zero_chunks.append(zero)
     weights_transpose = ops.where(
-        ops.expand_dims(dead_inputs, 0), 0.0, weights_transpose
+        ops.expand_dims(dead_inputs, 0),
+        ops.cast(0.0, weights_transpose.dtype),
+        weights_transpose,
     )
 
     if activation_order:
-        # Quantize the most salient columns first, by `diag(H)` as in
-        # AutoGPTQ. The reference ranks a dead input by its revived
+        # Quantize the most salient columns first, by pre-revival `diag(H)`
+        # as in AutoGPTQ. The reference ranks a dead input by its revived
         # diagonal of 1, the smallest entry on its per-sequence Hessian
         # scale in practice; this Hessian is per token, where 1 would fall
-        # among the live entries, so a dead input sorts last explicitly.
+        # among the live entries, so a dead input (0) sorts last explicitly.
         # Ties keep their index order where the backend's `argsort` is
         # stable, as the reference leaves them to `torch.argsort`.
-        metric = ops.where(dead_inputs, 0.0, ops.diagonal(hessian))
-        perm = ops.argsort(ops.negative(metric))
+        perm = ops.argsort(ops.negative(diagonal))
         inv_perm = ops.argsort(perm)
 
         weights_transpose = ops.take(weights_transpose, perm, axis=1)
         # Permute the Hessian *before* factorization. Cholesky does not commute
         # with permutation, so the factor must be computed on the reordered H.
         hessian = ops.take(ops.take(hessian, perm, axis=0), perm, axis=1)
-    else:
-        perm = inv_perm = None
 
     # Reference GPTQ/AutoGPTQ inverse-Hessian factorization. Compute `H^-1`
     # from its lower Cholesky factor using triangular solves (no dense inverse),
@@ -177,7 +166,9 @@ def gptq_quantize_matrix(
 
         # Block views
         # block_weights: [out_features, block_size]
-        block_weights = weights_buffer[:, block_start:block_end]
+        # Copy so in-place `slice_update` on the NumPy backend does not mutate
+        # `weights_buffer` mid-block before a later group reads its slice.
+        block_weights = ops.copy(weights_buffer[:, block_start:block_end])
         # block_error: [out_features, block_size]
         block_error = ops.zeros_like(block_weights)
         # block_inv_hessian: [block_size, block_size]
@@ -193,22 +184,14 @@ def gptq_quantize_matrix(
             weight_column = block_weights[:, block_idx]
             # Group-wise parameter reuse (compute once per group); the
             # single group of `group_size=-1` was resolved before the loop.
-            if group_size != -1:
-                # Determine the group start index for the current column
-                group_start = (global_idx // effective_group) * effective_group
-                if group_start != cached_group_start:
-                    # New group encountered, compute & cache params
-                    # for this group
-                    group_end = min(group_start + effective_group, in_features)
-                    group_slice = weights_buffer[:, group_start:group_end]
-                    cached_scale, cached_zero, cached_maxq = compute_scale_zero(
-                        group_slice
-                    )
-                    # Store params once per group (in the order encountered).
-                    scale_chunks.append(cached_scale)
-                    zero_chunks.append(cached_zero)
-                    cached_group_start = group_start
-            scale, zero, maxq = cached_scale, cached_zero, cached_maxq
+            if group_size != -1 and global_idx % group_size == 0:
+                group_end = min(global_idx + group_size, in_features)
+                scale, zero, maxq = compute_scale_zero(
+                    weights_buffer[:, global_idx:group_end]
+                )
+                # Store params once per group (in the order encountered).
+                scale_chunks.append(scale)
+                zero_chunks.append(zero)
 
             # Quantize column and store it.
             # quantized_column: [out_features, 1]
@@ -282,13 +265,13 @@ def gptq_quantize_matrix(
                 axis=1,
             )
 
-    # Build group indices for each (possibly permuted) column
-    # base_group = effective_group (int)
-    base_group = effective_group
-
     # g_idx in permuted domain. It is integer group metadata, kept as int32.
-    g_idx = ops.floor_divide(
-        ops.arange(0, in_features, dtype="int32"), base_group
+    g_idx = (
+        ops.zeros((in_features,), dtype="int32")
+        if group_size == -1
+        else ops.floor_divide(
+            ops.arange(0, in_features, dtype="int32"), group_size
+        )
     )
 
     # Map group indices and quantized weights back to original column order
@@ -384,7 +367,7 @@ class GPTQCalibrator(Calibrator):
     def _solve(self, weights, index):
         hessian = self._problem(self.hessian, index)
         live_inputs = ops.not_equal(ops.diagonal(hessian), 0.0)
-        if not self.num_samples or not bool(ops.any(live_inputs)):
+        if not bool(ops.any(live_inputs)):
             # A layer the calibration data never reached, or a problem that
             # saw only zero inputs (an expert that received only zero rows),
             # has no statistics, not dead inputs: an identity Hessian rounds
