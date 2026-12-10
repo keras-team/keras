@@ -17,7 +17,6 @@ python3 pip_build.py --install
 
 import argparse
 import datetime
-import glob
 import os
 import pathlib
 import re
@@ -36,62 +35,60 @@ dist_directory = "dist"
 to_copy = ["pyproject.toml", "README.md"]
 
 
-def export_version_string(version, is_nightly=False):
-    """Export Version and Package Name."""
-    if is_nightly:
-        import tomlkit
+def update_version_for_nightly(build_path, version):
+    """Rewrite library version with the nightly package version."""
+    import tomlkit
 
-        date = datetime.datetime.now()
-        # Strip any suffix such as `.dev0` before adding the nightly suffix.
-        version = re.sub(r"([0-9]+\.[0-9]+\.[0-9]+).*", r"\1", version)
-        version += f".dev{date:%Y%m%d%H}"
-        # Update `name` and point every `keras-*` extra in
-        # `[project.optional-dependencies]` at its nightly package, with a
-        # `.dev0` specifier so that nightly versions satisfy it.
-        pyproj_pth = pathlib.Path("pyproject.toml")
-        doc = tomlkit.parse(pyproj_pth.read_text())
-        project = doc.get("project")
-        if not project or project.get("name") != package:
-            raise ValueError(
-                f"Could not find `[project]` name `{package}` for nightly"
-            )
-        project["name"] = f"{package}-nightly"
+    date = datetime.datetime.now()
+    # Strip any suffix such as `.dev0` before adding the nightly suffix.
+    version = re.sub(r"([0-9]+\.[0-9]+\.[0-9]+).*", r"\1", version)
+    version += f".dev{date:%Y%m%d%H}"
+    # Update `name` and point every `keras-*` extra in
+    # `[project.optional-dependencies]` at its nightly package, with a
+    # `.dev0` specifier so that nightly versions satisfy it.
+    pyproj_pth = build_path / "pyproject.toml"
+    doc = tomlkit.parse(pyproj_pth.read_text())
+    project = doc.get("project")
+    if not project or project.get("name") != package:
+        raise ValueError(
+            f"Could not find `[project]` name `{package}` for nightly"
+        )
+    project["name"] = f"{package}-nightly"
 
-        optional_deps = project.get("optional-dependencies")
-        if optional_deps is None:
-            raise ValueError(
-                "Could not find `[project.optional-dependencies]` for nightly"
+    optional_deps = project.get("optional-dependencies")
+    if optional_deps is None:
+        raise ValueError(
+            "Could not find `[project.optional-dependencies]` for nightly"
+        )
+    extra_subs = 0
+    for reqs in optional_deps.values():
+        for i, req in enumerate(reqs):
+            match = re.match(
+                r"^(keras-[a-z0-9_-]+)"
+                r"(?:(~=[0-9]+\.[0-9]+\.[0-9]+)(?:\.dev[0-9]+)?\Z)?",
+                req,
             )
-        extra_subs = 0
-        for reqs in optional_deps.values():
-            for i, req in enumerate(reqs):
-                match = re.match(
-                    r"^(keras-[a-z0-9_-]+)"
-                    r"(?:(~=[0-9]+\.[0-9]+\.[0-9]+)(?:\.dev[0-9]+)?\Z)?",
-                    req,
-                )
-                if not match or match.group(1).endswith("-nightly"):
-                    continue
-                if not match.group(2):
-                    raise ValueError(
-                        f"Could not rewrite `{req}` extra for nightly"
-                    )
-                reqs[i] = f"{match.group(1)}-nightly{match.group(2)}.dev0"
-                extra_subs += 1
-        if extra_subs == 0:
-            raise ValueError("Could not rewrite `keras-*` extras for nightly")
-        pyproj_pth.write_text(tomlkit.dumps(doc))
+            if not match or match.group(1).endswith("-nightly"):
+                continue
+            if not match.group(2):
+                raise ValueError(f"Could not rewrite `{req}` extra for nightly")
+            reqs[i] = f"{match.group(1)}-nightly{match.group(2)}.dev0"
+            extra_subs += 1
+    if extra_subs == 0:
+        raise ValueError("Could not rewrite `keras-*` extras for nightly")
+    pyproj_pth.write_text(tomlkit.dumps(doc))
 
     # Make sure to export the __version__ string
-    with open(os.path.join(package, "src", "version.py")) as f:
-        init_contents = f.read()
-    with open(os.path.join(package, "src", "version.py"), "w") as f:
-        init_contents = re.sub(
-            "\n__version__ = .*\n",
-            f'\n__version__ = "{version}"\n',
-            init_contents,
-        )
-        f.write(init_contents)
+    version_py = build_path / package / "src" / "version.py"
+    version_str_before = version_py.read_text()
+    version_str_after = re.sub(
+        "\n__version__ = .*\n",
+        f'\n__version__ = "{version}"\n',
+        version_str_before,
+    )
+    if version_str_before == version_str_after:
+        raise ValueError("Version replacement failed")
+    version_py.write_text(version_str_after)
     return version
 
 
@@ -103,62 +100,59 @@ def ignore_files(_, filenames):
     ]
 
 
-def copy_source_to_build_directory(root_path):
-    # Copy sources (`keras/` directory and setup files) to build
-    # directory
-    os.chdir(root_path)
-    os.mkdir(build_directory)
+def copy_source_to_build_directory(root_path, build_path):
+    # Copy sources (`keras/` directory and setup files) to build directory
     shutil.copytree(
-        package, os.path.join(build_directory, package), ignore=ignore_files
+        root_path / package,
+        build_path / package,
+        ignore=ignore_files,
     )
     for fname in to_copy:
-        shutil.copy(fname, os.path.join(f"{build_directory}", fname))
-    os.chdir(build_directory)
+        shutil.copy(root_path / fname, root_path / build_directory / fname)
+
+
+def build_wheel(build_path, dist_path, version, is_nightly):
+    # Build the package
+    os.chdir(build_path)
+    subprocess.run(["python3", "-m", "build"], check=True)
+
+    # Save the dist files generated by the build process
+    if not os.path.exists(dist_path):
+        os.mkdir(dist_path)
+    for fpath in (build_path / dist_directory).glob("*.*"):
+        shutil.copy(fpath, dist_path)
+
+    # Check for the expected .whl file path
+    name = f"{package}_nightly" if is_nightly else package
+    whl_path = dist_path / f"{name}-{version}-py3-none-any.whl"
+    if not os.path.exists(whl_path):
+        raise ValueError(f"Could not find whl {whl_path}")
+    print(f"Build successful. Wheel file available at {whl_path}")
+    return whl_path
 
 
 def build(root_path, is_nightly=False):
-    build_directory_path = os.path.join(root_path, build_directory)
-    if os.path.exists(build_directory_path):
-        raise ValueError(f"Directory already exists: {build_directory_path}")
-
     try:
-        copy_source_to_build_directory(root_path)
+        build_path = root_path / build_directory
+        dist_path = root_path / dist_directory
 
-        from keras.src.version import __version__  # noqa: E402
+        if os.path.exists(build_path):
+            raise ValueError(f"Directory already exists: {build_path}")
+        os.mkdir(build_path)
 
-        version = export_version_string(__version__, is_nightly)
-        return build_and_save_output(root_path, version)
+        from keras.src import version
+
+        keras_version = version.__version__
+        copy_source_to_build_directory(root_path, build_path)
+        if is_nightly:
+            keras_version = update_version_for_nightly(
+                build_path, keras_version
+            )
+        return build_wheel(build_path, dist_path, keras_version, is_nightly)
     finally:
-        # A failure can leave us inside the build directory.
+        # Clean up: remove the build directory (no longer needed)
         os.chdir(root_path)
-        if os.path.exists(build_directory_path):
-            shutil.rmtree(build_directory_path)
-
-
-def build_and_save_output(root_path, __version__):
-    try:
-        subprocess.run(["python3", "-m", "build"], check=True)
-    finally:
-        os.chdir(root_path)
-
-    # Save the dist files generated by the build process
-    if not os.path.exists(dist_directory):
-        os.mkdir(dist_directory)
-    for fpath in glob.glob(
-        os.path.join(build_directory, dist_directory, "*.*")
-    ):
-        shutil.copy(fpath, dist_directory)
-
-    # Find the .whl file path
-    whl_path = None
-    for fname in os.listdir(dist_directory):
-        if __version__ in fname and fname.endswith(".whl"):
-            whl_path = os.path.abspath(os.path.join(dist_directory, fname))
-    if whl_path:
-        print(f"Build successful. Wheel file available at {whl_path}")
-    else:
-        print("Build failed.")
-    return whl_path
+        shutil.rmtree(build_path)
 
 
 def install_whl(whl_fpath):
