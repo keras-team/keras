@@ -19,6 +19,7 @@ from keras.src.backend.common import get_stateless_scope
 from keras.src.backend.common import global_state
 from keras.src.backend.common import in_stateless_scope
 from keras.src.backend.common import standardize_dtype
+from keras.src.backend.common.backend_utils import canonicalize_axis
 from keras.src.backend.common.backend_utils import standardize_argnums
 from keras.src.backend.common.name_scope import name_scope as base_name_scope
 from keras.src.backend.jax import distribution_lib
@@ -581,8 +582,7 @@ def scan(f, init, xs=None, length=None, reverse=False, unroll=1):
 
 
 def associative_scan(f, elems, reverse=False, axis=0):
-    if axis < 0:
-        axis += len(tree.flatten(elems)[0].shape)
+    axis = canonicalize_axis(axis, len(tree.flatten(elems)[0].shape))
     return jax.lax.associative_scan(f, elems, reverse, axis)
 
 
