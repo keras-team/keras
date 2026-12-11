@@ -700,7 +700,59 @@ def remat(f):
         A function wrapping f that defines a custom gradient, which
         recomputes f on the backwards pass of a gradient call.
     """
-    return jax.checkpoint(f)
+
+    def wrapper(*args, **kwargs):
+        # Variable updates (e.g. the seed state of `Dropout` or the moving
+        # statistics of `BatchNormalization`) made inside `jax.checkpoint`
+        # would leak tracers out of the transformation. They are collected in
+        # a nested scope, returned from the checkpointed function, and applied
+        # outside of it.
+        outer_scope = get_stateless_scope()
+        updated_variables = {}
+
+        def fn(*args, **kwargs):
+            scope = StatelessScope(
+                collect_losses=outer_scope is not None
+                and outer_scope.collect_losses
+            )
+            if outer_scope is not None:
+                scope.state_mapping.update(outer_scope.state_mapping)
+            initial = dict(scope.state_mapping)
+            variables = {}
+            add_update = scope.add_update
+
+            def recording_add_update(update):
+                variables[id(update[0])] = update[0]
+                add_update(update)
+
+            scope.add_update = recording_add_update
+            with scope:
+                outputs = f(*args, **kwargs)
+            if scope.losses:
+                raise NotImplementedError(
+                    "Calling `add_loss()` inside a rematerialized layer is "
+                    "not supported on the JAX backend."
+                )
+            updated_variables.clear()
+            updated_variables.update(
+                {
+                    key: variable
+                    for key, variable in variables.items()
+                    if scope.state_mapping[key] is not initial.get(key)
+                }
+            )
+            values = [scope.state_mapping[key] for key in updated_variables]
+            return outputs, values
+
+        outputs, values = jax.checkpoint(fn)(*args, **kwargs)
+        for variable, value in zip(updated_variables.values(), values):
+            if outer_scope is not None:
+                outer_scope.add_update((variable, value))
+            else:
+                variable.assign(value)
+        return outputs
+
+    return wrapper
 
 
 class name_scope(base_name_scope):
