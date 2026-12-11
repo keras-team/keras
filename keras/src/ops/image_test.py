@@ -2134,6 +2134,16 @@ class ImageOpsCorrectnessTest(testing.TestCase):
         kimage.affine_transform(x, transform)
         self.assertAllClose(transform_values, transform)
 
+    def test_affine_transform_wrap_interpolates_across_border(self):
+        x = np.arange(1, 26, dtype="float32").reshape(1, 5, 5, 1)
+        # Shift by half a pixel.
+        transform = np.array([[1, 0, 0.5, 0, 1, 0, 0, 0]], "float32")
+        out = kimage.affine_transform(
+            x, transform, interpolation="bilinear", fill_mode="wrap"
+        )
+        # The last pixel is the average of 15 and the wrapped-around 11.
+        self.assertAllClose(out[0, 2, :, 0], [11.5, 12.5, 13.5, 14.5, 13.0])
+
     @parameterized.named_parameters(
         named_product(
             interpolation=["bilinear", "nearest"],
@@ -2145,12 +2155,6 @@ class ImageOpsCorrectnessTest(testing.TestCase):
             self.skipTest(
                 "In tensorflow backend, applying affine_transform with "
                 "fill_mode=mirror is not supported"
-            )
-        if config.backend() == "tensorflow" and fill_mode == "wrap":
-            self.skipTest(
-                "In tensorflow backend, the numerical results of applying "
-                "affine_transform with fill_mode=wrap is inconsistent with"
-                "scipy"
             )
         if (
             testing.jax_uses_tpu()
