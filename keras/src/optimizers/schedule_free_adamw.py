@@ -135,9 +135,6 @@ class ScheduleFreeAdamW(optimizer.Optimizer):
         momentum = self._momentums[var_index]
         velocity = self._velocities[var_index]
 
-        # Store momentum_old before any updates
-        momentum_old = momentum.value
-
         # Bias correction for Adam's second moment
         bias_correction_2 = 1 - backend.ops.numpy.power(beta_2, local_step)
 
@@ -158,6 +155,16 @@ class ScheduleFreeAdamW(optimizer.Optimizer):
             backend.ops.numpy.sqrt(velocity / bias_correction_2), epsilon
         )
 
+        # Recover x_old from y_old and momentum (before update)
+        # x_old = (y_old - (1 - beta_1) * momentum) / beta_1
+        y_old = variable
+        x_old = backend.ops.numpy.divide(
+            backend.ops.numpy.subtract(
+                y_old, backend.ops.numpy.multiply(1 - beta_1, momentum)
+            ),
+            beta_1,
+        )
+
         # Update momentum: momentum = momentum - lr * gradient / denom
         grad_scaled = backend.ops.numpy.divide(
             backend.ops.numpy.multiply(lr, gradient), denom
@@ -166,16 +173,6 @@ class ScheduleFreeAdamW(optimizer.Optimizer):
 
         # Compute weight for averaging: weight = 1 / step
         weight = 1.0 / local_step
-
-        # Recover x_old from y_old and momentum_old
-        # x_old = (y_old - (1 - beta_1) * momentum_old) / beta_1
-        y_old = variable
-        x_old = backend.ops.numpy.divide(
-            backend.ops.numpy.subtract(
-                y_old, backend.ops.numpy.multiply(1 - beta_1, momentum_old)
-            ),
-            beta_1,
-        )
 
         # x_new = lerp(x_old, momentum, weight)
         # x_new = (1 - weight) * x_old + weight * momentum
