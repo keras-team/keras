@@ -1196,12 +1196,15 @@ class CategoricalFocalCrossentropy(LossFunctionWrapper):
 
     def get_config(self):
         config = Loss.get_config(self)
+        alpha = self.alpha
+        if hasattr(alpha, "shape"):
+            alpha = backend.ops.convert_to_numpy(alpha).tolist()
         config.update(
             {
                 "from_logits": self.from_logits,
                 "label_smoothing": self.label_smoothing,
                 "axis": self.axis,
-                "alpha": self.alpha,
+                "alpha": alpha,
                 "gamma": self.gamma,
             }
         )
@@ -1352,9 +1355,12 @@ class SparseCategoricalFocalCrossentropy(LossFunctionWrapper):
 
     def get_config(self):
         config = Loss.get_config(self)
+        alpha = self.alpha
+        if hasattr(alpha, "shape"):
+            alpha = backend.ops.convert_to_numpy(alpha).tolist()
         config.update(
             {
-                "alpha": self.alpha,
+                "alpha": alpha,
                 "gamma": self.gamma,
                 "from_logits": self.from_logits,
                 "ignore_class": self.ignore_class,

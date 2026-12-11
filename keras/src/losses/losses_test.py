@@ -2000,6 +2000,14 @@ class CategoricalFocalCrossentropyTest(testing.TestCase):
             losses.CategoricalFocalCrossentropy(name="cfce")
         )
 
+    def test_config_with_array_alpha(self):
+        alpha = [0.25, 0.5, 0.75]
+        for array in (np.array(alpha), ops.array(alpha)):
+            loss_obj = losses.CategoricalFocalCrossentropy(alpha=array)
+            config = losses_module.serialize(loss_obj)
+            restored = losses_module.deserialize(config)
+            self.assertEqual(restored.alpha, alpha)
+
     def test_all_correct_unweighted(self):
         y_true = np.array([[1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype="int64")
         y_pred = np.array(
@@ -2188,6 +2196,14 @@ class SparseCategoricalFocalCrossentropyTest(testing.TestCase):
         self.assertEqual(config["ignore_class"], 255)
         self.assertEqual(config["axis"], 1)
         self.run_class_serialization_test(loss_obj)
+
+    def test_config_with_array_alpha(self):
+        alpha = [0.25, 0.5, 0.75]
+        for array in (np.array(alpha), ops.array(alpha)):
+            loss_obj = losses.SparseCategoricalFocalCrossentropy(alpha=array)
+            config = losses_module.serialize(loss_obj)
+            restored = losses_module.deserialize(config)
+            self.assertEqual(restored.alpha, alpha)
 
     @parameterized.named_parameters(
         ("probabilities_scalar_alpha", False, 0.25),
