@@ -2192,7 +2192,23 @@ def median(x, axis=None, keepdims=False):
 
 
 def meshgrid(*x, indexing="xy"):
-    return tf.meshgrid(*x, indexing=indexing)
+    x = [convert_to_tensor(xi) for xi in x]
+    if len(set(xi.dtype for xi in x)) <= 1:
+        return tf.meshgrid(*x, indexing=indexing)
+    # `tf.meshgrid` multiplies every input by ones of the first input's
+    # dtype, which raises or casts when the dtypes differ. Broadcast each
+    # input onto its own axis instead, so that each output keeps its dtype.
+    shape = [tf.size(xi) for xi in x]
+    axes = list(range(len(x)))
+    if indexing == "xy":
+        shape[0], shape[1] = shape[1], shape[0]
+        axes[0], axes[1] = axes[1], axes[0]
+    outputs = []
+    for xi, axis in zip(x, axes):
+        xi_shape = [1] * len(x)
+        xi_shape[axis] = -1
+        outputs.append(tf.broadcast_to(tf.reshape(xi, xi_shape), shape))
+    return outputs
 
 
 def min(x, axis=None, keepdims=False, initial=None):

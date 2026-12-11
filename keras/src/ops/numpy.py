@@ -5565,7 +5565,7 @@ class Meshgrid(Operation):
         self.indexing = indexing
 
     def call(self, *x):
-        return backend.ops.numpy.meshgrid(*x, indexing=self.indexing)
+        return _meshgrid(*x, indexing=self.indexing)
 
     def compute_output_spec(self, *x):
         output_shape = []
@@ -5578,14 +5578,12 @@ class Meshgrid(Operation):
                 else:
                     size = python_math.prod(xi.shape)
             output_shape.append(size)
-        if self.indexing == "ij":
-            return [KerasTensor(output_shape) for _ in range(len(x))]
-        tmp = output_shape[0]
-        output_shape[0] = output_shape[1]
-        output_shape[1] = tmp
+        if self.indexing == "xy" and len(x) > 1:
+            output_shape[0], output_shape[1] = output_shape[1], output_shape[0]
+        # Each output keeps the dtype of its own input, as in `np.meshgrid`.
         return [
             KerasTensor(output_shape, dtype=canonicalize_dtype(xi.dtype))
-            for _ in range(len(x))
+            for xi in x
         ]
 
 
@@ -5623,7 +5621,33 @@ def meshgrid(*x, indexing="xy"):
     """
     if any_symbolic_tensors(x):
         return Meshgrid(indexing=indexing).symbolic_call(*x)
-    return backend.ops.numpy.meshgrid(*x, indexing=indexing)
+    return _meshgrid(*x, indexing=indexing)
+
+
+def _meshgrid(*x, indexing="xy"):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "meshgrid"
+    ):
+        return backend.ops.numpy.meshgrid(*x, indexing=indexing)
+    # Each input is flattened, reshaped onto its own axis and broadcast to
+    # the grid shape, so that each output keeps the dtype of its input.
+    x = [
+        backend.ops.numpy.reshape(backend.ops.convert_to_tensor(xi), (-1,))
+        for xi in x
+    ]
+    shape = [backend.ops.shape(xi)[0] for xi in x]
+    axes = list(range(len(x)))
+    if indexing == "xy" and len(x) > 1:
+        # "xy" swaps the first two axes of the grid.
+        shape[0], shape[1] = shape[1], shape[0]
+        axes[0], axes[1] = axes[1], axes[0]
+    outputs = []
+    for xi, axis in zip(x, axes):
+        xi_shape = [1] * len(x)
+        xi_shape[axis] = -1
+        xi = backend.ops.numpy.reshape(xi, xi_shape)
+        outputs.append(backend.ops.numpy.broadcast_to(xi, shape))
+    return outputs
 
 
 class Min(Operation):
