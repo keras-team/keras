@@ -155,8 +155,8 @@ class ScheduleFreeAdamW(optimizer.Optimizer):
             backend.ops.numpy.sqrt(velocity / bias_correction_2), epsilon
         )
 
-        # Recover x_old from y_old and momentum_old
-        # x_old = (y_old - (1 - beta_1) * momentum_old) / beta_1
+        # Recover x_old from y_old and momentum (before update)
+        # x_old = (y_old - (1 - beta_1) * momentum) / beta_1
         y_old = variable
         x_old = backend.ops.numpy.divide(
             backend.ops.numpy.subtract(
