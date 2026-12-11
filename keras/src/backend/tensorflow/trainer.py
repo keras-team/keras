@@ -1,9 +1,11 @@
 import contextlib
 import functools
+import platform
 import warnings
 
 import tensorflow as tf
 from tensorflow.python.eager import context as tf_context
+from tensorflow.python.framework.config import is_op_determinism_enabled
 
 from keras.src import callbacks as callbacks_module
 from keras.src import metrics as metrics_module
@@ -49,6 +51,45 @@ class Trainer(base_trainer.BaseTrainer):
     @distribute_reduction_method.setter
     def distribute_reduction_method(self, value):
         self._distribute_reduction_method = value
+
+    def _validate_jit_compile(self, value):
+        value = super()._validate_jit_compile(value)
+        strategy = self.distribute_strategy
+        if (
+            value
+            and strategy.num_replicas_in_sync > 1
+            and not isinstance(strategy, tf.distribute.TPUStrategy)
+        ):
+            warnings.warn(
+                "`jit_compile=True` is not supported with a multi-replica "
+                "`tf.distribute` strategy. Proceeding with "
+                "`jit_compile=False`."
+            )
+            return False
+        return value
+
+    def _resolve_auto_jit_compile(self):
+        devices = tf.config.list_physical_devices()
+        if not list(filter(lambda x: x.device_type != "CPU", devices)):
+            # Disable XLA on CPU-only machines.
+            return False
+        if self._distribute_strategy or tf.distribute.has_strategy():
+            # Disable XLA with tf.distribute
+            return False
+        return super()._resolve_auto_jit_compile()
+
+    def _model_supports_jit(self):
+        # XLA not supported with TF on MacOS GPU
+        if (
+            platform.system() == "Darwin"
+            and "arm" in platform.processor().lower()
+            and tf.config.list_physical_devices("GPU")
+        ):
+            return False
+        # Not all ops are supported by XLA with determinism enabled.
+        if is_op_determinism_enabled():
+            return False
+        return super()._model_supports_jit()
 
     def train_step(self, data):
         x, y, sample_weight = data_adapter_utils.unpack_x_y_sample_weight(data)
