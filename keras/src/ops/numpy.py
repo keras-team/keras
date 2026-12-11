@@ -1729,8 +1729,19 @@ class BitwiseLeftShift(ElementwiseBinaryOperation):
         return self.call_fn(x, y)
 
 
+class LeftShift(BitwiseLeftShift):
+    """Kept for backward compatibility of saved models using `left_shift`."""
+
+    pass
+
+
 @keras_export(
-    ["keras.ops.bitwise_left_shift", "keras.ops.numpy.bitwise_left_shift"]
+    [
+        "keras.ops.bitwise_left_shift",
+        "keras.ops.left_shift",
+        "keras.ops.numpy.bitwise_left_shift",
+        "keras.ops.numpy.left_shift",
+    ]
 )
 def bitwise_left_shift(x, y):
     """Shift the bits of an integer to the left.
@@ -1738,6 +1749,8 @@ def bitwise_left_shift(x, y):
     Bits are shifted to the left by appending `y` 0s at the right of `x`.
     Since the internal representation of numbers is in binary format, this
     operation is equivalent to multiplying `x` by `2**y`.
+
+    `keras.ops.left_shift` is an alias for this function.
 
     Args:
         x: Input integer tensor.
@@ -1751,33 +1764,6 @@ def bitwise_left_shift(x, y):
     return backend.ops.numpy.bitwise_left_shift(x, y)
 
 
-class LeftShift(ElementwiseBinaryOperation):
-    call_fn = backend.ops.numpy.left_shift
-
-    def call(self, x, y):
-        return self.call_fn(x, y)
-
-
-@keras_export(["keras.ops.left_shift", "keras.ops.numpy.left_shift"])
-def left_shift(x, y):
-    """Shift the bits of an integer to the left.
-
-    Bits are shifted to the left by appending `y` 0s at the right of `x`.
-    Since the internal representation of numbers is in binary format, this
-    operation is equivalent to multiplying `x` by `2**y`.
-
-    Args:
-        x: Input integer tensor.
-        y: Input integer tensor.
-
-    Returns:
-        Result tensor.
-    """
-    if any_symbolic_tensors((x, y)):
-        return LeftShift().symbolic_call(x, y)
-    return backend.ops.numpy.left_shift(x, y)
-
-
 class BitwiseRightShift(ElementwiseBinaryOperation):
     call_fn = backend.ops.numpy.bitwise_right_shift
 
@@ -1785,8 +1771,19 @@ class BitwiseRightShift(ElementwiseBinaryOperation):
         return self.call_fn(x, y)
 
 
+class RightShift(BitwiseRightShift):
+    """Kept for backward compatibility of saved models using `right_shift`."""
+
+    pass
+
+
 @keras_export(
-    ["keras.ops.bitwise_right_shift", "keras.ops.numpy.bitwise_right_shift"]
+    [
+        "keras.ops.bitwise_right_shift",
+        "keras.ops.right_shift",
+        "keras.ops.numpy.bitwise_right_shift",
+        "keras.ops.numpy.right_shift",
+    ]
 )
 def bitwise_right_shift(x, y):
     """Shift the bits of an integer to the right.
@@ -1794,6 +1791,8 @@ def bitwise_right_shift(x, y):
     Bits are shifted to the right `y`. Because the internal representation of
     numbers is in binary format, this operation is equivalent to dividing `x` by
     `2**y`.
+
+    `keras.ops.right_shift` is an alias for this function.
 
     Args:
         x: Input integer tensor.
@@ -1805,33 +1804,6 @@ def bitwise_right_shift(x, y):
     if any_symbolic_tensors((x, y)):
         return BitwiseRightShift().symbolic_call(x, y)
     return backend.ops.numpy.bitwise_right_shift(x, y)
-
-
-class RightShift(ElementwiseBinaryOperation):
-    call_fn = backend.ops.numpy.right_shift
-
-    def call(self, x, y):
-        return self.call_fn(x, y)
-
-
-@keras_export(["keras.ops.right_shift", "keras.ops.numpy.right_shift"])
-def right_shift(x, y):
-    """Shift the bits of an integer to the right.
-
-    Bits are shifted to the right `y`. Because the internal representation of
-    numbers is in binary format, this operation is equivalent to dividing `x` by
-    `2**y`.
-
-    Args:
-        x: Input integer tensor.
-        y: Input integer tensor.
-
-    Returns:
-        Result tensor.
-    """
-    if any_symbolic_tensors((x, y)):
-        return RightShift().symbolic_call(x, y)
-    return backend.ops.numpy.right_shift(x, y)
 
 
 @keras_export(["keras.ops.blackman", "keras.ops.numpy.blackman"])
@@ -5103,8 +5075,39 @@ def logaddexp(x1, x2):
     return backend.ops.numpy.logaddexp(x1, x2)
 
 
+def _logaddexp2(x1, x2):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "logaddexp2"
+    ):
+        return backend.ops.numpy.logaddexp2(x1, x2)
+    x1 = backend.ops.convert_to_tensor(x1)
+    x2 = backend.ops.convert_to_tensor(x2)
+    dtype = dtypes.promote_to_float_dtype(
+        dtypes.result_type(x1.dtype, x2.dtype)
+    )
+    x1 = backend.ops.cast(x1, dtype)
+    x2 = backend.ops.cast(x2, dtype)
+    x1_is_max = backend.ops.numpy.greater_equal(x1, x2)
+    amax = backend.ops.numpy.where(x1_is_max, x1, x2)
+    amin = backend.ops.numpy.where(x1_is_max, x2, x1)
+    delta = backend.ops.numpy.subtract(amin, amax)
+    delta_is_nan = backend.ops.numpy.isnan(delta)
+    delta = backend.ops.numpy.where(delta_is_nan, 0, delta)
+    return backend.ops.numpy.where(
+        delta_is_nan,
+        backend.ops.numpy.add(x1, x2),
+        backend.ops.numpy.add(
+            amax,
+            backend.ops.numpy.divide(
+                backend.ops.numpy.log1p(_exp2(delta)),
+                backend.ops.numpy.log(backend.ops.cast(2.0, dtype)),
+            ),
+        ),
+    )
+
+
 class Logaddexp2(ElementwiseBinaryOperation):
-    call_fn = backend.ops.numpy.logaddexp2
+    call_fn = _logaddexp2
     promote_to_float = True
 
 
@@ -5130,7 +5133,7 @@ def logaddexp2(x1, x2):
     """
     if any_symbolic_tensors((x1, x2)):
         return Logaddexp2().symbolic_call(x1, x2)
-    return backend.ops.numpy.logaddexp2(x1, x2)
+    return _logaddexp2(x1, x2)
 
 
 class LogicalAnd(ElementwiseBinaryOperation):
@@ -7370,7 +7373,7 @@ class Percentile(Operation):
         self.keepdims = keepdims
 
     def call(self, x, q):
-        return backend.ops.numpy.percentile(
+        return _percentile(
             x, q, axis=self.axis, method=self.method, keepdims=self.keepdims
         )
 
@@ -7436,7 +7439,18 @@ def percentile(x, q, axis=None, method="linear", keepdims=False):
             axis=axis, method=method, keepdims=keepdims
         ).symbolic_call(x, q)
 
-    return backend.ops.numpy.percentile(
+    return _percentile(x, q, axis=axis, method=method, keepdims=keepdims)
+
+
+def _percentile(x, q, axis=None, method="linear", keepdims=False):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "percentile"
+    ):
+        return backend.ops.numpy.percentile(
+            x, q, axis=axis, method=method, keepdims=keepdims
+        )
+    q = backend.ops.numpy.divide(q, 100.0)
+    return backend.ops.numpy.quantile(
         x, q, axis=axis, method=method, keepdims=keepdims
     )
 

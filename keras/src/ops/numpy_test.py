@@ -218,15 +218,6 @@ class NumpyTwoInputOpsDynamicShapeTest(testing.TestCase):
         self.assertEqual(knp.bitwise_left_shift(1, x).shape, (None, 3))
         self.assertEqual(knp.bitwise_left_shift(False, x).shape, (None, 3))
 
-    def test_left_shift(self):
-        x = KerasTensor((None, 3))
-        y = KerasTensor((None, 3))
-        self.assertEqual(knp.left_shift(x, y).shape, (None, 3))
-        self.assertEqual(knp.left_shift(x, 1).shape, (None, 3))
-        self.assertEqual(knp.left_shift(x, False).shape, (None, 3))
-        self.assertEqual(knp.left_shift(1, x).shape, (None, 3))
-        self.assertEqual(knp.left_shift(False, x).shape, (None, 3))
-
     def test_bitwise_right_shift(self):
         x = KerasTensor((None, 3))
         y = KerasTensor((None, 3))
@@ -235,15 +226,6 @@ class NumpyTwoInputOpsDynamicShapeTest(testing.TestCase):
         self.assertEqual(knp.bitwise_right_shift(x, False).shape, (None, 3))
         self.assertEqual(knp.bitwise_right_shift(1, x).shape, (None, 3))
         self.assertEqual(knp.bitwise_right_shift(False, x).shape, (None, 3))
-
-    def test_right_shift(self):
-        x = KerasTensor((None, 3))
-        y = KerasTensor((None, 3))
-        self.assertEqual(knp.right_shift(x, y).shape, (None, 3))
-        self.assertEqual(knp.right_shift(x, 1).shape, (None, 3))
-        self.assertEqual(knp.right_shift(x, False).shape, (None, 3))
-        self.assertEqual(knp.right_shift(1, x).shape, (None, 3))
-        self.assertEqual(knp.right_shift(False, x).shape, (None, 3))
 
     def test_cross(self):
         x1 = KerasTensor((2, 3, 3))
@@ -870,15 +852,6 @@ class NumpyTwoInputOpsStaticShapeTest(testing.TestCase):
         self.assertEqual(knp.bitwise_left_shift(1, x).shape, (2, 3))
         self.assertEqual(knp.bitwise_left_shift(False, x).shape, (2, 3))
 
-    def test_left_shift(self):
-        x = KerasTensor((2, 3))
-        y = KerasTensor((2, 3))
-        self.assertEqual(knp.left_shift(x, y).shape, (2, 3))
-        self.assertEqual(knp.left_shift(x, 1).shape, (2, 3))
-        self.assertEqual(knp.left_shift(x, False).shape, (2, 3))
-        self.assertEqual(knp.left_shift(1, x).shape, (2, 3))
-        self.assertEqual(knp.left_shift(False, x).shape, (2, 3))
-
     def test_bitwise_right_shift(self):
         x = KerasTensor((2, 3))
         y = KerasTensor((2, 3))
@@ -887,15 +860,6 @@ class NumpyTwoInputOpsStaticShapeTest(testing.TestCase):
         self.assertEqual(knp.bitwise_right_shift(x, False).shape, (2, 3))
         self.assertEqual(knp.bitwise_right_shift(1, x).shape, (2, 3))
         self.assertEqual(knp.bitwise_right_shift(False, x).shape, (2, 3))
-
-    def test_right_shift(self):
-        x = KerasTensor((2, 3))
-        y = KerasTensor((2, 3))
-        self.assertEqual(knp.right_shift(x, y).shape, (2, 3))
-        self.assertEqual(knp.right_shift(x, 1).shape, (2, 3))
-        self.assertEqual(knp.right_shift(x, False).shape, (2, 3))
-        self.assertEqual(knp.right_shift(1, x).shape, (2, 3))
-        self.assertEqual(knp.right_shift(False, x).shape, (2, 3))
 
     def test_cross(self):
         x1 = KerasTensor((2, 3, 3))
@@ -3781,11 +3745,14 @@ class NumpyTwoInputOpsCorrectnessTest(testing.TestCase):
         g_xb1 = ops.grad(f_mixed, argnums=0)(xb1, xb2)
         self.assertTrue(np.isfinite(ops.convert_to_numpy(g_xb1)[0]))
 
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
     @pytest.mark.skipif(
         not backend.SUPPORTS_GRADIENT,
         reason="Backend does not support gradients.",
     )
-    def test_logaddexp2_gradients(self):
+    def test_logaddexp2_gradients(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         # Equal inputs should produce 0.5 partial derivatives
         expected_x1_grad = np.array([0.5, 0.5, 0.5], dtype="float32")
         expected_x2_grad = np.array([0.5, 0.5, 0.5], dtype="float32")
@@ -3943,21 +3910,7 @@ class NumpyTwoInputOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(
             knp.BitwiseLeftShift()(False, y), np.left_shift(False, y)
         )
-
-    def test_left_shift(self):
-        x = np.array([50, 60, 70])
-        y = np.array([1, 2, 3])
-        self.assertAllClose(knp.left_shift(x, y), np.left_shift(x, y))
         self.assertAllClose(knp.LeftShift()(x, y), np.left_shift(x, y))
-
-        self.assertAllClose(knp.left_shift(x, 1), np.left_shift(x, 1))
-        self.assertAllClose(knp.LeftShift()(x, 1), np.left_shift(x, 1))
-        self.assertAllClose(knp.left_shift(x, False), np.left_shift(x, False))
-        self.assertAllClose(knp.LeftShift()(x, False), np.left_shift(x, False))
-        self.assertAllClose(knp.left_shift(1, y), np.left_shift(1, y))
-        self.assertAllClose(knp.LeftShift()(1, y), np.left_shift(1, y))
-        self.assertAllClose(knp.left_shift(False, y), np.left_shift(False, y))
-        self.assertAllClose(knp.LeftShift()(False, y), np.left_shift(False, y))
 
     def test_bitwise_right_shift(self):
         x = np.array([5, 6, 7])
@@ -3981,25 +3934,7 @@ class NumpyTwoInputOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(
             knp.BitwiseRightShift()(False, x), np.right_shift(False, x)
         )
-
-    def test_right_shift(self):
-        x = np.array([5, 6, 7])
-        y = np.array([1, 2, 3])
-        self.assertAllClose(knp.right_shift(x, y), np.right_shift(x, y))
         self.assertAllClose(knp.RightShift()(x, y), np.right_shift(x, y))
-
-        self.assertAllClose(knp.right_shift(x, 1), np.right_shift(x, 1))
-        self.assertAllClose(knp.RightShift()(x, 1), np.right_shift(x, 1))
-        self.assertAllClose(knp.right_shift(x, False), np.right_shift(x, False))
-        self.assertAllClose(
-            knp.RightShift()(x, False), np.right_shift(x, False)
-        )
-        self.assertAllClose(knp.right_shift(1, x), np.right_shift(1, x))
-        self.assertAllClose(knp.RightShift()(1, x), np.right_shift(1, x))
-        self.assertAllClose(knp.right_shift(False, x), np.right_shift(False, x))
-        self.assertAllClose(
-            knp.RightShift()(False, x), np.right_shift(False, x)
-        )
 
     def test_cross(self):
         def cross_3d_2d(a, b):
@@ -5077,27 +5012,10 @@ class NumpyTwoInputOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(knp.outer(x, y), np.outer(x, y))
         self.assertAllClose(knp.Outer()(x, y), np.outer(x, y))
 
-    @parameterized.named_parameters(
-        named_product(
-            shapes=[
-                ((2, 3), (3, 4)),
-                ((2, 3), (4,)),
-                ((3,), (2, 2)),
-                ((2, 3, 2), (2, 2, 2)),
-                ((2, 1, 3), (1, 2, 2, 2)),
-                ((2, 2, 2, 2), (2, 1, 3, 2)),
-                ((2, 3, 2, 2), (2, 2)),
-                ((4,), (2, 3, 2, 2)),
-            ]
-        )
-    )
-    def test_kron(self, shapes):
-        x = np.random.rand(*shapes[0]).astype("float32")
-        y = np.random.rand(*shapes[1]).astype("float32")
-        self.assertAllClose(knp.kron(x, y), np.kron(x, y))
-        self.assertAllClose(knp.Kron()(x, y), np.kron(x, y))
-
-    def test_percentile(self):
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_percentile(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = np.arange(24).reshape([2, 3, 4]).astype("float32")
 
         # q as scalar
@@ -5149,11 +5067,14 @@ class NumpyTwoInputOpsCorrectnessTest(testing.TestCase):
             np.percentile(x, q),
         )
 
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
     @pytest.mark.skipif(
         config.backend() != "tensorflow",
         reason="Only test tensorflow backend",
     )
-    def test_percentile_in_tf_function(self):
+    def test_percentile_in_tf_function(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         import tensorflow as tf
 
         x = knp.array([[1, 2, 3], [4, 5, 6]])
@@ -6754,7 +6675,10 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
             knp.logaddexp(x_inf, y_inf), np.logaddexp(x_inf, y_inf)
         )
 
-    def test_logaddexp2(self):
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_logaddexp2(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = np.array([[1, 2, 3], [3, 2, 1]])
         y = np.array([[1, 2, 3], [3, 2, 1]])
         self.assertAllClose(knp.logaddexp2(x, y), np.logaddexp2(x, y))
@@ -11595,11 +11519,16 @@ class NumpyDtypeTest(testing.TestCase):
         )
 
     @parameterized.named_parameters(
-        named_product(dtypes=itertools.combinations(BINARY_DTYPES, 2))
+        named_product(
+            BACKEND_AGNOSTIC_OPS,
+            dtypes=itertools.combinations(BINARY_DTYPES, 2),
+        )
     )
-    def test_logaddexp2(self, dtypes):
+    def test_logaddexp2(self, backend_agnostic_ops, dtypes):
         import jax.numpy as jnp
 
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         dtype1, dtype2 = dtypes
         x1 = knp.ones((3, 3), dtype=dtype1)
         x2 = knp.ones((3, 3), dtype=dtype2)
@@ -12514,9 +12443,14 @@ class NumpyDtypeTest(testing.TestCase):
                 expected_dtype,
             )
 
-    @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
-    def test_percentile(self, dtype):
+    @parameterized.named_parameters(
+        named_product(BACKEND_AGNOSTIC_OPS, dtype=ALL_DTYPES)
+    )
+    def test_percentile(self, backend_agnostic_ops, dtype):
         import jax.numpy as jnp
+
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
 
         x = knp.ones((3,), dtype=dtype)
         x_jax = jnp.ones((3,), dtype=dtype)
@@ -14044,3 +13978,23 @@ class KronTest(BinaryOpTest):
 
     def test_input_dtypes_bool_bool(self):
         self.skipTest("`jnp.kron` does not support bool inputs.")
+
+    @parameterized.named_parameters(
+        named_product(
+            shapes=[
+                ((2, 3), (3, 4)),
+                ((2, 3), (4,)),
+                ((3,), (2, 2)),
+                ((2, 3, 2), (2, 2, 2)),
+                ((2, 1, 3), (1, 2, 2, 2)),
+                ((2, 2, 2, 2), (2, 1, 3, 2)),
+                ((2, 3, 2, 2), (2, 2)),
+                ((4,), (2, 3, 2, 2)),
+            ]
+        )
+    )
+    def test_kron_shapes(self, shapes):
+        x = np.random.rand(*shapes[0]).astype("float32")
+        y = np.random.rand(*shapes[1]).astype("float32")
+        self.assertAllClose(knp.kron(x, y), np.kron(x, y))
+        self.assertAllClose(knp.Kron()(x, y), np.kron(x, y))

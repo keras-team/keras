@@ -32,9 +32,11 @@ from keras.src.ops.numpy import bincount as bincount
 from keras.src.ops.numpy import bitwise_and as bitwise_and
 from keras.src.ops.numpy import bitwise_invert as bitwise_invert
 from keras.src.ops.numpy import bitwise_left_shift as bitwise_left_shift
+from keras.src.ops.numpy import bitwise_left_shift as left_shift
 from keras.src.ops.numpy import bitwise_not as bitwise_not
 from keras.src.ops.numpy import bitwise_or as bitwise_or
 from keras.src.ops.numpy import bitwise_right_shift as bitwise_right_shift
+from keras.src.ops.numpy import bitwise_right_shift as right_shift
 from keras.src.ops.numpy import bitwise_xor as bitwise_xor
 from keras.src.ops.numpy import blackman as blackman
 from keras.src.ops.numpy import broadcast_to as broadcast_to
@@ -116,7 +118,6 @@ from keras.src.ops.numpy import kaiser as kaiser
 from keras.src.ops.numpy import kron as kron
 from keras.src.ops.numpy import lcm as lcm
 from keras.src.ops.numpy import ldexp as ldexp
-from keras.src.ops.numpy import left_shift as left_shift
 from keras.src.ops.numpy import less as less
 from keras.src.ops.numpy import less_equal as less_equal
 from keras.src.ops.numpy import linspace as linspace
@@ -179,7 +180,6 @@ from keras.src.ops.numpy import real as real
 from keras.src.ops.numpy import reciprocal as reciprocal
 from keras.src.ops.numpy import repeat as repeat
 from keras.src.ops.numpy import reshape as reshape
-from keras.src.ops.numpy import right_shift as right_shift
 from keras.src.ops.numpy import roll as roll
 from keras.src.ops.numpy import rot90 as rot90
 from keras.src.ops.numpy import round as round
