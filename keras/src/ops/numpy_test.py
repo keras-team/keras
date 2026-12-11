@@ -39,13 +39,19 @@ BACKEND_AGNOSTIC_OPS = [
 
 
 class NumPyTestRot90(testing.TestCase):
-    def test_basic_rotation(self):
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_basic_rotation(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         array = np.array([[1, 2, 3], [4, 5, 6]])
         rotated = knp.rot90(array)
         expected = np.rot90(array)
         self.assertAllClose(rotated, expected)
 
-    def test_non_square_rotation(self):
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_non_square_rotation(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         array = np.arange(6).reshape((2, 3))
         for k in range(4):
             rotated = knp.rot90(array, k=k)
@@ -53,12 +59,24 @@ class NumPyTestRot90(testing.TestCase):
             self.assertAllClose(rotated, expected)
 
     @parameterized.named_parameters(
-        ("3d_axes_1_2", (2, 2, 3), (1, 2)),
-        ("3d_axes_0_2", (2, 2, 3), (0, 2)),
-        ("4d_axes_2_3", (2, 3, 2, 5), (2, 3)),
-        ("4d_axes_1_3", (2, 3, 4, 5), (1, 3)),
+        named_product(
+            BACKEND_AGNOSTIC_OPS,
+            [
+                {"testcase_name": name, "shape": shape, "axes": axes}
+                for name, shape, axes in [
+                    ("3d_axes_1_2", (2, 2, 3), (1, 2)),
+                    ("3d_axes_0_2", (2, 2, 3), (0, 2)),
+                    ("4d_axes_2_3", (2, 3, 2, 5), (2, 3)),
+                    ("4d_axes_1_3", (2, 3, 4, 5), (1, 3)),
+                ]
+            ],
+        )
     )
-    def test_batched_non_square_rotation(self, shape, axes):
+    def test_batched_non_square_rotation(
+        self, backend_agnostic_ops, shape, axes
+    ):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         # Before #23435, the TensorFlow backend reshaped the plane after each
         # 90-degree rotation, which reordered elements within each plane for
         # `k % 4 == 2` (rank-2 inputs were affected the same way, since no
@@ -75,54 +93,106 @@ class NumPyTestRot90(testing.TestCase):
             )
 
     @parameterized.named_parameters(
-        ("k_0", 0, [[1, 2], [3, 4]]),
-        ("k_1", 1, [[2, 4], [1, 3]]),
-        ("k_2", 2, [[4, 3], [2, 1]]),
-        ("k_neg1", -1, [[3, 1], [4, 2]]),
-        ("k_5", 5, [[2, 4], [1, 3]]),  # k=5 ≡ k=1 (mod 4)
-        ("k_6", 6, [[4, 3], [2, 1]]),  # k=6 ≡ k=2 (mod 4)
+        named_product(
+            BACKEND_AGNOSTIC_OPS,
+            [
+                {"testcase_name": name, "k": k, "expected": expected}
+                for name, k, expected in [
+                    ("k_0", 0, [[1, 2], [3, 4]]),
+                    ("k_1", 1, [[2, 4], [1, 3]]),
+                    ("k_2", 2, [[4, 3], [2, 1]]),
+                    ("k_neg1", -1, [[3, 1], [4, 2]]),
+                    ("k_5", 5, [[2, 4], [1, 3]]),  # k=5 ≡ k=1 (mod 4)
+                    ("k_6", 6, [[4, 3], [2, 1]]),  # k=6 ≡ k=2 (mod 4)
+                ]
+            ],
+        )
     )
-    def test_k_parameter_variations(self, k, expected):
+    def test_k_parameter_variations(self, backend_agnostic_ops, k, expected):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         array = np.array([[1, 2], [3, 4]])
         rotated = knp.rot90(array, k=k)
         expected = np.array(expected)
         self.assertAllClose(rotated, expected)
 
     @parameterized.named_parameters(
-        ("axes_0_1", (0, 1)), ("axes_1_2", (1, 2)), ("axes_0_2", (0, 2))
+        named_product(
+            BACKEND_AGNOSTIC_OPS,
+            [
+                {"testcase_name": name, "axes": axes}
+                for name, axes in [
+                    ("axes_0_1", (0, 1)),
+                    ("axes_1_2", (1, 2)),
+                    ("axes_0_2", (0, 2)),
+                ]
+            ],
+        )
     )
-    def test_3d_operations(self, axes):
+    def test_3d_operations(self, backend_agnostic_ops, axes):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         array_3d = np.arange(12).reshape(3, 2, 2)
         rotated = knp.rot90(array_3d, axes=axes)
         expected = np.rot90(array_3d, axes=axes)
         self.assertAllClose(rotated, expected)
 
     @parameterized.named_parameters(
-        ("single_image", np.random.random((4, 4, 3))),
-        ("batch_images", np.random.random((2, 4, 4, 3))),
+        named_product(
+            BACKEND_AGNOSTIC_OPS,
+            [
+                {"testcase_name": name, "array": array}
+                for name, array in [
+                    ("single_image", np.random.random((4, 4, 3))),
+                    ("batch_images", np.random.random((2, 4, 4, 3))),
+                ]
+            ],
+        )
     )
-    def test_image_processing(self, array):
+    def test_image_processing(self, backend_agnostic_ops, array):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         np.random.seed(0)
         rotated = knp.rot90(array, axes=(0, 1))
         expected = np.rot90(array, axes=(0, 1))
         self.assertAllClose(rotated, expected)
 
     @parameterized.named_parameters(
-        ("single_row", [[1, 2, 3]]),
-        ("single_column", [[1], [2], [3]]),
-        ("negative_values", [[-1, 0], [1, -2]]),
+        named_product(
+            BACKEND_AGNOSTIC_OPS,
+            [
+                {"testcase_name": name, "array": array}
+                for name, array in [
+                    ("single_row", [[1, 2, 3]]),
+                    ("single_column", [[1], [2], [3]]),
+                    ("negative_values", [[-1, 0], [1, -2]]),
+                ]
+            ],
+        )
     )
-    def test_edge_conditions(self, array):
+    def test_edge_conditions(self, backend_agnostic_ops, array):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         numpy_array = np.array(array)
         rotated = knp.rot90(numpy_array)
         expected = np.rot90(numpy_array)
         self.assertAllClose(rotated, expected)
 
     @parameterized.named_parameters(
-        ("1D_array", np.array([1, 2, 3]), None),
-        ("duplicate_axes", np.array([[1, 2], [3, 4]]), (0, 0)),
+        named_product(
+            BACKEND_AGNOSTIC_OPS,
+            [
+                {"testcase_name": name, "array": array, "axes": axes}
+                for name, array, axes in [
+                    ("1D_array", np.array([1, 2, 3]), None),
+                    ("duplicate_axes", np.array([[1, 2], [3, 4]]), (0, 0)),
+                ]
+            ],
+        )
     )
-    def test_error_conditions(self, array, axes):
+    def test_error_conditions(self, backend_agnostic_ops, array, axes):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         if axes is None:
             with self.assertRaises(ValueError):
                 knp.rot90(array)
