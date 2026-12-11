@@ -10027,7 +10027,7 @@ def _correlate(x1, x2, mode="valid"):
 
 class Select(Operation):
     def call(self, condlist, choicelist, default=0):
-        return backend.ops.numpy.select(condlist, choicelist, default)
+        return _select(condlist, choicelist, default)
 
     def compute_output_spec(self, condlist, choicelist, default=0):
         # `select` broadcasts every array in `condlist` and `choicelist` (and
@@ -10100,7 +10100,30 @@ def select(condlist, choicelist, default=0):
         )
     if any_symbolic_tensors(condlist + choicelist + [default]):
         return Select().symbolic_call(condlist, choicelist, default)
-    return backend.ops.numpy.select(condlist, choicelist, default)
+    return _select(condlist, choicelist, default)
+
+
+def _select(condlist, choicelist, default=0):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "select"
+    ):
+        return backend.ops.numpy.select(condlist, choicelist, default)
+    choicelist = [
+        x if isinstance(x, (int, float)) else backend.ops.convert_to_tensor(x)
+        for x in choicelist
+    ]
+    if not isinstance(default, (int, float)):
+        default = backend.ops.convert_to_tensor(default)
+    dtype = dtypes.result_type(
+        *[getattr(x, "dtype", type(x)) for x in choicelist],
+        getattr(default, "dtype", type(default)),
+    )
+    output = backend.ops.cast(default, dtype)
+    for condition, x in reversed(list(zip(condlist, choicelist))):
+        output = backend.ops.numpy.where(
+            condition, backend.ops.cast(x, dtype), output
+        )
+    return output
 
 
 class Slogdet(Operation):
