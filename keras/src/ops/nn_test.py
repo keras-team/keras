@@ -4397,10 +4397,6 @@ class NNOpsBehaviorTest(testing.TestCase):
             knn.space_to_depth(x, block_size=-1)
 
 
-@pytest.mark.skipif(
-    config.backend() == "numpy",
-    reason="Key/Value broadcasting is not supported on the numpy backend.",
-)
 class DotProductAttentionGQATest(testing.TestCase):
     def test_gqa_broadcasting(self):
         batch_size = 2
@@ -4425,6 +4421,41 @@ class DotProductAttentionGQATest(testing.TestCase):
         self.assertEqual(
             output.shape, (batch_size, q_len, num_q_heads, head_dim)
         )
+
+    @parameterized.named_parameters(
+        named_product(is_causal=[False, True], use_bias=[False, True])
+    )
+    def test_gqa_matches_repeated_key_value_heads(self, is_causal, use_bias):
+        rng = np.random.RandomState(0)
+        query = rng.rand(2, 5, 6, 4).astype("float32")
+        key = rng.rand(2, 5, 2, 4).astype("float32")
+        value = rng.rand(2, 5, 2, 4).astype("float32")
+        bias = rng.rand(1, 6, 5, 5).astype("float32") if use_bias else None
+
+        output = knn.dot_product_attention(
+            query, key, value, bias=bias, is_causal=is_causal, scale=0.3
+        )
+        expected = knn.dot_product_attention(
+            query,
+            np.repeat(key, 3, axis=2),
+            np.repeat(value, 3, axis=2),
+            bias=bias,
+            is_causal=is_causal,
+            scale=0.3,
+        )
+        self.assertAllClose(output, expected, atol=1e-5, rtol=1e-5)
+
+    def test_gqa_invalid_head_count(self):
+        query = np.ones((1, 3, 5, 4), "float32")
+        key = np.ones((1, 3, 2, 4), "float32")
+        if backend.backend() == "numpy":
+            with self.assertRaisesRegex(
+                ValueError, "multiple of the number of key/value heads"
+            ):
+                knn.dot_product_attention(query, key, key)
+        else:
+            with self.assertRaises(Exception):
+                knn.dot_product_attention(query, key, key)
 
 
 @pytest.mark.no_pytest_xdist
