@@ -1,5 +1,7 @@
 """Utilities for distribution strategy with JAX backend."""
 
+import math
+
 import jax
 import numpy as np
 
@@ -104,7 +106,34 @@ def distribute_data_input(per_process_batch, layout, batch_dim_name):
     if isinstance(layout, TensorLayout):
         layout = layout.backend_layout
 
+    layout = _replicate_if_indivisible(layout, per_process_batch)
     return jax.make_array_from_process_local_data(layout, per_process_batch)
+
+
+def _replicate_if_indivisible(layout, batch):
+    """Falls back to a replicated layout for a batch that cannot be sharded.
+
+    A batch whose size is not a multiple of the number of devices it is sharded
+    over (e.g. the last partial batch of an epoch, or a short `predict` input)
+    cannot be split evenly. On a single process the batch is replicated across
+    the devices instead, which gives the same results as sharding it.
+    """
+    if jax.process_count() > 1 or not isinstance(
+        layout, jax.sharding.NamedSharding
+    ):
+        return layout
+    shape = np.shape(batch)
+    for dim, axes in enumerate(layout.spec):
+        if axes is None or dim >= len(shape):
+            continue
+        if not isinstance(axes, (tuple, list)):
+            axes = (axes,)
+        num_shards = math.prod(layout.mesh.shape[axis] for axis in axes)
+        if shape[dim] % num_shards != 0:
+            return jax.sharding.NamedSharding(
+                layout.mesh, jax.sharding.PartitionSpec()
+            )
+    return layout
 
 
 def initialize_rng():
