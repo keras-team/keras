@@ -34,7 +34,7 @@ class Rot90(Operation):
         self.axes = axes
 
     def call(self, array):
-        return backend.ops.numpy.rot90(array, k=self.k, axes=self.axes)
+        return _rot90(array, k=self.k, axes=self.axes)
 
     def compute_output_spec(self, array):
         array_shape = list(array.shape)
@@ -96,7 +96,40 @@ def rot90(array, k=1, axes=(0, 1)):
     """
     if any_symbolic_tensors((array,)):
         return Rot90(k=k, axes=axes).symbolic_call(array)
-    return backend.ops.numpy.rot90(array, k=k, axes=axes)
+    return _rot90(array, k=k, axes=axes)
+
+
+def _rot90(array, k=1, axes=(0, 1)):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "rot90"
+    ):
+        return backend.ops.numpy.rot90(array, k=k, axes=axes)
+    array = backend.ops.convert_to_tensor(array)
+    ndim = len(array.shape)
+    if ndim < 2:
+        raise ValueError(
+            "Input array must have at least 2 dimensions. "
+            f"Received: array.ndim={ndim}"
+        )
+    if len(axes) != 2:
+        raise ValueError(
+            f"Invalid axes: {axes}. Axes must be a tuple of "
+            "two different dimensions."
+        )
+    axis1 = canonicalize_axis(axes[0], ndim)
+    axis2 = canonicalize_axis(axes[1], ndim)
+    if axis1 == axis2:
+        raise ValueError(
+            f"Invalid axes: {axes}. Axes must be a tuple of "
+            "two different dimensions."
+        )
+    k = k % 4
+    if k == 0:
+        return array
+    if k == 2:
+        return backend.ops.numpy.flip(array, axis=(axis1, axis2))
+    array = backend.ops.numpy.flip(array, axis=axis2 if k == 1 else axis1)
+    return backend.ops.numpy.swapaxes(array, axis1, axis2)
 
 
 def shape_equal(shape1, shape2, axis=None, allow_none=True):
