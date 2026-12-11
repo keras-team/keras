@@ -80,3 +80,32 @@ class SolarizationTest(testing.TestCase):
         )
         outputs = layer(images)
         self.assertNotAllClose(outputs[0], outputs[1])
+
+    def test_addition_factor_lower_bound_is_scaled(self):
+        # (0.5, 0.5) always adds 0.5 * 255 = 127.5. A threshold of
+        # 1.0 * 255 = 255 keeps the result from being solarized.
+        solarization = layers.Solarization(
+            addition_factor=(0.5, 0.5),
+            threshold_factor=(1.0, 1.0),
+            value_range=(0, 255),
+        )
+        self._test_input_output(
+            layer=solarization,
+            input_value=0,
+            expected_value=127.5,
+            dtype="uint8",
+        )
+
+    def test_threshold_factor_lower_bound_is_scaled(self):
+        # (0.5, 0.5) always gives a threshold of 0.5 * 255 = 127.5,
+        # so 120 is below it and isn't solarized.
+        solarization = layers.Solarization(
+            threshold_factor=(0.5, 0.5),
+            value_range=(0, 255),
+        )
+        self._test_input_output(
+            layer=solarization,
+            input_value=120,
+            expected_value=120,
+            dtype="uint8",
+        )
