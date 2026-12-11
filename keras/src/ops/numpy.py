@@ -7516,11 +7516,7 @@ class Ptp(Operation):
         self.keepdims = keepdims
 
     def call(self, x):
-        return backend.ops.numpy.ptp(
-            x,
-            axis=self.axis,
-            keepdims=self.keepdims,
-        )
+        return _ptp(x, axis=self.axis, keepdims=self.keepdims)
 
     def compute_output_spec(self, x):
         dtype = canonicalize_dtype(x.dtype)
@@ -7574,7 +7570,19 @@ def ptp(x, axis=None, keepdims=False):
     """
     if any_symbolic_tensors((x,)):
         return Ptp(axis=axis, keepdims=keepdims).symbolic_call(x)
-    return backend.ops.numpy.ptp(x, axis=axis, keepdims=keepdims)
+    return _ptp(x, axis=axis, keepdims=keepdims)
+
+
+def _ptp(x, axis=None, keepdims=False):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "ptp"
+    ):
+        return backend.ops.numpy.ptp(x, axis=axis, keepdims=keepdims)
+    x = backend.ops.convert_to_tensor(x)
+    return backend.ops.numpy.subtract(
+        backend.ops.numpy.max(x, axis=axis, keepdims=keepdims),
+        backend.ops.numpy.min(x, axis=axis, keepdims=keepdims),
+    )
 
 
 class Quantile(Operation):
