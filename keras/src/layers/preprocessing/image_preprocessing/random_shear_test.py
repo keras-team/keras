@@ -83,22 +83,22 @@ class RandomShearTest(testing.TestCase):
 
     @parameterized.named_parameters(
         (
-            "with_x_shift",
+            "with_x_shear",
             [[1.0, 0.0]],
-            [[[0.0, 1.0, 3.2, 3.0], [1.2, 4.0, 4.8, 6.0]]],
+            [[[0.0, 1.0, 3.5, 3.0], [0.5, 4.0, 4.5, 6.0]]],
         ),
         (
-            "with_y_shift",
+            "with_y_shear",
             [[0.0, 1.0]],
-            [[[2.0, 0.0, 4.0, 0.5], [6.0, 0.0, 8.0, 0.0]]],
+            [[[2.0, 0.0, 4.0, 1.5], [6.0, 0.0, 8.0, 0.5]]],
         ),
         (
-            "with_xy_shift",
-            [[1.0, 1.0]],
-            [[[0.0, 0.0, 3.2, 3.5], [1.2, 0.0, 4.8, 4.5]]],
+            "with_xy_shear",
+            [[0.25, 0.5]],
+            [[[1.5, 0.0, 61 / 14, 2.5], [73 / 14, 3 / 14, 8.0, 51 / 14]]],
         ),
     )
-    def test_random_shear_bounding_boxes(self, translation, expected_boxes):
+    def test_random_shear_bounding_boxes(self, shear_factors, expected_boxes):
         data_format = config.image_data_format()
         if data_format == "channels_last":
             image_shape = (10, 8, 3)
@@ -125,7 +125,7 @@ class RandomShearTest(testing.TestCase):
 
         transformation = {
             "shear_factor": backend_utils.convert_tf_tensor(
-                np.array(translation)
+                np.array(shear_factors)
             ),
             "input_shape": image_shape,
         }
@@ -139,23 +139,23 @@ class RandomShearTest(testing.TestCase):
 
     @parameterized.named_parameters(
         (
-            "with_x_shift",
+            "with_x_shear",
             [[1.0, 0.0]],
-            [[[0.0, 1.0, 3.2, 3.0], [1.2, 4.0, 4.8, 6.0]]],
+            [[[0.0, 1.0, 3.5, 3.0], [0.5, 4.0, 4.5, 6.0]]],
         ),
         (
-            "with_y_shift",
+            "with_y_shear",
             [[0.0, 1.0]],
-            [[[2.0, 0.0, 4.0, 0.5], [6.0, 0.0, 8.0, 0.0]]],
+            [[[2.0, 0.0, 4.0, 1.5], [6.0, 0.0, 8.0, 0.5]]],
         ),
         (
-            "with_xy_shift",
-            [[1.0, 1.0]],
-            [[[0.0, 0.0, 3.2, 3.5], [1.2, 0.0, 4.8, 4.5]]],
+            "with_xy_shear",
+            [[0.25, 0.5]],
+            [[[1.5, 0.0, 61 / 14, 2.5], [73 / 14, 3 / 14, 8.0, 51 / 14]]],
         ),
     )
     def test_random_shear_tf_data_bounding_boxes(
-        self, translation, expected_boxes
+        self, shear_factors, expected_boxes
     ):
         data_format = config.image_data_format()
         if data_format == "channels_last":
@@ -187,7 +187,7 @@ class RandomShearTest(testing.TestCase):
         )
 
         transformation = {
-            "shear_factor": np.array(translation),
+            "shear_factor": np.array(shear_factors),
             "input_shape": image_shape,
         }
 
@@ -202,3 +202,21 @@ class RandomShearTest(testing.TestCase):
         output = next(iter(ds))
         expected_boxes = np.array(expected_boxes)
         self.assertAllClose(output["boxes"], expected_boxes)
+
+    def test_singular_shear_invalidates_bounding_box(self):
+        layer = layers.RandomShear(
+            x_factor=(1.0, 1.0),
+            y_factor=(1.0, 1.0),
+            data_format="channels_last",
+            bounding_box_format="xyxy",
+        )
+        output = layer(
+            {
+                "images": np.zeros((10, 8, 1), dtype="float32"),
+                "bounding_boxes": {
+                    "boxes": np.array([[2, 1, 4, 3]], dtype="float32"),
+                    "labels": np.array([1]),
+                },
+            }
+        )
+        self.assertAllClose(output["bounding_boxes"]["labels"], [-1])
