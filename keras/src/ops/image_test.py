@@ -2127,6 +2127,27 @@ class ImageOpsCorrectnessTest(testing.TestCase):
         ):
             kimage.resize(x, size=invalid_size)
 
+    def test_nearest_interpolation_rounds_half_up(self):
+        images = np.arange(1, 26, dtype="float32").reshape(1, 5, 5, 1)
+        for tx, expected in [
+            (0.5, [12, 13, 14, 15, 15]),
+            (-0.5, [11, 12, 13, 14, 15]),
+            (1.5, [13, 14, 15, 15, 15]),
+        ]:
+            transform = np.array([[1, 0, tx, 0, 1, 0, 0, 0]], "float32")
+            out = kimage.affine_transform(
+                images, transform, interpolation="nearest", fill_mode="nearest"
+            )
+            self.assertAllClose(out[0, 2, :, 0], expected)
+
+        coordinates = np.array(
+            [[2.0, 2.0, 2.0, 2.0], [0.5, 1.5, 2.5, 3.5]], "float32"
+        )
+        out = kimage.map_coordinates(
+            images[0, :, :, 0], coordinates, order=0, fill_mode="nearest"
+        )
+        self.assertAllClose(out, [12, 13, 14, 15])
+
     def test_affine_transform_does_not_mutate_transform(self):
         x = np.random.uniform(size=(2, 10, 10, 3)).astype("float32")
         transform_values = np.random.uniform(size=(2, 8)).astype("float32")
