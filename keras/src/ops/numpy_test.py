@@ -12725,6 +12725,24 @@ class NumpyDtypeTest(testing.TestCase):
             expected_dtype,
         )
 
+    @parameterized.named_parameters(
+        named_product(BACKEND_AGNOSTIC_OPS, dtype=ALL_DTYPES)
+    )
+    def test_rot90(self, backend_agnostic_ops, dtype):
+        import jax.numpy as jnp
+
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
+        x = knp.ones((2, 3), dtype=dtype)
+        x_jax = jnp.ones((2, 3), dtype=dtype)
+        expected_dtype = standardize_dtype(jnp.rot90(x_jax).dtype)
+
+        self.assertEqual(standardize_dtype(knp.rot90(x).dtype), expected_dtype)
+        self.assertEqual(
+            standardize_dtype(knp.Rot90().symbolic_call(x).dtype),
+            expected_dtype,
+        )
+
     @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
     def test_round(self, dtype):
         import jax.numpy as jnp
