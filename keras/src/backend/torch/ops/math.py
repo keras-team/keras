@@ -383,24 +383,25 @@ def istft(
 
     expected_output_len = fft_length + sequence_stride * (x.shape[-2] - 1)
 
+    envelope = None
     if win is not None:
         l_pad = (fft_length - sequence_length) // 2
         r_pad = fft_length - sequence_length - l_pad
         win = pad(win, [[l_pad, r_pad]], "constant")
-
-        # square and sum
-        _sequence_length = sequence_length + l_pad + r_pad
-        denom = torch.square(win)
-        overlaps = -(-_sequence_length // sequence_stride)
-        denom = pad(denom, [(0, overlaps * sequence_stride - _sequence_length)])
-        denom = torch.reshape(denom, [overlaps, sequence_stride])
-        denom = torch.sum(denom, 0, keepdims=True)
-        denom = torch.tile(denom, [overlaps, 1])
-        denom = torch.reshape(denom, [overlaps * sequence_stride])
-        win = torch.divide(win, denom[:_sequence_length])
         x = torch.multiply(x, win)
+        # Normalize by the actual window envelope, so that frames near the
+        # edges (covered by fewer overlapping windows) are scaled correctly.
+        envelope = _overlap_sequences(
+            torch.tile(torch.square(win)[None, :], [x.shape[-2], 1]),
+            sequence_stride,
+        )
 
     x = _overlap_sequences(x, sequence_stride)
+    if envelope is not None:
+        envelope = torch.where(
+            envelope > 1e-11, envelope, torch.ones_like(envelope)
+        )
+        x = x / envelope
 
     start = 0 if center is False else fft_length // 2
     if length is not None:
