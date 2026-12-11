@@ -86,3 +86,17 @@ class X64ModeTest(testing.TestCase):
         finally:
             jax.config.update(flag, previous)
             config.set_x64_mode("off")
+
+
+class IntxTest(testing.TestCase):
+    def test_default(self):
+        self.assertEqual(config.intx(), "int32")
+
+    def test_set_intx(self):
+        self.addCleanup(config.set_intx, config.intx())
+        config.set_intx("int64")
+        self.assertEqual(config.intx(), "int64")
+
+    def test_unknown_value_raises(self):
+        with self.assertRaisesRegex(ValueError, "Unknown `intx` value"):
+            config.set_intx("int16")

@@ -1,4 +1,7 @@
+import gc
 import warnings
+import weakref
+from unittest import mock
 
 import jax
 import numpy as np
@@ -149,3 +152,31 @@ class JAXTrainerTest(testing.TestCase, parameterized.TestCase):
 
         self.assertIsNone(batch[1])
         self.assertIsNotNone(batch[0])
+
+
+@pytest.mark.skipif(config.backend() != "jax", reason="JAX only")
+class JAXEpochIteratorTest(testing.TestCase):
+    def test_no_reference_cycle_in_one_batch_ahead_iterator(self):
+        def _infinite_generator():
+            while True:
+                yield (np.ones((2, 4), dtype="float32"),)
+
+        def _run_epoch():
+            raw_iter = _infinite_generator()
+            raw_iter_ref = weakref.ref(raw_iter)
+            epoch_iterator = jax_trainer.JAXEpochIterator(
+                x=raw_iter, steps_per_epoch=1
+            )
+            epoch_iterator_ref = weakref.ref(epoch_iterator)
+            with mock.patch.object(jax, "default_backend", return_value="tpu"):
+                for _, _, iterator in epoch_iterator.enumerate_epoch():
+                    next(iterator)
+            return epoch_iterator_ref, raw_iter_ref
+
+        if gc.isenabled():
+            gc.disable()
+            self.addCleanup(gc.enable)
+
+        epoch_iterator_ref, raw_iter_ref = _run_epoch()
+        self.assertIsNone(epoch_iterator_ref())
+        self.assertIsNone(raw_iter_ref())

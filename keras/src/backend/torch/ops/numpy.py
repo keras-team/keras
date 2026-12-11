@@ -517,7 +517,7 @@ def argmax(x, axis=None, keepdims=False):
     if standardize_dtype(x.dtype) == "bool":
         x = cast(x, "uint8")
 
-    return cast(torch.argmax(x, dim=axis, keepdim=keepdims), dtype="int32")
+    return cast(torch.argmax(x, dim=axis, keepdim=keepdims), config.intx())
 
 
 def argmin(x, axis=None, keepdims=False):
@@ -527,7 +527,7 @@ def argmin(x, axis=None, keepdims=False):
     if standardize_dtype(x.dtype) == "bool":
         x = cast(x, "uint8")
 
-    return cast(torch.argmin(x, dim=axis, keepdim=keepdims), dtype="int32")
+    return cast(torch.argmin(x, dim=axis, keepdim=keepdims), config.intx())
 
 
 def argsort(x, axis=-1):
@@ -540,7 +540,7 @@ def argsort(x, axis=-1):
     if axis is None:
         axis = -1
         x = x.reshape(-1)
-    indices = cast(torch.argsort(x, dim=axis, stable=True), dtype="int32")
+    indices = cast(torch.argsort(x, dim=axis, stable=True), config.intx())
     if indices.ndim == 0:
         return indices.unsqueeze(0)
     return indices
@@ -616,18 +616,15 @@ def average(x, axis=None, weights=None):
 
 
 def bartlett(x):
-    x = convert_to_tensor(x)
-    return torch.signal.windows.bartlett(x)
+    return torch.signal.windows.bartlett(int(x), device=get_device())
 
 
 def hamming(x):
-    x = convert_to_tensor(x)
-    return torch.signal.windows.hamming(x)
+    return torch.signal.windows.hamming(int(x), device=get_device())
 
 
 def hanning(x):
-    x = convert_to_tensor(x)
-    return torch.signal.windows.hann(x)
+    return torch.signal.windows.hann(int(x), device=get_device())
 
 
 def heaviside(x1, x2):
@@ -646,8 +643,7 @@ def heaviside(x1, x2):
 
 
 def kaiser(x, beta):
-    x = convert_to_tensor(x)
-    return torch.signal.windows.kaiser(x, beta=beta)
+    return torch.signal.windows.kaiser(int(x), beta=beta, device=get_device())
 
 
 def bincount(x, weights=None, minlength=0, sparse=False):
@@ -660,7 +656,7 @@ def bincount(x, weights=None, minlength=0, sparse=False):
         dtypes_to_resolve.append(weights.dtype)
         dtype = dtypes.result_type(*dtypes_to_resolve)
     else:
-        dtype = "int32"
+        dtype = config.intx()
     if len(x.shape) == 2:
         if weights is None:
 
@@ -715,10 +711,6 @@ def bitwise_left_shift(x, y):
     return torch.bitwise_left_shift(x, y)
 
 
-def left_shift(x, y):
-    return bitwise_left_shift(x, y)
-
-
 def bitwise_right_shift(x, y):
     x = convert_to_tensor(x)
     if not isinstance(y, int):
@@ -726,13 +718,8 @@ def bitwise_right_shift(x, y):
     return torch.bitwise_right_shift(x, y)
 
 
-def right_shift(x, y):
-    return bitwise_right_shift(x, y)
-
-
 def blackman(x):
-    x = convert_to_tensor(x)
-    return torch.signal.windows.blackman(x)
+    return torch.signal.windows.blackman(int(x), device=get_device())
 
 
 def broadcast_to(x, shape):
@@ -828,8 +815,8 @@ def count_nonzero(x, axis=None):
     x = convert_to_tensor(x)
     if axis == () or axis == []:
         # Torch handles the empty axis case differently from numpy.
-        return cast(torch.ne(x, 0), "int32")
-    return cast(torch.count_nonzero(x, dim=axis).T, "int32")
+        return cast(torch.ne(x, 0), config.intx())
+    return cast(torch.count_nonzero(x, dim=axis).T, config.intx())
 
 
 def cross(x1, x2, axisa=-1, axisb=-1, axisc=-1, axis=None):
@@ -893,7 +880,7 @@ def cumprod(x, axis=None, dtype=None):
         axis = 0
     dtype = dtypes.result_type(dtype or x.dtype)
     if dtype == "bool":
-        dtype = "int32"
+        dtype = config.intx()
     # TODO: torch.cumprod doesn't support float16 with cpu
     elif get_device() == "cpu" and dtype == "float16":
         return cast(
@@ -910,7 +897,7 @@ def cumsum(x, axis=None, dtype=None):
         axis = 0
     dtype = dtypes.result_type(dtype or x.dtype)
     if dtype == "bool":
-        dtype = "int32"
+        dtype = config.intx()
     # TODO: torch.cumsum doesn't support float16 with cpu
     elif get_device() == "cpu" and dtype == "float16":
         return cast(
@@ -1239,8 +1226,7 @@ def isreal(x):
 
 
 def kron(x1, x2):
-    x1 = convert_to_tensor(x1)
-    x2 = convert_to_tensor(x2)
+    x1, x2, _ = convert_to_tensors_of_same_dtype(x1, x2)
     # `torch.kron` raises for non-contiguous inputs, e.g. a transpose
     # (https://github.com/pytorch/pytorch/issues/54135).
     return torch.kron(x1.contiguous(), x2.contiguous())
@@ -1688,10 +1674,7 @@ def nansum(x, axis=None, keepdims=False):
     if isinstance(x, (list, tuple)):
         x = stack(x)
     x = convert_to_tensor(x)
-    dtype = standardize_dtype(x.dtype)
-
-    if dtype in ("bool", "uint8", "int8", "int16"):
-        dtype = "int32"
+    dtype = dtypes.accumulator_dtype(x.dtype)
 
     if axis == () or axis == []:
         return cast(torch.nan_to_num(x, nan=0), dtype)
@@ -1734,7 +1717,7 @@ def ndim(x):
 
 def nonzero(x):
     x = convert_to_tensor(x)
-    return cast(torch.nonzero(x).T, "int32")
+    return cast(torch.nonzero(x).T, config.intx())
 
 
 def not_equal(x1, x2):
@@ -1831,14 +1814,7 @@ def percentile(x, q, axis=None, method="linear", keepdims=False):
 def prod(x, axis=None, keepdims=False, dtype=None):
     x = convert_to_tensor(x)
     if dtype is None:
-        dtype = dtypes.result_type(x.dtype)
-        if dtype == "bool":
-            dtype = "int32"
-        elif dtype in ("int8", "int16"):
-            dtype = "int32"
-        # TODO: torch.prod doesn't support uint32
-        elif dtype == "uint8":
-            dtype = "int32"
+        dtype = dtypes.accumulator_dtype(dtypes.result_type(x.dtype))
     compute_dtype = dtype
     # TODO: torch.prod doesn't support float16 with cpu
     if get_device() == "cpu" and compute_dtype == "float16":
@@ -1861,7 +1837,7 @@ def prod(x, axis=None, keepdims=False, dtype=None):
             ),
             dtype,
         )
-    return x
+    return cast(x, dtype)  # `axis=()` reduces nothing but still casts.
 
 
 def ptp(x, axis=None, keepdims=False):
@@ -2211,10 +2187,7 @@ def tile(x, repeats):
 
 def trace(x, offset=0, axis1=0, axis2=1):
     x = convert_to_tensor(x)
-    dtype = standardize_dtype(x.dtype)
-    if dtype in ("bool", "int8", "int16", "uint8"):
-        # Torch backend doesn't support uint32 dtype.
-        dtype = "int32"
+    dtype = dtypes.accumulator_dtype(x.dtype)
     return torch.sum(
         torch.diagonal(x, offset, axis1, axis2),
         dim=-1,
@@ -2418,14 +2391,10 @@ def sum(x, axis=None, keepdims=False):
     if isinstance(x, (list, tuple)):
         x = stack(x)
     x = convert_to_tensor(x)
+    dtype = dtypes.accumulator_dtype(x.dtype)
     if axis == () or axis == []:
         # Torch handles the empty axis case differently from numpy.
-        return x
-    dtype = standardize_dtype(x.dtype)
-    # follow jax's rule
-    # TODO: torch doesn't support uint32
-    if dtype in ("bool", "uint8", "int8", "int16"):
-        dtype = "int32"
+        return cast(x, dtype)
     return cast(torch.sum(x, dim=axis, keepdim=keepdims), dtype)
 
 
@@ -2646,6 +2615,7 @@ def unique(
         output.insert(1, unique_indices)
     elif return_index:
         output[1] = unique_indices
+    output[1:] = [cast(i, config.intx()) for i in output[1:]]
     return output[0] if len(output) == 1 else tuple(output)
 
 

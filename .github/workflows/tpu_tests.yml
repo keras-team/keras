@@ -72,7 +72,7 @@ jobs:
             name: Run tests on multi-TPU
 
     container:
-      image: python:3.11-slim
+      image: python:3.12-slim
 
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
