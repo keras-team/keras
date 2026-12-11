@@ -7019,7 +7019,10 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
                 np.pad(x, pad_width, mode=mode, **kwargs),
             )
 
-    def test_ptp(self):
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_ptp(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = np.array([[1, 2, 3], [3, 2, 1]])
 
         self.assertAllClose(knp.ptp(x), np.ptp(x))
@@ -12497,9 +12500,14 @@ class NumpyDtypeTest(testing.TestCase):
             expected_dtype,
         )
 
-    @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
-    def test_ptp(self, dtype):
+    @parameterized.named_parameters(
+        named_product(BACKEND_AGNOSTIC_OPS, dtype=ALL_DTYPES)
+    )
+    def test_ptp(self, backend_agnostic_ops, dtype):
         import jax.numpy as jnp
+
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
 
         if dtype == "bool":
             self.skipTest("ptp doesn't support bool dtype")
