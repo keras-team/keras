@@ -1,4 +1,5 @@
 import json
+import os
 
 import numpy as np
 import pytest
@@ -9,6 +10,7 @@ from keras.src import layers
 from keras.src import metrics
 from keras.src import models
 from keras.src import ops
+from keras.src import saving
 from keras.src import testing
 from keras.src.metrics import metrics_utils
 
@@ -1641,6 +1643,37 @@ class MultiAUCTest(testing.TestCase):
         # fpr = [1, 0.3333, 0, 0, 0]
         expected_result = 1.0 - (0.3333 * (1.0 - 0.2727) / 2.0)
         self.assertAllClose(result, expected_result, 1e-3)
+
+    def test_config_label_weights_is_serializable(self):
+        auc_obj = metrics.AUC(
+            multi_label=True, num_labels=3, label_weights=[1.0, 2.0, 3.0]
+        )
+        config = auc_obj.get_config()
+        self.assertEqual(config["label_weights"], [1.0, 2.0, 3.0])
+        json.dumps(config)
+        restored = metrics.AUC.from_config(config)
+        self.assertAllClose(restored.label_weights, [1.0, 2.0, 3.0])
+
+    def test_save_and_load_model_with_label_weights(self):
+        model = models.Sequential(
+            [layers.Input((4,)), layers.Dense(3, activation="sigmoid")]
+        )
+        model.compile(
+            "adam",
+            "binary_crossentropy",
+            metrics=[
+                metrics.AUC(
+                    multi_label=True,
+                    num_labels=3,
+                    label_weights=[1.0, 2.0, 3.0],
+                )
+            ],
+        )
+        path = os.path.join(self.get_temp_dir(), "model.keras")
+        model.save(path)
+        loaded = saving.load_model(path)
+        metric_config = loaded.get_compile_config()["metrics"][0]["config"]
+        self.assertEqual(metric_config["label_weights"], [1.0, 2.0, 3.0])
 
     def test_label_weights(self):
         auc_obj = metrics.AUC(

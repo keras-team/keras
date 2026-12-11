@@ -1629,6 +1629,9 @@ class AUC(Metric):
 
     def get_config(self):
         label_weights = self.label_weights
+        if label_weights is not None:
+            # Serialize as a plain list so the config is JSON serializable.
+            label_weights = backend.ops.convert_to_numpy(label_weights).tolist()
         config = {
             "num_thresholds": self.num_thresholds,
             "curve": self.curve.value,
