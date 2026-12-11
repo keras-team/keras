@@ -42,8 +42,30 @@ def inv(a):
 
 
 def lu_factor(a):
-    lu, p = tf.linalg.lu(a)
-    return lu, tf.math.invert_permutation(p)
+    a = convert_to_tensor(a)
+    lu, perm = tf.linalg.lu(a)
+    # `tf.linalg.lu` returns the row permutation as an index vector, while the
+    # other backends return LAPACK-style pivots (row `i` was swapped with row
+    # `pivots[i]` at step `i`), so convert one into the other.
+    n = tf.shape(perm)[-1]
+    positions = tf.range(n, dtype=perm.dtype)
+
+    def body(i, rows, pivots):
+        i_cast = tf.cast(i, perm.dtype)
+        target = tf.gather(perm, i, axis=-1)[..., None]
+        match = tf.cast(tf.equal(rows, target), "int32")
+        j = tf.argmax(match, axis=-1, output_type=perm.dtype)[..., None]
+        current = tf.gather(rows, i, axis=-1)[..., None]
+        rows = tf.where(
+            positions == i_cast, target, tf.where(positions == j, current, rows)
+        )
+        pivots = tf.where(positions == i_cast, j, pivots)
+        return i + 1, rows, pivots
+
+    rows = tf.broadcast_to(positions, tf.shape(perm))
+    pivots = tf.zeros_like(perm)
+    _, _, pivots = tf.while_loop(lambda i, *_: i < n, body, (0, rows, pivots))
+    return lu, pivots
 
 
 def norm(x, ord=None, axis=None, keepdims=False):
