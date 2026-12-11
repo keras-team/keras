@@ -55,6 +55,12 @@ def norm(x, ord=None, axis=None, keepdims=False):
 
     if axis is None:
         axis = tuple(range(ndim))
+        if ord is None and ndim > 2:
+            # Flattened 2-norm, same as `np.linalg.norm(x)`.
+            x = cast(x, dtypes.promote_to_float_dtype(x.dtype))
+            return tf.sqrt(
+                tf.reduce_sum(x * tf.math.conj(x), axis=axis, keepdims=keepdims)
+            )
     elif isinstance(axis, int):
         axis = (axis,)
     if any(a < -ndim or a >= ndim for a in axis):
