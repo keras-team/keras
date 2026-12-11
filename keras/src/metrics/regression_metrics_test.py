@@ -1,6 +1,8 @@
 import numpy as np
 from absl.testing import parameterized
 
+from keras.src import layers
+from keras.src import models
 from keras.src import testing
 from keras.src.metrics import regression_metrics as metrics
 
@@ -463,3 +465,19 @@ class R2ScoreTest(testing.TestCase):
             num_regressors=0,
             reference_result=float("nan"),
         )
+
+    @parameterized.parameters(1, 2, 5)
+    def test_r2_num_regressors_in_evaluate(self, num_regressors):
+        y_true = np.array([[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]])
+        y_pred = np.array([[0.4, 0.5, 0.6], [0.1, 0.2, 0.3], [0.5, 0.8, 0.2]])
+        r2 = metrics.R2Score(num_regressors=num_regressors)
+        r2.update_state(y_true, y_pred)
+        expected = r2.result()
+
+        model = models.Sequential([layers.Input((3,)), layers.Identity()])
+        model.compile(
+            loss="mse",
+            metrics=[metrics.R2Score(num_regressors=num_regressors)],
+        )
+        logs = model.evaluate(y_pred, y_true, return_dict=True, verbose=0)
+        self.assertAllClose(logs["r2_score"], expected)

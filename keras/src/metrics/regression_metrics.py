@@ -1,5 +1,3 @@
-import warnings
-
 from keras.src import backend
 from keras.src import initializers
 from keras.src import ops
@@ -578,35 +576,27 @@ class R2Score(reduction_metrics.Metric):
             r2_score = raw_scores
 
         if self.num_regressors != 0:
-            if self.num_regressors > self.num_samples - 1:
-                warnings.warn(
-                    "More independent predictors than datapoints "
-                    "in adjusted R2 score. Falling back to standard R2 score.",
-                    stacklevel=2,
-                )
-            elif self.num_regressors == self.num_samples - 1:
-                warnings.warn(
-                    "Division by zero in Adjusted R2 score. "
-                    "Falling back to standard R2 score.",
-                    stacklevel=2,
-                )
-            else:
-                n = backend.ops.convert_to_tensor(
-                    self.num_samples, dtype="float32"
-                )
-                p = backend.ops.convert_to_tensor(
-                    self.num_regressors, dtype="float32"
-                )
-                num = backend.ops.numpy.multiply(
-                    backend.ops.numpy.subtract(1.0, r2_score),
-                    backend.ops.numpy.subtract(n, 1.0),
-                )
-                den = backend.ops.numpy.subtract(
-                    backend.ops.numpy.subtract(n, p), 1.0
-                )
-                r2_score = backend.ops.numpy.subtract(
-                    1.0, backend.ops.numpy.divide(num, den)
-                )
+            n = backend.ops.convert_to_tensor(self.num_samples, dtype="float32")
+            p = backend.ops.convert_to_tensor(
+                self.num_regressors, dtype="float32"
+            )
+            num = backend.ops.numpy.multiply(
+                backend.ops.numpy.subtract(1.0, r2_score),
+                backend.ops.numpy.subtract(n, 1.0),
+            )
+            den = backend.ops.numpy.subtract(
+                backend.ops.numpy.subtract(n, p), 1.0
+            )
+            adjusted_r2_score = backend.ops.numpy.subtract(
+                1.0, backend.ops.numpy.divide(num, den)
+            )
+            # Adjusted R2 needs more samples than regressors + 1.
+            # Otherwise, fall back to the standard R2 score.
+            r2_score = backend.ops.numpy.where(
+                backend.ops.numpy.greater(den, 0.0),
+                adjusted_r2_score,
+                r2_score,
+            )
         return r2_score
 
     def reset_state(self):
