@@ -1341,9 +1341,11 @@ class CoreOpsCorrectnessTest(testing.TestCase):
         ("tf_function", "tf_function"),
         ("jit_compile", "jit_compile"),
     )
+    @pytest.mark.skipif(
+        backend.backend() != "tensorflow",
+        reason="TensorFlow only.",
+    )
     def test_slice_update_gradient(self, mode):
-        if backend.backend() != "tensorflow":
-            self.skipTest("TensorFlow only.")
         import tensorflow as tf
 
         weights = tf.constant([1.0, 2.0, 3.0, 4.0])
