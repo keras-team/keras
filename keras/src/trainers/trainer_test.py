@@ -2924,6 +2924,136 @@ class TestTrainer(testing.TestCase):
         )
         self.assertLessEqual(tracing_count[0], 2)
 
+    def _check_fit_metrics_use_mask(self, jit_compile, steps_per_execution):
+        model = models.Sequential(
+            [
+                layers.Input((4,), dtype="int32"),
+                layers.Embedding(6, 3, mask_zero=True),
+                layers.Dense(3),
+            ]
+        )
+        model.set_weights(
+            [
+                np.linspace(-0.5, 0.5, 18).reshape(6, 3).astype("float32"),
+                np.linspace(-0.5, 0.5, 9).reshape(3, 3).astype("float32"),
+                np.zeros(3, "float32"),
+            ]
+        )
+        x = np.array([[1, 2, 0, 0], [3, 0, 0, 0], [4, 5, 1, 2]])
+        y = np.array([[1, 0, 2, 2], [2, 1, 1, 1], [0, 1, 2, 0]])
+        model.compile(
+            optimizer=optimizers.SGD(0.0),
+            loss=losses.SparseCategoricalCrossentropy(from_logits=True),
+            metrics=["sparse_categorical_accuracy"],
+            jit_compile=jit_compile,
+            steps_per_execution=steps_per_execution,
+        )
+        evaluated = model.evaluate(
+            x, y, batch_size=3, verbose=0, return_dict=True
+        )
+        history = model.fit(
+            x, y, epochs=1, batch_size=3, shuffle=False, verbose=0
+        ).history
+        self.assertAllClose(evaluated["sparse_categorical_accuracy"], 3 / 7)
+        self.assertAllClose(history["sparse_categorical_accuracy"][0], 3 / 7)
+        self.assertAllClose(history["loss"][0], evaluated["loss"])
+
+    @parameterized.named_parameters(
+        named_product(steps_per_execution=[1, 2], jit_compile=[False])
+    )
+    def test_fit_metrics_use_mask_like_evaluate(
+        self, jit_compile, steps_per_execution
+    ):
+        self._check_fit_metrics_use_mask(jit_compile, steps_per_execution)
+
+    @parameterized.named_parameters(
+        named_product(steps_per_execution=[1, 2], jit_compile=[True])
+    )
+    @pytest.mark.skipif(
+        backend.backend() == "tensorflow",
+        reason="Embedding is not XLA compatible on TensorFlow.",
+    )
+    def test_fit_metrics_use_mask_like_evaluate_jit(
+        self, jit_compile, steps_per_execution
+    ):
+        self._check_fit_metrics_use_mask(jit_compile, steps_per_execution)
+
+    def test_fit_metrics_use_mask_multi_output(self):
+        inputs = layers.Input((4,), dtype="int32")
+        embedded = layers.Embedding(6, 3, mask_zero=True)(inputs)
+        masked_out = layers.Dense(3, name="masked")(embedded)
+        unmasked_out = layers.Dense(3, name="unmasked")(
+            layers.GlobalAveragePooling1D()(embedded)
+        )
+        model = models.Model(inputs, [masked_out, unmasked_out])
+        x = np.array([[1, 2, 0, 0], [3, 0, 0, 0], [4, 5, 1, 2]])
+        y = {
+            "masked": np.array([[1, 0, 2, 2], [2, 1, 1, 1], [0, 1, 2, 0]]),
+            "unmasked": np.array([0, 1, 2]),
+        }
+        model.compile(
+            optimizer=optimizers.SGD(0.0),
+            loss={
+                "masked": losses.SparseCategoricalCrossentropy(
+                    from_logits=True
+                ),
+                "unmasked": losses.SparseCategoricalCrossentropy(
+                    from_logits=True
+                ),
+            },
+            metrics={
+                "masked": "sparse_categorical_accuracy",
+                "unmasked": "sparse_categorical_accuracy",
+            },
+        )
+        evaluated = model.evaluate(
+            x, y, batch_size=3, verbose=0, return_dict=True
+        )
+        history = model.fit(
+            x, y, epochs=1, batch_size=3, shuffle=False, verbose=0
+        ).history
+        for name in (
+            "masked_sparse_categorical_accuracy",
+            "unmasked_sparse_categorical_accuracy",
+        ):
+            self.assertAllClose(history[name][0], evaluated[name])
+
+    def test_fit_metrics_use_mask_nested_outputs(self):
+        inputs = layers.Input((4,), dtype="int32")
+        embedded = layers.Embedding(6, 3, mask_zero=True)(inputs)
+        outputs = {
+            "a": layers.Dense(3, name="a")(embedded),
+            "b": layers.Dense(3, name="b")(embedded),
+        }
+        model = models.Model(inputs, outputs)
+        x = np.array([[1, 2, 0, 0], [3, 0, 0, 0], [4, 5, 1, 2]])
+        y = {
+            "a": np.array([[1, 0, 2, 2], [2, 1, 1, 1], [0, 1, 2, 0]]),
+            "b": np.array([[0, 1, 2, 2], [1, 1, 0, 1], [2, 1, 2, 0]]),
+        }
+        model.compile(
+            optimizer=optimizers.SGD(0.0),
+            loss={
+                "a": losses.SparseCategoricalCrossentropy(from_logits=True),
+                "b": losses.SparseCategoricalCrossentropy(from_logits=True),
+            },
+            metrics={
+                "a": "sparse_categorical_accuracy",
+                "b": "sparse_categorical_accuracy",
+            },
+        )
+        evaluated = model.evaluate(
+            x, y, batch_size=3, verbose=0, return_dict=True
+        )
+        history = model.fit(
+            x, y, epochs=1, batch_size=3, shuffle=False, verbose=0
+        ).history
+        for name in (
+            "a_sparse_categorical_accuracy",
+            "b_sparse_categorical_accuracy",
+        ):
+            self.assertAllClose(history[name][0], evaluated[name])
+
 
 class JAXTrainerCorrectnessTest(test_case.TestCase, parameterized.TestCase):
     @parameterized.named_parameters(
