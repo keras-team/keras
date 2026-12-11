@@ -486,10 +486,10 @@ class TestArrayDataAdapter(data_adapter_test_base.DataAdapterTest):
                 order3 = get_order(it_fn)
                 self.assertNotAllClose(order1, order3)
 
-    @pytest.mark.skipif(
-        config.backend() != "tensorflow", reason="TensorFlow only"
+    @parameterized.named_parameters(
+        ("true", True),
+        ("batch", "batch"),
     )
-    @parameterized.parameters([True, "batch"])
     def test_tf_dataset_reshuffles_every_epoch(self, shuffle):
         # One dataset iterated several times, as `fit()` does, must not
         # replay the same order each epoch when there is no sharding.
