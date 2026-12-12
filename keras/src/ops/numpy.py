@@ -10098,6 +10098,12 @@ def select(condlist, choicelist, default=0):
             f"condlist = {condlist}, "
             f"choicelist = {choicelist}"
         )
+    if len(condlist) != len(choicelist):
+        raise ValueError(
+            "condlist and choicelist must have the same length. Received: "
+            f"len(condlist) = {len(condlist)}, "
+            f"len(choicelist) = {len(choicelist)}"
+        )
     if any_symbolic_tensors(condlist + choicelist + [default]):
         return Select().symbolic_call(condlist, choicelist, default)
     return _select(condlist, choicelist, default)
@@ -10108,12 +10114,6 @@ def _select(condlist, choicelist, default=0):
         backend.ops.numpy, "select"
     ):
         return backend.ops.numpy.select(condlist, choicelist, default)
-    if len(condlist) != len(choicelist):
-        raise ValueError(
-            "condlist and choicelist must have the same length. Received: "
-            f"len(condlist) = {len(condlist)}, "
-            f"len(choicelist) = {len(choicelist)}"
-        )
     choicelist = [
         x if isinstance(x, (int, float)) else backend.ops.convert_to_tensor(x)
         for x in choicelist
