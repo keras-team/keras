@@ -2945,23 +2945,27 @@ def ctc(y_true, y_pred):
     """CTC (Connectionist Temporal Classification) loss.
 
     Args:
-        y_true: A tensor of shape `(batch_size, max_length)` containing
+        y_true: A tensor of shape `(batch_size, target_max_length)` containing
             the true labels in integer format. `0` always represents
             the blank/mask index and should not be used for classes.
-        y_pred: A tensor of shape `(batch_size, max_length, num_classes)`
+            `target_max_length` is the padded label axis; it may differ from
+            the logits time axis.
+        y_pred: A tensor of shape `(batch_size, output_max_length, num_classes)`
             containing logits (the output of your model).
             They should *not* be normalized via softmax.
+            `output_max_length` is the padded time axis and may differ from
+            `target_max_length`.
     """
     if len(ops.shape(y_true)) != 2:
         raise ValueError(
             "Targets `y_true` are expected to be a tensor of shape "
-            "`(batch_size, max_length)` in integer format. "
+            "`(batch_size, target_max_length)` in integer format. "
             f"Received: y_true.shape={ops.shape(y_true)}"
         )
     if len(ops.shape(y_pred)) != 3:
         raise ValueError(
             "Logits `y_pred` are expected to be a tensor of shape "
-            "`(batch_size, max_length, num_classes)`. "
+            "`(batch_size, output_max_length, num_classes)`. "
             f"Received: y_pred.shape={ops.shape(y_pred)}"
         )
 
