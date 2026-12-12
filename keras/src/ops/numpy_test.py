@@ -13804,6 +13804,7 @@ class SquareTest(UnaryOpTest):
 class CbrtTest(UnaryOpTest):
     op, op_class = knp.cbrt, knp.Cbrt
     reference_fn, jax_fn = np.cbrt, jnp.cbrt
+    has_backend_agnostic = True
     cases = {  # The first case feeds the dtype tests: non-negative.
         "standard": ((X,), {}),
         "negative": ((np.array([[-8, -1, 0], [1, 8, 27]], "float32"),), {}),
