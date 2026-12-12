@@ -1,0 +1,13 @@
+name: Zizmor
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+
+permissions:
+  contents: read
+
+jobs:
+  zizmor:
+    uses: keras-team/shared-workflows/.github/workflows/zizmor.yml@094066fe96657194003e06eba9f596224efcf94b
