@@ -7580,6 +7580,31 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
         ):
             self.assertAllClose(split_knp, split_np)
 
+    def test_quantile_median_with_empty_batch(self):
+        x = np.zeros((0, 3), dtype="float32")
+        self.assertAllClose(knp.median(x, axis=1), np.median(x, axis=1))
+        self.assertAllClose(
+            knp.quantile(x, 0.5, axis=1, keepdims=True),
+            np.quantile(x, 0.5, axis=1, keepdims=True),
+        )
+        q = np.array([0.1, 0.9], dtype="float32")
+        self.assertAllClose(
+            knp.percentile(x, q * 100, axis=-1),
+            np.percentile(x, q * 100, axis=-1),
+        )
+        self.assertAllClose(knp.nanmedian(x, axis=1), np.nanmedian(x, axis=1))
+        self.assertAllClose(
+            knp.nanquantile(x, 0.5, axis=1, keepdims=True),
+            np.nanquantile(x, 0.5, axis=1, keepdims=True),
+        )
+        self.assertAllClose(
+            knp.nanquantile(x, q, axis=-1), np.quantile(x, q, axis=-1)
+        )
+        self.assertAllClose(
+            knp.nanpercentile(x, q * 100, axis=-1),
+            np.percentile(x, q * 100, axis=-1),
+        )
+
     def test_stack(self):
         x = np.array([[1, 2, 3], [3, 2, 1]])
         y = np.array([[4, 5, 6], [6, 5, 4]])
