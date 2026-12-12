@@ -568,6 +568,19 @@ class MeanIoUTest(testing.TestCase):
         with pytest.warns(Warning, match=r"weight.*float.*int.*casting"):
             m_obj(y_true, y_pred, sample_weight=np.array([0.2, 0.3, 0.4, 0.1]))
 
+    def test_keras_mask(self):
+        from keras.src import ops
+        from keras.src.backend.common import set_keras_mask
+
+        m_obj = metrics.MeanIoU(num_classes=3)
+        y_true = np.array([[0, 1, 2], [1, 0, 2]])
+        y_pred = ops.convert_to_tensor([[0, 1, 0], [1, 0, 1]])
+        set_keras_mask(
+            y_pred,
+            ops.convert_to_tensor([[True, True, False], [True, True, False]]),
+        )
+        self.assertAllClose(m_obj(y_true, y_pred), 1.0, atol=1e-5)
+
 
 class OneHotIoUTest(testing.TestCase):
     def test_unweighted(self):
