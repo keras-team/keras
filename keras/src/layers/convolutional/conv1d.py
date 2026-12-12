@@ -1,4 +1,4 @@
-from keras.src import ops
+from keras.src import backend
 from keras.src.api_export import keras_export
 from keras.src.layers.convolutional.base_conv import BaseConv
 
@@ -145,10 +145,12 @@ class Conv1D(BaseConv):
         padding = self.padding
         if self.padding == "causal":
             # Apply causal padding to inputs.
-            inputs = ops.pad(inputs, self._compute_causal_padding())
+            inputs = backend.ops.numpy.pad(
+                inputs, self._compute_causal_padding()
+            )
             padding = "valid"
 
-        outputs = ops.conv(
+        outputs = backend.ops.nn.conv(
             inputs,
             self.kernel,
             strides=list(self.strides),
@@ -162,8 +164,8 @@ class Conv1D(BaseConv):
                 bias_shape = (1,) * (self.rank + 1) + (self.filters,)
             else:
                 bias_shape = (1, self.filters) + (1,) * self.rank
-            bias = ops.reshape(self.bias, bias_shape)
-            outputs = ops.add(outputs, bias)
+            bias = backend.ops.numpy.reshape(self.bias, bias_shape)
+            outputs = backend.ops.numpy.add(outputs, bias)
 
         if self.activation is not None:
             return self.activation(outputs)
