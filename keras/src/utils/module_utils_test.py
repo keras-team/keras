@@ -1,9 +1,25 @@
 import importlib
+from unittest import mock
 
 import numpy as np
 
 from keras.src.testing import test_case
 from keras.src.utils import module_utils
+
+
+class GetPluggableBackendModuleTest(test_case.TestCase):
+    def test_missing_official_backend_raises(self):
+        with mock.patch.object(
+            importlib,
+            "import_module",
+            side_effect=ModuleNotFoundError(name="keras_openvino"),
+        ):
+            with self.assertRaisesRegex(
+                ImportError,
+                "The openvino backend is not installed.*"
+                "`pip install keras-openvino`.*`KERAS_BACKEND`",
+            ):
+                module_utils.get_pluggable_backend_module(backend="openvino")
 
 
 class LazyModuleTest(test_case.TestCase):

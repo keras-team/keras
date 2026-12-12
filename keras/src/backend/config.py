@@ -1,5 +1,7 @@
+import importlib.util
 import json
 import os
+import sys
 import warnings
 
 from keras.src.api_export import keras_export
@@ -19,7 +21,15 @@ _IMAGE_DATA_FORMAT = "channels_last"
 # Default backend: TensorFlow.
 _BACKEND = "tensorflow"
 
-BUILT_IN_BACKENDS = frozenset(["jax", "numpy", "tensorflow", "torch"])
+# The packages each built-in backend imports beyond the Keras dependencies.
+_BUILT_IN_BACKEND_PACKAGES = {
+    "jax": ("jax",),
+    "numpy": ("scipy", "jax"),
+    "tensorflow": ("tensorflow",),
+    "torch": ("torch",),
+}
+
+BUILT_IN_BACKENDS = frozenset(_BUILT_IN_BACKEND_PACKAGES)
 
 PLUGGABLE_BACKENDS = frozenset(["mlx", "openvino", "paddle"])
 
@@ -70,6 +80,29 @@ def backend_is_pluggable(name):
         return name.isidentifier()
 
     return False
+
+
+def _is_installed(package):
+    # `find_spec` raises on a loaded module whose `__spec__` is `None`.
+    if package in sys.modules:
+        return sys.modules[package] is not None
+    return importlib.util.find_spec(package) is not None
+
+
+def _check_backend_installed(name):
+    """Raises an `ImportError` if a package backend `name` needs is missing."""
+    missing = [
+        package
+        for package in _BUILT_IN_BACKEND_PACKAGES.get(name, ())
+        if not _is_installed(package)
+    ]
+    if missing:
+        names = " and ".join(f"`{package}`" for package in missing)
+        raise ImportError(
+            f"The {name} backend needs {names}, which could not be found. "
+            f"Run `pip install {' '.join(missing)}`, or pick another backend "
+            "with the `KERAS_BACKEND` environment variable."
+        )
 
 
 # Whether NNX is enabled.
@@ -586,6 +619,10 @@ if "KERAS_BACKEND" in os.environ:
     _backend = os.environ["KERAS_BACKEND"]
     if _backend:
         _BACKEND = _backend
+
+# Fail here, before any other module imports the backend's package.
+_check_backend_installed(_BACKEND)
+
 if "KERAS_MAX_EPOCHS" in os.environ:
     _MAX_EPOCHS = int(os.environ["KERAS_MAX_EPOCHS"])
 if "KERAS_MAX_STEPS_PER_EPOCH" in os.environ:

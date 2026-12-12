@@ -27,8 +27,9 @@ def get_pluggable_backend_module(
             return None
         if backend in PLUGGABLE_BACKENDS:
             raise ImportError(
-                f"The {backend} backend is not installed. "
-                f"You can install it via `pip install keras-{backend}`"
+                f"The {backend} backend is not installed. You can install it "
+                f"via `pip install keras-{backend}`, or pick another backend "
+                "with the `KERAS_BACKEND` environment variable."
             ) from e
         raise ImportError(
             f"The keras_{backend} package could not be imported."

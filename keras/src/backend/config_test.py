@@ -1,4 +1,9 @@
+import importlib.util
+import os
+import subprocess
+import sys
 import warnings
+from unittest import mock
 
 import pytest
 from absl.testing import parameterized
@@ -9,6 +14,64 @@ from keras.src.backend.common import result_type
 from keras.src.testing.test_utils import x64_mode_scope
 
 X64_SUPPORTED = config.backend() in config._X64_BACKENDS
+
+
+class CheckBackendInstalledTest(testing.TestCase):
+    @parameterized.parameters(
+        ("jax", "`jax`", "jax"),
+        ("numpy", "`scipy` and `jax`", "scipy jax"),
+        ("tensorflow", "`tensorflow`", "tensorflow"),
+        ("torch", "`torch`", "torch"),
+    )
+    def test_missing_packages_raise(self, name, names, packages):
+        with mock.patch.object(config, "_is_installed", return_value=False):
+            with self.assertRaisesRegex(
+                ImportError,
+                f"The {name} backend needs {names},.*"
+                f"`pip install {packages}`.*`KERAS_BACKEND`",
+            ):
+                config._check_backend_installed(name)
+
+    def test_only_missing_packages_are_named(self):
+        with mock.patch.object(
+            config, "_is_installed", lambda package: package != "jax"
+        ):
+            with self.assertRaisesRegex(
+                ImportError, "needs `jax`,.*`pip install jax`"
+            ):
+                config._check_backend_installed("numpy")
+
+    def test_pluggable_backend_is_not_checked(self):
+        with mock.patch.object(config, "_is_installed") as is_installed:
+            config._check_backend_installed("mlx")
+        is_installed.assert_not_called()
+
+    def test_is_installed(self):
+        name = "keras_test_fake_package"
+        with mock.patch.object(importlib.util, "find_spec", return_value=None):
+            self.assertFalse(config._is_installed(name))
+        with mock.patch.dict(sys.modules, {name: None}):
+            self.assertFalse(config._is_installed(name))
+        # A loaded module without `__spec__` makes `find_spec` raise.
+        with mock.patch.dict(sys.modules, {name: mock.Mock(__spec__=None)}):
+            self.assertTrue(config._is_installed(name))
+
+    def test_import_keras_without_backend(self):
+        # A `None` entry in `sys.modules` makes `torch` look uninstalled.
+        code = "import sys; sys.modules['torch'] = None; import keras"
+        env = dict(
+            os.environ, KERAS_BACKEND="torch", KERAS_HOME=self.get_temp_dir()
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", code],
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(
+            "ImportError: The torch backend needs `torch`", result.stderr
+        )
 
 
 class X64ModeTest(testing.TestCase):
