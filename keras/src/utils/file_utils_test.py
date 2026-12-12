@@ -477,6 +477,65 @@ class GetFileTest(test_case.TestCase):
         ):
             _ = file_utils.get_file("test.txt", origin, file_hash=hashval)
 
+    def test_get_file_with_uppercase_hash_uses_cache(self):
+        """An uppercase hash matches the cached file (no re-download)."""
+        cache_dir = self.get_temp_dir()
+        src_path = os.path.join(self.get_temp_dir(), "test.txt")
+        with open(src_path, "w") as text_file:
+            text_file.write("Float like a butterfly, sting like a bee.")
+        hashval = file_utils.hash_file(src_path)
+        origin = urllib.parse.urljoin(
+            "file://", urllib.request.pathname2url(os.path.abspath(src_path))
+        )
+        path = file_utils.get_file(
+            "test.txt", origin, file_hash=hashval.upper(), cache_dir=cache_dir
+        )
+        self.assertEqual(hashval, file_utils.hash_file(path))
+        # The cached copy is valid, so the second call must not download.
+        with patch.object(file_utils, "urlretrieve") as mock_retrieve:
+            path = file_utils.get_file(
+                "test.txt",
+                origin,
+                file_hash=hashval.upper(),
+                cache_dir=cache_dir,
+            )
+        mock_retrieve.assert_not_called()
+        self.assertTrue(os.path.exists(path))
+
+    @parameterized.named_parameters(
+        ("auto_sha256", "auto", "0" * 64, "sha256"),
+        ("auto_md5", "auto", "0" * 32, "md5"),
+        ("explicit_sha256", "sha256", "0" * 64, "sha256"),
+        ("explicit_md5", "md5", "0" * 32, "md5"),
+    )
+    def test_get_file_hash_mismatch_names_resolved_algorithm(
+        self, hash_algorithm, hashval, expected_name
+    ):
+        """Error messages name the algorithm in use, never `auto`."""
+        cache_dir = self.get_temp_dir()
+        src_path = os.path.join(self.get_temp_dir(), "test.txt")
+        with open(src_path, "w") as text_file:
+            text_file.write("Float like a butterfly, sting like a bee.")
+        origin = urllib.parse.urljoin(
+            "file://", urllib.request.pathname2url(os.path.abspath(src_path))
+        )
+        # Put a file in the cache so the "local file was found" path runs.
+        file_utils.get_file("test.txt", origin, cache_dir=cache_dir)
+        with patch.object(file_utils.io_utils, "print_msg") as mock_print:
+            with self.assertRaisesRegex(
+                ValueError, f"The {expected_name} file hash does not match"
+            ):
+                file_utils.get_file(
+                    "test.txt",
+                    origin,
+                    file_hash=hashval,
+                    hash_algorithm=hash_algorithm,
+                    cache_dir=cache_dir,
+                )
+        messages = " ".join(str(c.args[0]) for c in mock_print.call_args_list)
+        self.assertIn(f"because the {expected_name} file hash", messages)
+        self.assertNotIn("auto file hash", messages)
+
     def test_get_file_with_unusable_origin_file_name(self):
         """Test that an origin with no usable file name is rejected."""
         cache_dir = self.get_temp_dir()
@@ -707,6 +766,19 @@ class TestValidateFile(test_case.TestCase):
         wrong_hash = "deadbeef" * 8
         self.assertFalse(
             file_utils.validate_file(self.temp_file, wrong_hash, "sha256")
+        )
+
+    @parameterized.named_parameters(
+        ("sha256", "sha256", "sha256_hash"),
+        ("md5", "md5", "md5_hash"),
+        ("auto_sha256", "auto", "sha256_hash"),
+        ("auto_md5", "auto", "md5_hash"),
+    )
+    def test_validate_file_uppercase_hash(self, algorithm, hash_attr):
+        """Hex digests are case-insensitive."""
+        file_hash = getattr(self, hash_attr).upper()
+        self.assertTrue(
+            file_utils.validate_file(self.temp_file, file_hash, algorithm)
         )
 
 
