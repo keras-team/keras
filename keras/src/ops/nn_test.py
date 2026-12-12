@@ -2640,6 +2640,34 @@ class NNOpsCorrectnessTest(testing.TestCase):
         )
         self.assertAllClose(result, [0.001822, 0.000459, 0.169846])
 
+        # Channels-first (axis=1)
+        output_cf = np.moveaxis(
+            np.array(
+                [
+                    [[0.9, 0.05, 0.05], [0.05, 0.89, 0.06]],
+                    [[0.05, 0.01, 0.94], [0.8, 0.1, 0.1]],
+                ]
+            ),
+            -1,
+            1,
+        )
+        target_cf = np.array([[0, 1], [2, 0]])
+        expected_cf = knn.sparse_categorical_crossentropy(
+            target_cf, np.moveaxis(output_cf, 1, -1), axis=-1
+        )
+        result_cf = knn.sparse_categorical_crossentropy(
+            target_cf, output_cf, axis=1
+        )
+        self.assertAllClose(result_cf, expected_cf)
+
+        result_cf_logits = knn.sparse_categorical_crossentropy(
+            target_cf, output_cf, from_logits=True, axis=1
+        )
+        expected_cf_logits = knn.sparse_categorical_crossentropy(
+            target_cf, np.moveaxis(output_cf, 1, -1), from_logits=True, axis=-1
+        )
+        self.assertAllClose(result_cf_logits, expected_cf_logits)
+
     @parameterized.named_parameters(
         [
             {"testcase_name": "dense", "sparse": False},

@@ -942,8 +942,8 @@ def categorical_crossentropy(target, output, from_logits=False, axis=-1):
 def sparse_categorical_crossentropy(target, output, from_logits=False, axis=-1):
     target = np.array(target, dtype="int32")
     output = np.array(output)
-    if len(target.shape) == len(output.shape) and target.shape[-1] == 1:
-        target = np.squeeze(target, axis=-1)
+    if len(target.shape) == len(output.shape) and target.shape[axis] == 1:
+        target = np.squeeze(target, axis=axis)
 
     if len(output.shape) < 1:
         raise ValueError(
@@ -951,10 +951,12 @@ def sparse_categorical_crossentropy(target, output, from_logits=False, axis=-1):
             "Received: "
             f"output.shape={output.shape}"
         )
-    if target.shape != output.shape[:-1]:
+    output_shape_without_class_dim = list(output.shape)
+    del output_shape_without_class_dim[axis]
+    if list(target.shape) != output_shape_without_class_dim:
         raise ValueError(
             "Arguments `target` and `output` must have the same shape "
-            "up until the last dimension: "
+            "excluding the class dimension: "
             f"target.shape={target.shape}, output.shape={output.shape}"
         )
     if from_logits:
