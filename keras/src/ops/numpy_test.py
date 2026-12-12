@@ -20,6 +20,7 @@ from keras.src.backend.common import is_int_dtype
 from keras.src.backend.common import result_type
 from keras.src.backend.common import standardize_dtype
 from keras.src.ops import numpy as knp
+from keras.src.testing.op_test_case import DEFAULT_INPUT_DTYPES
 from keras.src.testing.op_test_case import BinaryOpTest
 from keras.src.testing.op_test_case import CreationOpTest
 from keras.src.testing.op_test_case import IntxOpTest
@@ -13892,6 +13893,22 @@ class PowerTest(BinaryOpTest):
                 "kernel."
             )
         self.check_input_dtypes(dtypes)
+
+    @parameterized.named_parameters(
+        named_product(dtype=DEFAULT_INPUT_DTYPES, scalar_side=["left", "right"])
+    )
+    def test_python_scalar_types(self, dtype, scalar_side):
+        if (dtype, scalar_side) == ("bool", "right") and (
+            config.x64_mode() == "enable_x64"
+        ):
+            self.skipTest(
+                "Under `jax_enable_x64`, `jnp.power(bool_array, 1)` is int32 "
+                "while `jnp.result_type(bool, int)` is int64."
+            )
+        (x, _), kwargs = self._first_case()
+        for scalar in (1, 1.0):
+            inputs = (scalar, x) if scalar_side == "left" else (x, scalar)
+            self.check_input_dtypes((dtype,), inputs, kwargs)
 
     def test_incompatible_shapes(self):
         with self.assertRaises(ValueError):

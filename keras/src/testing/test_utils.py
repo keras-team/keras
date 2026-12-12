@@ -177,7 +177,7 @@ def x64_mode_scope(mode):
     afterwards.
 
     Args:
-        mode: `"off"` or `"explicit_x64"`.
+        mode: `"off"`, `"explicit_x64"` or `"enable_x64"`.
     """
     # JAX's flag is set first and restored first, so it always matches the
     # Keras mode when `set_x64_mode` reconciles the two.
@@ -192,18 +192,20 @@ def x64_mode_scope(mode):
 
 @contextlib.contextmanager
 def jax_x64_scope(mode):
-    """Sets `jax_explicit_x64_dtypes` for the block, if JAX is installed.
+    """Sets JAX's 64-bit flags for the block, if JAX is installed.
 
     The op tests run their JAX reference in it, so the reference follows
     `keras.config.x64_mode()` on every backend.
 
     Args:
-        mode: `"off"` or `"explicit_x64"`.
+        mode: `"off"`, `"explicit_x64"` or `"enable_x64"`.
     """
     if not jax.available:
         yield
         return
+    previous_enable = jax.config.jax_enable_x64
     previous = jax.config.jax_explicit_x64_dtypes
+    jax.config.update("jax_enable_x64", mode == "enable_x64")
     jax.config.update(
         "jax_explicit_x64_dtypes", "allow" if mode == "explicit_x64" else "warn"
     )
@@ -211,6 +213,7 @@ def jax_x64_scope(mode):
         yield
     finally:
         jax.config.update("jax_explicit_x64_dtypes", previous)
+        jax.config.update("jax_enable_x64", previous_enable)
 
 
 def serialized_variable(layer, name):
