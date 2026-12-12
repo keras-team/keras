@@ -22,6 +22,8 @@ from keras.src.backend.common.backend_utils import (
 from keras.src.backend.torch.ops.core import cast
 from keras.src.backend.torch.ops.core import convert_to_tensor
 from keras.src.backend.torch.ops.core import get_device
+from keras.src.backend.torch.ops.core import to_torch_dtype
+from keras.src.backend.torch.ops.numpy import matmul as torch_matmul
 from keras.src.utils.argument_validation import standardize_tuple
 
 
@@ -1924,3 +1926,148 @@ def layer_normalization(x, gamma=None, beta=None, axis=-1, epsilon=None):
     x, normalized_shape, (gamma, beta), perm = operands
     outputs = tnn.layer_norm(x, normalized_shape, gamma, beta, epsilon)
     return outputs.permute(_inverse_permutation(perm))
+
+
+def _can_use_torch_grouped_mm(lhs, rhs, group_sizes, out_dtype):
+    if getattr(tnn, "grouped_mm", None) is None:
+        return False
+    if (
+        isinstance(lhs, DTensor)
+        or isinstance(rhs, DTensor)
+        or isinstance(group_sizes, DTensor)
+    ):
+        return False
+    device_type = lhs.device.type
+    if device_type not in ("cuda", "cpu", "mps"):
+        return False
+    lhs_dtype = standardize_dtype(lhs.dtype)
+    rhs_dtype = standardize_dtype(rhs.dtype)
+    if lhs_dtype != out_dtype or rhs_dtype != out_dtype:
+        return False
+    if device_type == "cuda":
+        if out_dtype != "bfloat16":
+            return False
+        if not torch.cuda.is_available() or torch.cuda.get_device_capability(
+            lhs.device
+        ) < (8, 0):
+            return False
+    elif torch.compiler.is_compiling():
+        if out_dtype not in ("bfloat16", "float16"):
+            return False
+    elif out_dtype not in ("float32", "bfloat16", "float16"):
+        return False
+    m, k = lhs.shape
+    g, _, n = rhs.shape
+    if (
+        isinstance(m, torch.SymInt)
+        or isinstance(k, torch.SymInt)
+        or isinstance(g, torch.SymInt)
+        or isinstance(n, torch.SymInt)
+    ):
+        return False
+    if m == 0 or g == 0 or k == 0 or n == 0:
+        return False
+    elem_bytes = lhs.element_size()
+    return (k * elem_bytes) % 16 == 0 and (n * elem_bytes) % 16 == 0
+
+
+def ragged_dot(lhs, rhs, group_sizes):
+    lhs = convert_to_tensor(lhs)
+    rhs = convert_to_tensor(rhs)
+    group_sizes = convert_to_tensor(group_sizes)
+
+    lhs_dtype = standardize_dtype(lhs.dtype)
+    rhs_dtype = standardize_dtype(rhs.dtype)
+    if lhs_dtype == "int8" and rhs_dtype == "int8":
+        out_dtype = "int32"
+    else:
+        out_dtype = result_type(lhs_dtype, rhs_dtype)
+
+    if _can_use_torch_grouped_mm(lhs, rhs, group_sizes, out_dtype):
+        offs = torch.cumsum(
+            group_sizes.to(device=lhs.device, dtype=torch.int32),
+            dim=0,
+            dtype=torch.int32,
+        )
+        m = lhs.shape[0]
+        row_mask = (
+            torch.arange(m, device=lhs.device, dtype=torch.int32).unsqueeze(1)
+            < offs[-1]
+        )
+        lhs_masked = torch.where(row_mask, lhs, lhs.new_zeros(())).contiguous()
+        out_raw = tnn.grouped_mm(lhs_masked, rhs.contiguous(), offs=offs)
+        if out_raw.requires_grad:
+            out_raw.register_hook(lambda g: g.contiguous())
+        return torch.where(row_mask, out_raw, out_raw.new_zeros(()))
+
+    is_dtensor = isinstance(lhs, DTensor)
+    if is_dtensor:
+        device_mesh = lhs.device_mesh
+        placements = lhs.placements
+        lhs = lhs.to_local()
+    if isinstance(rhs, DTensor):
+        rhs = rhs.to_local()
+    if isinstance(group_sizes, DTensor):
+        group_sizes = group_sizes.to_local()
+
+    def _attach_zero_grad(out_tensor):
+        if not (out_tensor.is_floating_point() or out_tensor.is_complex()):
+            return out_tensor
+        zero_grad = None
+        if lhs.requires_grad:
+            zero_grad = lhs[:0].sum().to(torch_out_dtype)
+        if rhs.requires_grad:
+            rhs_zero = rhs[:0].sum().to(torch_out_dtype)
+            zero_grad = rhs_zero if zero_grad is None else zero_grad + rhs_zero
+        return out_tensor if zero_grad is None else out_tensor + zero_grad
+
+    m = lhs.shape[0]
+    g, _, n = rhs.shape
+    torch_out_dtype = to_torch_dtype(out_dtype)
+    if m == 0 or g == 0:
+        out = _attach_zero_grad(
+            torch.zeros((m, n), dtype=torch_out_dtype, device=lhs.device)
+        )
+    elif (
+        not torch.compiler.is_compiling()
+        and not isinstance(m, torch.SymInt)
+        and not isinstance(g, torch.SymInt)
+        and lhs.device.type != "meta"
+    ):
+        gs_list = [int(v) for v in group_sizes.tolist()]
+        chunks = []
+        cur = 0
+        for g_idx, sz in enumerate(gs_list):
+            if sz <= 0 or cur >= m:
+                cur += max(sz, 0)
+                continue
+            end = min(cur + sz, m)
+            chunks.append(torch_matmul(lhs[cur:end], rhs[g_idx]))
+            cur = end
+        if cur < m:
+            chunks.append(
+                torch.zeros(
+                    (m - cur, n), dtype=torch_out_dtype, device=lhs.device
+                )
+            )
+        out = torch.cat(chunks, dim=0)
+        if cur == 0:
+            out = _attach_zero_grad(out)
+    else:
+        gs_int = group_sizes.to(device=lhs.device, dtype=torch.int64)
+        ends = torch.cumsum(gs_int, dim=0)
+        starts = ends - gs_int
+        row_idx = torch.arange(m, device=lhs.device, dtype=torch.int64)
+        out = torch.zeros((m, n), dtype=torch_out_dtype, device=lhs.device)
+        zero_in = lhs.new_zeros(())
+        zero_out = out.new_zeros(())
+        for g_idx in range(g):
+            mask = (
+                (row_idx >= starts[g_idx]) & (row_idx < ends[g_idx])
+            ).unsqueeze(1)
+            chunk = torch_matmul(torch.where(mask, lhs, zero_in), rhs[g_idx])
+            out = out + torch.where(mask, chunk, zero_out)
+
+    if is_dtensor:
+        out = DTensor.from_local(out, device_mesh, placements)
+    return out

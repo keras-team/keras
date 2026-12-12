@@ -3633,3 +3633,179 @@ def space_to_depth(x, block_size, data_format="channels_last"):
             x
         )
     return backend.ops.nn.space_to_depth(x, block_size, data_format=data_format)
+
+
+def _ragged_dot_shape_and_dtype(x):
+    shape = getattr(x, "shape", None)
+    dtype = getattr(x, "dtype", None)
+    if shape is None or dtype is None:
+        tensor = backend.ops.convert_to_tensor(x)
+        return tuple(tensor.shape), standardize_dtype(tensor.dtype)
+    return tuple(shape), standardize_dtype(dtype)
+
+
+def _validate_and_compute_ragged_dot_spec(lhs, rhs, group_sizes):
+    lhs_shape, lhs_dtype = _ragged_dot_shape_and_dtype(lhs)
+    rhs_shape, rhs_dtype = _ragged_dot_shape_and_dtype(rhs)
+    gs_shape, gs_dtype = _ragged_dot_shape_and_dtype(group_sizes)
+
+    if len(lhs_shape) != 2:
+        raise ValueError(
+            "Argument `lhs` must be a 2-D tensor of shape `(M, K)`. "
+            f"Received: lhs.shape={lhs_shape}"
+        )
+    if len(rhs_shape) != 3:
+        raise ValueError(
+            "Argument `rhs` must be a 3-D tensor of shape `(G, K, N)`. "
+            f"Received: rhs.shape={rhs_shape}"
+        )
+    if len(gs_shape) != 1:
+        raise ValueError(
+            "Argument `group_sizes` must be a 1-D tensor of shape `(G,)`. "
+            f"Received: group_sizes.shape={gs_shape}"
+        )
+    if not dtypes.is_int_dtype(gs_dtype):
+        raise ValueError(
+            "Argument `group_sizes` must have an integer dtype. "
+            f"Received: group_sizes.dtype={gs_dtype}"
+        )
+
+    m, k_lhs = lhs_shape
+    g_rhs, k_rhs, n = rhs_shape
+    (g_gs,) = gs_shape
+    if k_lhs is not None and k_rhs is not None and k_lhs != k_rhs:
+        raise ValueError(
+            "Contracting dimension `K` of `lhs` and `rhs` must match. "
+            f"Received: lhs.shape={lhs_shape}, rhs.shape={rhs_shape}"
+        )
+    if g_rhs is not None and g_gs is not None and g_rhs != g_gs:
+        raise ValueError(
+            "Number of groups `G` in `rhs` and `group_sizes` must match. "
+            f"Received: rhs.shape={rhs_shape}, "
+            f"group_sizes.shape={gs_shape}"
+        )
+
+    if lhs_dtype == "int8" and rhs_dtype == "int8":
+        out_dtype = "int32"
+    else:
+        out_dtype = result_type(lhs_dtype, rhs_dtype)
+    return (m, n), out_dtype
+
+
+class RaggedDot(Operation):
+    def call(self, lhs, rhs, group_sizes):
+        return _ragged_dot(lhs, rhs, group_sizes)
+
+    def compute_output_spec(self, lhs, rhs, group_sizes):
+        output_shape, out_dtype = _validate_and_compute_ragged_dot_spec(
+            lhs, rhs, group_sizes
+        )
+        return KerasTensor(output_shape, dtype=out_dtype)
+
+
+@keras_export(["keras.ops.ragged_dot", "keras.ops.nn.ragged_dot"])
+def ragged_dot(lhs, rhs, group_sizes):
+    """Ragged matrix multiplication across variable-sized groups.
+
+    Computes a grouped matrix multiplication where contiguous row slices of
+    `lhs` (whose lengths are given by `group_sizes`) are multiplied by the
+    corresponding expert/group matrix in `rhs`:
+
+    `out[start_i:end_i] = lhs[start_i:end_i] @ rhs[i]`
+
+    where `start_i = sum(group_sizes[:i])` and
+    `end_i = start_i + group_sizes[i]`. Any trailing rows of `lhs` beyond
+    `sum(group_sizes)` produce zeros in the output.
+
+    Args:
+        lhs: 2-D tensor of shape `(M, K)`.
+        rhs: 3-D tensor of shape `(G, K, N)`.
+        group_sizes: 1-D integer tensor of shape `(G,)` with non-negative
+            group sizes satisfying `sum(group_sizes) <= M`.
+
+    Returns:
+        A 2-D tensor of shape `(M, N)`.
+
+    Example:
+
+    >>> lhs = keras.ops.convert_to_tensor(
+    ...     [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]
+    ... )
+    >>> rhs = keras.ops.convert_to_tensor(
+    ...     [[[1.0, 0.0], [0.0, 1.0]], [[2.0, 0.0], [0.0, 2.0]]]
+    ... )
+    >>> group_sizes = keras.ops.convert_to_tensor([2, 1], dtype="int32")
+    >>> keras.ops.ragged_dot(lhs, rhs, group_sizes)
+    array([[ 1.,  2.],
+           [ 3.,  4.],
+           [10., 12.]], dtype=float32)
+    """
+    if any_symbolic_tensors((lhs, rhs, group_sizes)):
+        return RaggedDot().symbolic_call(lhs, rhs, group_sizes)
+    return _ragged_dot(lhs, rhs, group_sizes)
+
+
+def _ragged_dot(lhs, rhs, group_sizes):
+    lhs = backend.ops.convert_to_tensor(lhs)
+    rhs = backend.ops.convert_to_tensor(rhs)
+    group_sizes = backend.ops.convert_to_tensor(group_sizes)
+    _, out_dtype = _validate_and_compute_ragged_dot_spec(lhs, rhs, group_sizes)
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.nn, "ragged_dot"
+    ):
+        return backend.ops.nn.ragged_dot(lhs, rhs, group_sizes)
+
+    lhs_dtype = standardize_dtype(lhs.dtype)
+    rhs_dtype = standardize_dtype(rhs.dtype)
+    if not (lhs_dtype == "int8" and rhs_dtype == "int8"):
+        if lhs_dtype != out_dtype:
+            lhs = backend.ops.cast(lhs, out_dtype)
+        if rhs_dtype != out_dtype:
+            rhs = backend.ops.cast(rhs, out_dtype)
+
+    if standardize_dtype(group_sizes.dtype) not in ("int32", "int64"):
+        group_sizes = backend.ops.cast(group_sizes, "int32")
+
+    lhs_shape = backend.ops.shape(lhs)
+    rhs_shape = backend.ops.shape(rhs)
+    m = lhs_shape[0]
+    n = rhs_shape[2]
+    # Check static shape dims only; backend.ops.shape returns symbolic tensors
+    # in TF graph mode, which cannot be used as Python bools.
+    if lhs.shape[0] == 0 or rhs.shape[0] == 0:
+        out = backend.ops.numpy.zeros((m, n), dtype=out_dtype)
+        if dtypes.is_float_dtype(out_dtype):
+            zero_grad = backend.ops.numpy.add(
+                backend.ops.cast(backend.ops.numpy.sum(lhs[:0]), out_dtype),
+                backend.ops.cast(backend.ops.numpy.sum(rhs[:0]), out_dtype),
+            )
+            out = backend.ops.numpy.add(out, zero_grad)
+        return out
+    ends = backend.ops.numpy.cumsum(group_sizes, axis=0)
+    starts = ends - group_sizes
+    row_idx = backend.ops.numpy.arange(m, dtype=ends.dtype)
+    zero_in = backend.ops.numpy.zeros((), dtype=lhs.dtype)
+
+    def step(carry, weight):
+        idx, acc = carry
+        start = starts[idx]
+        end = ends[idx]
+        mask = backend.ops.numpy.logical_and(
+            backend.ops.numpy.greater_equal(row_idx, start),
+            backend.ops.numpy.less(row_idx, end),
+        )
+        mask_2d = backend.ops.numpy.expand_dims(mask, axis=-1)
+        lhs_masked = backend.ops.numpy.where(mask_2d, lhs, zero_in)
+        chunk = backend.ops.numpy.matmul(lhs_masked, weight)
+        if standardize_dtype(chunk.dtype) != out_dtype:
+            chunk = backend.ops.cast(chunk, out_dtype)
+        acc = backend.ops.numpy.where(mask_2d, chunk, acc)
+        next_carry = (idx + 1, acc)
+        return next_carry, next_carry
+
+    init = (
+        backend.ops.numpy.zeros((), dtype="int32"),
+        backend.ops.numpy.zeros((m, n), dtype=out_dtype),
+    )
+    (_, out), _ = backend.ops.scan(step, init, rhs)
+    return out
