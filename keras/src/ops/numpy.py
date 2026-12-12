@@ -7996,11 +7996,7 @@ class SearchSorted(Operation):
         self.side = side
 
     def call(self, sorted_sequence, values):
-        sorted_sequence = backend.ops.convert_to_tensor(sorted_sequence)
-        values = backend.ops.convert_to_tensor(values)
-        return backend.ops.numpy.searchsorted(
-            sorted_sequence, values, side=self.side
-        )
+        return _searchsorted(sorted_sequence, values, side=self.side)
 
     def compute_output_spec(self, sorted_sequence, values):
         if len(sorted_sequence.shape) != 1:
@@ -8035,10 +8031,67 @@ def searchsorted(sorted_sequence, values, side="left"):
     """
     if any_symbolic_tensors((sorted_sequence, values)):
         return SearchSorted(side=side).symbolic_call(sorted_sequence, values)
+    return _searchsorted(sorted_sequence, values, side=side)
 
+
+def _searchsorted(sorted_sequence, values, side="left"):
     sorted_sequence = backend.ops.convert_to_tensor(sorted_sequence)
     values = backend.ops.convert_to_tensor(values)
-    return backend.ops.numpy.searchsorted(sorted_sequence, values, side=side)
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "searchsorted"
+    ):
+        return backend.ops.numpy.searchsorted(
+            sorted_sequence, values, side=side
+        )
+    if side not in ("left", "right"):
+        raise ValueError(
+            f"`side` must be either `left` or `right`. Received: side={side}"
+        )
+    if len(sorted_sequence.shape) != 1:
+        raise ValueError(
+            "`searchsorted` only supports 1-D sorted sequences. "
+            "You can use `keras.ops.vectorized_map` "
+            "to extend it to N-D sequences. Received: "
+            f"sorted_sequence.shape={sorted_sequence.shape}"
+        )
+    sequence_len = sorted_sequence.shape[0]
+    out_type = (
+        "int32"
+        if sequence_len is not None and sequence_len <= np.iinfo(np.int32).max
+        else "int64"
+    )
+    if sequence_len == 0:
+        return backend.ops.numpy.zeros_like(values, dtype=out_type)
+    if sequence_len is None:
+        sequence_len = backend.ops.shape(sorted_sequence)[0]
+        num_steps = backend.ops.numpy.where(
+            backend.ops.numpy.greater(sequence_len, 0), 31, 0
+        )
+    else:
+        num_steps = sequence_len.bit_length()
+    low = backend.ops.numpy.zeros_like(values, dtype=out_type)
+    high = backend.ops.numpy.full_like(values, sequence_len, dtype=out_type)
+
+    def body(_, state):
+        low, high = state
+        mid = backend.ops.numpy.add(
+            low,
+            backend.ops.numpy.floor_divide(
+                backend.ops.numpy.subtract(high, low), 2
+            ),
+        )
+        mid_value = backend.ops.numpy.take(sorted_sequence, mid)
+        if side == "left":
+            go_left = backend.ops.numpy.less_equal(values, mid_value)
+        else:
+            go_left = backend.ops.numpy.less(values, mid_value)
+        return (
+            backend.ops.numpy.where(go_left, low, mid),
+            backend.ops.numpy.where(go_left, mid, high),
+        )
+
+    _, high = backend.ops.fori_loop(0, num_steps, body, (low, high))
+    return high
 
 
 class Sign(ElementwiseUnaryOperation):
@@ -10365,7 +10418,7 @@ def _histogram(x, bins=10, range=None):
     bin_edges = backend.ops.numpy.linspace(
         min_val, max_val, bins + 1, dtype=dtype
     )
-    bin_indices = backend.ops.numpy.searchsorted(bin_edges, x, side="right")
+    bin_indices = _searchsorted(bin_edges, x, side="right")
     bin_indices = backend.ops.numpy.where(
         backend.ops.numpy.equal(x, bin_edges[-1]), bins, bin_indices
     )
