@@ -4614,6 +4614,24 @@ class NumpyTwoInputOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(knp.LogicalOr()(x, True), np.logical_or(x, True))
         self.assertAllClose(knp.LogicalOr()(True, x), np.logical_or(True, x))
 
+    @parameterized.named_parameters(
+        named_product(
+            op_name=["linspace", "logspace", "geomspace"],
+            axis=[0, 1, 2, -1, -3],
+            endpoint=[True, False],
+        )
+    )
+    def test_space_ops_array_inputs_axis(self, op_name, axis, endpoint):
+        start = np.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], dtype="float32")
+        stop = start * 3
+        actual = getattr(knp, op_name)(
+            start, stop, 5, endpoint=endpoint, axis=axis
+        )
+        expected = getattr(np, op_name)(
+            start, stop, 5, endpoint=endpoint, axis=axis
+        )
+        self.assertAllClose(actual, expected, rtol=1e-4)
+
     def test_logspace(self):
         self.assertAllClose(
             knp.logspace(0, 10, 5),
