@@ -271,6 +271,8 @@ keras/src/trainers/data_adapters/array_data_adapter_test.py::TestArrayDataAdapte
 keras/src/trainers/data_adapters/array_data_adapter_test.py::TestArrayDataAdapter::test_basic_flow_torch_float64_true
 keras/src/trainers/data_adapters/array_data_adapter_test.py::TestArrayDataAdapter::test_errors
 keras/src/trainers/data_adapters/array_data_adapter_test.py::TestArrayDataAdapter::test_multi_inputs_and_outputs
+keras/src/trainers/data_adapters/array_data_adapter_test.py::TestArrayDataAdapter::test_tf_dataset_reshuffles_every_epoch_batch
+keras/src/trainers/data_adapters/array_data_adapter_test.py::TestArrayDataAdapter::test_tf_dataset_reshuffles_every_epoch_true
 keras/src/trainers/data_adapters/generator_data_adapter_test.py::GeneratorDataAdapterTest::test_basic_flow_no_weight_tf
 keras/src/trainers/data_adapters/generator_data_adapter_test.py::GeneratorDataAdapterTest::test_basic_flow_use_weight_tf
 keras/src/trainers/data_adapters/generator_data_adapter_test.py::GeneratorDataAdapterTest::test_sparse_tensors_tf
