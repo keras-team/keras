@@ -120,14 +120,17 @@ def randint(shape, minval, maxval, dtype="int32", seed=None):
 
 def truncated_normal(shape, mean=0.0, stddev=1.0, dtype=None, seed=None):
     dtype = to_torch_dtype(dtype)
-    # Take a larger standard normal dist, discard values outside 2 * stddev
-    # Offset by mean and stddev
-    x = normal(tuple(shape) + (4,), mean=0, stddev=1, dtype=dtype, seed=seed)
-    valid = (x > -2) & (x < 2)
-    indexes = valid.max(-1, keepdim=True)[1]
     trunc_x = torch.empty(shape, dtype=dtype, device=get_device())
-    trunc_x.data.copy_(x.gather(-1, indexes).squeeze(-1))
-    trunc_x.data.mul_(stddev).add_(mean)
+    generator = None if get_device() == "meta" else torch_seed_generator(seed)
+    torch.nn.init.trunc_normal_(
+        trunc_x,
+        mean=0.0,
+        std=1.0,
+        a=-2.0,
+        b=2.0,
+        generator=generator,
+    )
+    trunc_x.mul_(stddev).add_(mean)
     return trunc_x
 
 
