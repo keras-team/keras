@@ -275,8 +275,10 @@ def get_file(
             The default `"auto"` corresponds to `["tar", "zip"]`.
             None or an empty list will return no matches found.
         cache_dir: Location to store cached files, when None it
-            defaults ether `$KERAS_HOME` if the `KERAS_HOME` environment
-            variable is set or `~/.keras/`.
+            defaults either `$KERAS_HOME` if the `KERAS_HOME` environment
+            variable is set or `~/.keras/`. The directory is created if it
+            does not exist. If it cannot be written to, files are stored
+            under a `.keras` folder in the system temp directory instead.
         force_download: If `True`, the file will always be re-downloaded
             regardless of the cache state.
 
@@ -303,6 +305,14 @@ def get_file(
         file_hash = md5_hash
         hash_algorithm = "md5"
     datadir_base = os.path.expanduser(cache_dir)
+    if not is_remote_path(datadir_base):
+        try:
+            os.makedirs(datadir_base, exist_ok=True)
+        except OSError:
+            # `cache_dir` can't be created (e.g. read-only parent), so fall
+            # through to the writability check below, which falls back to a
+            # tmp location.
+            pass
     if not os.access(datadir_base, os.W_OK):
         datadir_base = os.path.join(
             "/tmp" if os.path.isdir("/tmp") else tempfile.gettempdir(), ".keras"
