@@ -1525,10 +1525,6 @@ def sparse_categorical_crossentropy(target, output, from_logits=False, axis=-1):
     Returns:
         Output tensor.
     """
-    if axis != -1 and axis != len(output.shape) - 1:
-        raise ValueError(
-            f"Only axis=-1 is currently supported. Received: axis={axis}"
-        )
     output, from_logits = _get_logits(
         output, from_logits, "Softmax", "sparse_categorical_crossentropy"
     )
@@ -1538,15 +1534,20 @@ def sparse_categorical_crossentropy(target, output, from_logits=False, axis=-1):
     output = tf.convert_to_tensor(output)
     if not is_float_dtype(output.dtype):
         output = tf.cast(output, config.floatx())
-    if len(target.shape) == len(output.shape) and target.shape[-1] == 1:
-        target = tf.squeeze(target, axis=-1)
-
     if len(output.shape) < 1:
         raise ValueError(
             "Argument `output` must be at least rank 1. "
             "Received: "
             f"output.shape={output.shape}"
         )
+    if len(target.shape) == len(output.shape) and target.shape[axis] == 1:
+        target = tf.squeeze(target, axis=axis)
+    if axis != -1 and axis != len(output.shape) - 1:
+        class_axis = axis % len(output.shape)
+        perm = [i for i in range(len(output.shape)) if i != class_axis] + [
+            class_axis
+        ]
+        output = tf.transpose(output, perm=perm)
     if len(target.shape) != len(output.shape[:-1]):
         raise ValueError(
             "Argument `output` must have rank (ndim) `target.ndim - 1`. "
