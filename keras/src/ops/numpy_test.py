@@ -6094,6 +6094,12 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(knp.Clip(0, 1)(x), np.clip(x, 0, 1))
         self.assertAllClose(knp.Clip(0, 1)(x), np.clip(x, 0, 1))
 
+    def test_clip_min_greater_than_max(self):
+        # Like NumPy, the result is `x_max` when `x_min > x_max`.
+        x = np.array([-1.0, 0.5, 1.5, 3.0])
+        self.assertAllClose(knp.clip(x, 2, 1), np.clip(x, 2, 1))
+        self.assertAllClose(knp.clip(x, 2, 1), np.ones((4,)))
+
     def test_concatenate(self):
         x = np.array([[1, 2, 3], [3, 2, 1]])
         y = np.array([[4, 5, 6], [6, 5, 4]])
