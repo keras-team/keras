@@ -46,6 +46,7 @@ _METADATA_FILENAME = "metadata.json"
 _VARS_FNAME = "model.weights"  # Will become e.g. "model.weights.h5"
 _VARS_FNAME_H5 = f"{_VARS_FNAME}.h5"
 _ASSETS_DIRNAME = "assets"
+_QUANTIZED_POLICY_KEY = "quantized_dtype_policy"
 _MEMORY_UPPER_BOUND = 0.5  # 50%
 
 
@@ -381,6 +382,7 @@ def _load_model_from_dir(dirpath, custom_objects, compile, safe_mode):
             visited_saveables=set(),
             failed_saveables=failed_saveables,
             error_msgs=error_msgs,
+            restore_quantization=True,
         )
 
     finally:
@@ -535,6 +537,7 @@ def _load_model_from_fileobj(fileobj, custom_objects, compile, safe_mode):
                 visited_saveables=set(),
                 failed_saveables=failed_saveables,
                 error_msgs=error_msgs,
+                restore_quantization=True,
             )
         finally:
             if weights_store:
@@ -772,6 +775,9 @@ def _save_state(
             metadata = {"name": saveable.name}
         else:
             metadata = None
+        quantization_mode = getattr(saveable, "quantization_mode", None)
+        if metadata is not None and quantization_mode is not None:
+            metadata[_QUANTIZED_POLICY_KEY] = saveable._own_dtype_policy.name
         saveable.save_own_variables(
             weights_store.make(inner_path, metadata=metadata)
         )
@@ -813,6 +819,7 @@ def _load_state(
     visited_saveables=None,
     failed_saveables=None,
     error_msgs=None,
+    restore_quantization=False,
 ):
     from keras.src.saving.keras_saveable import KerasSaveable
 
@@ -838,6 +845,8 @@ def _load_state(
         store = weights_store.get(inner_path)
         if skip_mismatch or failed_saveables is not None:
             try:
+                if restore_quantization:
+                    _restore_quantized_policy(saveable, store)
                 saveable.load_own_variables(store)
             except Exception as e:
                 if failed_saveables is not None:
@@ -845,6 +854,8 @@ def _load_state(
                 error_msgs[id(saveable)] = saveable, e
                 failure = True
         else:
+            if restore_quantization:
+                _restore_quantized_policy(saveable, store)
             saveable.load_own_variables(store)
 
     if hasattr(saveable, "load_assets") and assets_store:
@@ -878,6 +889,7 @@ def _load_state(
                 visited_saveables=visited_saveables,
                 failed_saveables=failed_saveables,
                 error_msgs=error_msgs,
+                restore_quantization=restore_quantization,
             )
         elif isinstance(child_obj, (list, dict, tuple)):
             _load_container_state(
@@ -891,6 +903,7 @@ def _load_state(
                 visited_saveables=visited_saveables,
                 failed_saveables=failed_saveables,
                 error_msgs=error_msgs,
+                restore_quantization=restore_quantization,
             )
 
     if failed_saveables is not None:
@@ -904,6 +917,23 @@ def _load_state(
         if failed_saveables is not None and id(saveable) in failed_saveables:
             failed_saveables.remove(id(saveable))
             error_msgs.pop(id(saveable))
+
+
+def _restore_quantized_policy(saveable, store):
+    """Quantizes a float layer whose saved variables are quantized.
+
+    `Model.quantize` quantizes the leaf layers. A leaf that its parent
+    creates in `__init__` or `build` (the projections of
+    `MultiHeadAttention`, the sublayers of a subclassed layer or model) is
+    rebuilt in float from the parent's config, so its dtype policy is taken
+    from the weights file, where `_save_state` records it.
+    """
+    policy_name = store.metadata.get(_QUANTIZED_POLICY_KEY)
+    if policy_name is None or not getattr(saveable, "built", False):
+        return
+    if saveable.quantization_mode is not None:
+        return
+    saveable.dtype_policy = policy_name
 
 
 def _get_unique_name(name, used_names):
@@ -984,6 +1014,7 @@ def _load_container_state(
     failed_saveables,
     error_msgs,
     visited_containers=None,
+    restore_quantization=False,
 ):
     from keras.src.saving.keras_saveable import KerasSaveable
 
@@ -1012,6 +1043,7 @@ def _load_container_state(
                 visited_saveables=visited_saveables,
                 failed_saveables=failed_saveables,
                 error_msgs=error_msgs,
+                restore_quantization=restore_quantization,
             )
         elif isinstance(saveable, (list, dict, tuple)):
             name = _get_unique_name("container", used_names)
@@ -1041,6 +1073,7 @@ def _load_container_state(
                     failed_saveables=tracked_failures,
                     error_msgs=tracked_errors,
                     visited_containers=visited_containers,
+                    restore_quantization=restore_quantization,
                 )
                 if tracked_failures:
                     # Legacy files saved before PR #22362 didn't write the
@@ -1067,6 +1100,7 @@ def _load_container_state(
                 failed_saveables=failed_saveables,
                 error_msgs=error_msgs,
                 visited_containers=visited_containers,
+                restore_quantization=restore_quantization,
             )
 
 
@@ -1393,6 +1427,17 @@ class H5IOStore:
     def has_path(self, path):
         """Return True if a group exists at `path` in the H5 file."""
         return path in self.h5_file
+
+    @property
+    def metadata(self):
+        """The metadata saved with the current H5 entry group."""
+        attrs = getattr(self._h5_entry_group, "attrs", None)
+        if attrs is None:
+            return {}
+        return {
+            key: value.decode() if isinstance(value, bytes) else value
+            for key, value in attrs.items()
+        }
 
     def close(self):
         self.h5_file.close()
