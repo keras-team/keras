@@ -7298,6 +7298,16 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
         expected = np.searchsorted(a, v).astype("int32")
         self.assertAllEqual(knp.searchsorted(a, v), expected)
 
+        # Different dtypes for the sequence and the values
+        a = np.array([1, 2, 2, 3, 4, 5, 5], dtype="int32")
+        v = np.array([4, 3, 5, 1, 2], dtype="int64")
+        expected = np.searchsorted(a, v).astype("int32")
+        self.assertAllEqual(knp.searchsorted(a, v), expected)
+        a = np.array([0.5, 1.5, 2.5], dtype="float32")
+        v = np.array([0, 2, 3])
+        expected = np.searchsorted(a, v, side="right").astype("int32")
+        self.assertAllEqual(knp.searchsorted(a, v, side="right"), expected)
+
     def test_sign(self):
         x = np.array([[1, -2, 3], [-3, 2, -1]])
         self.assertAllClose(knp.sign(x), np.sign(x))
