@@ -314,6 +314,7 @@ class Distiller(Model):
         self._student_feature_extractor = self._create_feature_extractor(
             self.student, student_layer_names
         )
+        self._cached_student_features = None
 
     def _create_feature_extractor(self, model, layer_names):
         """Create a feature extractor for a model.
@@ -362,6 +363,13 @@ class Distiller(Model):
 
     def _extract_all_student_features(self, x, y_pred, training):
         """Extract all student features in a single forward pass."""
+        if (
+            self._cached_student_features is not None
+            and self._cached_student_features.get("final_output") is y_pred
+        ):
+            features = self._cached_student_features
+            self._cached_student_features = None
+            return features
         if self._student_feature_extractor is not None:
             return self._student_feature_extractor(x, training=training)
         else:
@@ -414,6 +422,17 @@ class Distiller(Model):
 
     def call(self, inputs, training=None, **kwargs):
         """Forward pass returns student predictions."""
+        if (
+            self._student_feature_extractor is not None
+            and self.student_loss_weight < 1.0
+            and not kwargs
+        ):
+            features = self._student_feature_extractor(
+                inputs, training=training
+            )
+            self._cached_student_features = features
+            return features["final_output"]
+        self._cached_student_features = None
         return self.student(inputs, training=training, **kwargs)
 
     def compute_loss(
