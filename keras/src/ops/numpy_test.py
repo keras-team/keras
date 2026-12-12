@@ -7930,7 +7930,14 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
             knp.Correlate(mode="full")(x, y), np.correlate(x, y, mode="full")
         )
 
-    def test_select(self):
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_select(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
+        with self.assertRaisesRegex(
+            ValueError, "condlist and choicelist must have the same length"
+        ):
+            knp.select([True], [1, 2])
         x = np.arange(6)
         condlist = [x < 3, x > 3]
         choicelist = [x, x**2]
