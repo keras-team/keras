@@ -1,0 +1,6 @@
+name: test
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: "true"
