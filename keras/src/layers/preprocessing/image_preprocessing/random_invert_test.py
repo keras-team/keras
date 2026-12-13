@@ -51,6 +51,22 @@ class RandomInvertTest(testing.TestCase):
         output = layer(input_data)
         self.assertAllClose(1 - input_data, output)
 
+    def test_random_invert_value_range_not_starting_at_zero(self):
+        data_format = config.image_data_format()
+        if data_format == "channels_last":
+            input_data = np.random.uniform(-1, 1, (1, 8, 8, 3))
+        else:
+            input_data = np.random.uniform(-1, 1, (1, 3, 8, 8))
+        layer = layers.RandomInvert(
+            factor=(1, 1),
+            value_range=[-1, 1],
+            data_format=data_format,
+            seed=1337,
+        )
+        output = layer(input_data)
+        # -1 + 1 - x = -x
+        self.assertAllClose(-input_data, output)
+
     def test_tf_data_compatibility(self):
         data_format = config.image_data_format()
         if data_format == "channels_last":
