@@ -309,10 +309,6 @@ class EinsumDense(Layer):
             raise ValueError(
                 "lora is already enabled. This can only be done once per layer."
             )
-        if self.quantization_mode == "gptq":
-            raise NotImplementedError(
-                "lora is not currently supported with GPTQ quantization."
-            )
         self._check_lora_supported(self.quantization_mode)
         self._tracker.unlock()
 
@@ -334,7 +330,8 @@ class EinsumDense(Layer):
             dtype="float32",
             regularizer=self.kernel_regularizer,
         )
-        self._kernel.trainable = False
+        if not self._strategy_owns_weight_storage():
+            self._kernel.trainable = False
         self._tracker.lock()
         self.lora_enabled = True
         self.lora_rank = rank

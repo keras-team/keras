@@ -5,7 +5,9 @@ from keras.src.api_export import keras_export
 from keras.src.backend import config
 from keras.src.backend.common import KerasTensor
 from keras.src.layers.preprocessing.data_layer import DataLayer
+from keras.src.trainers.data_adapters import data_adapter_utils
 from keras.src.utils import argument_validation
+from keras.src.utils import dataset_utils
 from keras.src.utils import numerical_utils
 from keras.src.utils.module_utils import tensorflow as tf
 from keras.src.utils.progbar import Progbar
@@ -198,7 +200,7 @@ class Discretization(DataLayer):
                 "with `bin_boundaries`, use `num_bins` instead."
             )
         self.reset_state()
-        if isinstance(data, tf.data.Dataset):
+        if dataset_utils.is_tf_dataset(data):
             if steps is None and hasattr(data, "cardinality"):
                 cardinality = data.cardinality()
                 if cardinality.numpy() not in (
@@ -217,7 +219,7 @@ class Discretization(DataLayer):
         elif hasattr(data, "__iter__") and not (
             isinstance(data, np.ndarray)
             or backend.ops.is_tensor(data)
-            or tf.is_tensor(data)
+            or data_adapter_utils.is_tensorflow_tensor(data)
         ):
             progbar = Progbar(target=steps, unit_name="step")
             for i, batch in enumerate(data):
