@@ -9628,9 +9628,7 @@ class Trapezoid(Operation):
         self.axis = axis
 
     def call(self, y):
-        return backend.ops.numpy.trapezoid(
-            y, x=self.x, dx=self.dx, axis=self.axis
-        )
+        return _trapezoid(y, x=self.x, dx=self.dx, axis=self.axis)
 
     def compute_output_spec(self, y):
         out_shape = list(y.shape)
@@ -9661,7 +9659,33 @@ def trapezoid(y, x=None, dx=1.0, axis=-1):
     """
     if any_symbolic_tensors((y,)):
         return Trapezoid(x=x, dx=dx, axis=axis).symbolic_call(y)
-    return backend.ops.numpy.trapezoid(y, x=x, dx=dx, axis=axis)
+    return _trapezoid(y, x=x, dx=dx, axis=axis)
+
+
+def _trapezoid(y, x=None, dx=1.0, axis=-1):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "trapezoid"
+    ):
+        return backend.ops.numpy.trapezoid(y, x=x, dx=dx, axis=axis)
+    y = backend.ops.convert_to_tensor(y)
+    dtype = dtypes.promote_to_float_dtype(y.dtype)
+    y = backend.ops.cast(y, dtype)
+    if x is None:
+        dx = backend.ops.convert_to_tensor(dx, dtype=dtype)
+    else:
+        x = backend.ops.convert_to_tensor(x, dtype=dtype)
+        if len(x.shape) == 1:
+            dx = backend.ops.numpy.diff(x)
+        else:
+            dx = backend.ops.numpy.moveaxis(
+                backend.ops.numpy.diff(x, axis=axis), axis, -1
+            )
+    y = backend.ops.numpy.moveaxis(y, axis, -1)
+    y = backend.ops.numpy.add(y[..., 1:], y[..., :-1])
+    return backend.ops.numpy.multiply(
+        backend.ops.numpy.sum(backend.ops.numpy.multiply(dx, y), axis=-1),
+        0.5,
+    )
 
 
 class Mean(Operation):
