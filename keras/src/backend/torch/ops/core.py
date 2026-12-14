@@ -437,11 +437,12 @@ def convert_to_tensor(x, dtype=None, sparse=None, ragged=None):
         elif isinstance(x, bool):
             dt = torch.bool
         elif isinstance(x, int):
-            dt = torch.int64 if x < -(2**31) or x >= 2**31 else torch.int32
+            big = x < -(2**31) or x >= 2**31
+            dt = torch.int64 if big else to_torch_dtype(int)
         elif isinstance(x, float):
             dt = to_torch_dtype(floatx())
         else:
-            dt = torch.complex64
+            dt = to_torch_dtype(complex)
         return full_from_python_number((), x, dt)
     if isinstance(x, (torch.SymInt, torch.SymFloat)):
         # Scalar symbolic values from torch.export can't go through numpy.
