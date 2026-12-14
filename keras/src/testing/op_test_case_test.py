@@ -414,9 +414,17 @@ class OpTestTest(testing.TestCase):
             def test_flag(self):
                 self.assertFalse(config._use_backend_agnostic_ops())
 
+            def test_eager_backend_agnostic(self):
+                self.assertTrue(config._use_backend_agnostic_ops())
+                self.skipTest("overridden")
+
         out = outcomes(Case)
         self.assertEqual(out["test_flag"], "passed")
         self.assertRegex(out["test_flag_backend_agnostic"], "^failed: ")
+        self.assertEqual(out["test_eager"], "passed")
+        self.assertEqual(
+            out["test_eager_backend_agnostic"], "skipped: overridden"
+        )
         self.assertIn("test_input_dtypes_int8_backend_agnostic", out)
         self.assertNotIn("test_serialization_backend_agnostic", out)
         self.assertFalse(config._use_backend_agnostic_ops())
