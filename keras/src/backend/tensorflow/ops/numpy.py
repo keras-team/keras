@@ -1155,10 +1155,6 @@ def bitwise_left_shift(x, y):
     return tf.bitwise.left_shift(x, y)
 
 
-def left_shift(x, y):
-    return bitwise_left_shift(x, y)
-
-
 def bitwise_right_shift(x, y):
     x = convert_to_tensor(x)
     if not isinstance(y, int):
@@ -1167,10 +1163,6 @@ def bitwise_right_shift(x, y):
         x = tf.cast(x, dtype)
         y = tf.cast(y, dtype)
     return tf.bitwise.right_shift(x, y)
-
-
-def right_shift(x, y):
-    return bitwise_right_shift(x, y)
 
 
 def blackman(x):

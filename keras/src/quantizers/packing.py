@@ -117,7 +117,7 @@ def _bitfield_decode(bits, dtype):
         mask = ops.array((1 << bits) - 1, dtype=x.dtype)
         fields = []
         for i in range(8 // bits):
-            field = ops.bitwise_and(ops.right_shift(x, i * bits), mask)
+            field = ops.bitwise_and(ops.bitwise_right_shift(x, i * bits), mask)
             if dtype == "int8":
                 # Branchless sign extension: (x ^ half) - half.
                 h = ops.cast(half, standardize_dtype(field.dtype))

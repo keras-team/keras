@@ -711,19 +711,11 @@ def bitwise_left_shift(x, y):
     return torch.bitwise_left_shift(x, y)
 
 
-def left_shift(x, y):
-    return bitwise_left_shift(x, y)
-
-
 def bitwise_right_shift(x, y):
     x = convert_to_tensor(x)
     if not isinstance(y, int):
         y = convert_to_tensor(y)
     return torch.bitwise_right_shift(x, y)
-
-
-def right_shift(x, y):
-    return bitwise_right_shift(x, y)
 
 
 def blackman(x):

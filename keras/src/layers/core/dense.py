@@ -216,15 +216,8 @@ class Dense(Layer):
             raise ValueError(
                 "lora is already enabled. This can only be done once per layer."
             )
-        if self.quantization_mode == "gptq":
-            raise NotImplementedError(
-                "lora is not currently supported with GPTQ quantization."
-            )
         self._check_lora_supported(self.quantization_mode)
         self._tracker.unlock()
-        # `kernel` is the unpacked kernel in its own shape whatever the
-        # quantization mode, so its first dimension is the input dimension.
-        input_dim_for_lora = self.kernel.shape[0]
 
         # LoRA weights should be float32 to avoid the risk of underflow or
         # overflow during fine-tuning.
@@ -232,19 +225,20 @@ class Dense(Layer):
         # original kernel while maintaining the original kernel's dtype.
         self.lora_kernel_a = self.add_weight(
             name="lora_kernel_a",
-            shape=(input_dim_for_lora, rank),
+            shape=(self.kernel_shape[0], rank),
             initializer=initializers.get(a_initializer),
             dtype="float32",
             regularizer=self.kernel_regularizer,
         )
         self.lora_kernel_b = self.add_weight(
             name="lora_kernel_b",
-            shape=(rank, self.kernel.shape[1]),
+            shape=(rank, self.kernel_shape[1]),
             initializer=initializers.get(b_initializer),
             dtype="float32",
             regularizer=self.kernel_regularizer,
         )
-        self._kernel.trainable = False
+        if not self._strategy_owns_weight_storage():
+            self._kernel.trainable = False
         self._tracker.lock()
         self.lora_enabled = True
         self.lora_rank = rank

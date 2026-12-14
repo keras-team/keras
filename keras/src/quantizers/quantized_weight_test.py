@@ -91,6 +91,7 @@ class PackLayoutTest(testing.TestCase):
         self.assertEqual(
             packed.shape[axis], layout.packed_length(codes.shape[axis])
         )
+        self.assertEqual(layout.unpacked_shape(packed.shape), codes.shape)
         self.assertAllClose(layout.unpack(packed), codes)
 
     def test_ternary_round_trip(self):
@@ -300,6 +301,123 @@ class QuantizedWeightTest(testing.TestCase):
         )
         self.assertAllEqual(view.unpack(), weight)
         self.assertAllClose(view.dequantize("float32"), weight)
+
+    def test_merge_delta_with_zero_delta_is_identity(self):
+        # The calibration modes' view at its most involved: packed 4-bit
+        # codes, an activation-order group index, AWQ input scales and an
+        # einsum permutation. A zero delta keeps the packed codes unchanged
+        # and `step_size` matches incrementing a code by 1.
+        rng = np.random.default_rng(0)
+        codes = rng.integers(0, 16, (3, 8)).astype("uint8")
+        packed, _, _ = packing.pack_int4(codes, axis=-1, dtype="uint8")
+        view = QuantizedWeight(
+            codes=packed,
+            scale=rng.uniform(0.025, 0.25, (2, 8)).astype("float32"),
+            layout=Int4Pairs(axis=-1, orig_len=8),
+            scheme=GROUPED,
+            shape=(2, 3, 4),
+            axis=0,
+            permutation=(1, 0, 2),
+            zero_point=rng.integers(0, 16, (2, 8)).astype("uint8"),
+            g_idx=np.array([1, 0, 1], "float32"),
+            input_scales=np.array([0.5, 1.0, 2.0], "float32"),
+        )
+        updated, clipped_fraction, retained_fraction = view.merge_delta(
+            np.zeros((2, 3, 4), "float32")
+        )
+        self.assertAllEqual(updated, packed)
+        self.assertEqual(clipped_fraction, 0.0)
+        self.assertEqual(retained_fraction, 1.0)
+
+        bumped = np.array(codes, copy=True)
+        bumped[0, 0] = (bumped[0, 0] + 1) % 16
+        sign = 1.0 if bumped[0, 0] > codes[0, 0] else -15.0
+        bumped_packed, _, _ = packing.pack_int4(bumped, axis=-1, dtype="uint8")
+        bumped_view = view.with_tensors(
+            (bumped_packed,) + view.read_tensors()[1:]
+        )
+        actual_step = ops.convert_to_numpy(
+            bumped_view.dequantize("float32") - view.dequantize("float32")
+        )
+        expected_step = ops.convert_to_numpy(view.step_size())
+        self.assertAllClose(actual_step[0, 0, 0], sign * expected_step[0, 0, 0])
+
+    def test_merge_delta_clips_to_code_range(self):
+        view = _grouped_view()
+        # Group 0 has scale [1.0, 0.5]; group 1 has scale [2.0, 0.25].
+        # Adding +100.0 pushes every entry above the max code 15; adding -100.0
+        # pushes below 0.
+        delta = np.array(
+            [[100.0, 0.0], [100.0, 1.0], [-100.0, 0.5], [2.0, 100.0]],
+            "float32",
+        )
+        packed, clipped_fraction, retained_fraction = view.merge_delta(delta)
+        self.assertAllEqual(
+            packed,
+            np.array([[15, 2], [15, 6], [0, 8], [8, 15]], "uint8"),
+        )
+        self.assertAlmostEqual(clipped_fraction, 4 / 8)
+        self.assertLess(retained_fraction, 0.2)
+
+    def test_merge_delta_handles_zero_scale(self):
+        # A zero scale entry (possible under float16 storage or external
+        # checkpoints) must not produce NaN for zero or nonzero deltas.
+        view = QuantizedWeight(
+            codes=np.array([[1, 2], [3, 4], [5, 6], [7, 8]], "uint8"),
+            scale=np.array([[0.0, 0.5], [2.0, 0.25]], "float32"),
+            layout=NoPack(),
+            scheme=GROUPED,
+            shape=(4, 2),
+            axis=0,
+            zero_point=np.array([[0, 0], [1, 2]], "uint8"),
+            g_idx=np.array([0, 0, 1, 1], "float32"),
+        )
+        packed_zero, clipped_zero, retained_zero = view.merge_delta(
+            np.zeros((4, 2), "float32")
+        )
+        self.assertAllEqual(packed_zero, view.codes)
+        self.assertEqual(clipped_zero, 0.0)
+        self.assertEqual(retained_zero, 1.0)
+
+        delta = np.array(
+            [[1.0, 0.0], [-1.0, 0.0], [0.0, 0.0], [0.0, 0.0]], "float32"
+        )
+        packed, clipped_fraction, retained_fraction = view.merge_delta(delta)
+        self.assertAllEqual(
+            packed,
+            np.array([[15, 2], [0, 4], [5, 6], [7, 8]], "uint8"),
+        )
+        self.assertAlmostEqual(clipped_fraction, 2 / 8)
+        self.assertEqual(retained_fraction, 0.0)
+
+    @parameterized.named_parameters(
+        (
+            "multiplier",
+            MULTIPLIER,
+            np.array([[0.5, 2.0], [0.5, 2.0]], "float32"),
+        ),
+        ("divisor", DIVISOR, np.array([[2.0, 0.5], [2.0, 0.5]], "float32")),
+    )
+    def test_step_size_and_merge_delta_for_ungrouped_schemes(
+        self, scheme, expected_step
+    ):
+        view = QuantizedWeight(
+            codes=np.array([[1, -2], [3, 4]], "int8"),
+            scale=np.array([0.5, 2.0], "float32"),
+            layout=NoPack(),
+            scheme=scheme,
+            shape=(2, 2),
+            axis=0,
+        )
+        self.assertAllClose(view.step_size(), expected_step)
+        delta = expected_step * np.array([[2.0, -1.0], [1.0, 3.0]], "float32")
+        packed, clipped_fraction, retained_fraction = view.merge_delta(delta)
+        self.assertAllEqual(
+            packed,
+            np.array([[3, -3], [4, 7]], "int8"),
+        )
+        self.assertEqual(clipped_fraction, 0.0)
+        self.assertAlmostEqual(retained_fraction, 1.0)
 
     def test_with_tensors_takes_read_tensors_in_order(self):
         view = _grouped_view(
