@@ -1540,13 +1540,11 @@ def sparse_categorical_crossentropy(target, output, from_logits=False, axis=-1):
             "Received: "
             f"output.shape={output.shape}"
         )
+    axis = canonicalize_axis(axis, len(output.shape))
     if len(target.shape) == len(output.shape) and target.shape[axis] == 1:
         target = tf.squeeze(target, axis=axis)
-    if axis != -1 and axis != len(output.shape) - 1:
-        class_axis = axis % len(output.shape)
-        perm = [i for i in range(len(output.shape)) if i != class_axis] + [
-            class_axis
-        ]
+    if axis != len(output.shape) - 1:
+        perm = [i for i in range(len(output.shape)) if i != axis] + [axis]
         output = tf.transpose(output, perm=perm)
     if len(target.shape) != len(output.shape[:-1]):
         raise ValueError(

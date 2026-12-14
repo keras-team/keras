@@ -1026,15 +1026,15 @@ def sparse_categorical_crossentropy(target, output, from_logits=False, axis=-1):
     output = jnp.array(output)
     if not is_float_dtype(output.dtype):
         output = cast(output, config.floatx())
-    if len(target.shape) == len(output.shape) and target.shape[axis] == 1:
-        target = jnp.squeeze(target, axis=axis)
-
     if len(output.shape) < 1:
         raise ValueError(
             "Argument `output` must be at least rank 1. "
             "Received: "
             f"output.shape={output.shape}"
         )
+    axis = canonicalize_axis(axis, len(output.shape))
+    if len(target.shape) == len(output.shape) and target.shape[axis] == 1:
+        target = jnp.squeeze(target, axis=axis)
     output_shape_without_class_dim = list(output.shape)
     del output_shape_without_class_dim[axis]
     if list(target.shape) != output_shape_without_class_dim:
