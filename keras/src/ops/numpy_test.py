@@ -5575,7 +5575,10 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
             np.any(x, axis=1, keepdims=True),
         )
 
-    def test_trapezoid(self):
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_trapezoid(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         y = np.random.random((3, 3, 3))
         x = np.random.random((3, 3, 3))
         dx = 2.0
@@ -13244,10 +13247,14 @@ class NumpyDtypeTest(testing.TestCase):
             expected_dtype,
         )
 
-    @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
-    def test_trapezoid(self, dtype):
+    @parameterized.named_parameters(
+        named_product(BACKEND_AGNOSTIC_OPS, dtype=ALL_DTYPES)
+    )
+    def test_trapezoid(self, backend_agnostic_ops, dtype):
         import jax.numpy as jnp
 
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = knp.ones((2,), dtype=dtype)
         x_jax = jnp.ones((2,), dtype=dtype)
         expected_dtype = standardize_dtype(jnp.trapezoid(x_jax).dtype)
