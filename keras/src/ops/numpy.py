@@ -4815,7 +4815,17 @@ def lcm(x1, x2):
 
 class Ldexp(ElementwiseBinaryOperation):
     call_fn = backend.ops.numpy.ldexp
-    promote_to_float = True
+
+    def compute_output_spec(self, x1, x2):
+        output = super().compute_output_spec(x1, x2)
+        # The integer exponents in `x2` don't change the dtype, as in JAX.
+        dtype = dtypes.result_type(getattr(x1, "dtype", type(x1)))
+        return KerasTensor(
+            output.shape,
+            dtype=dtypes.promote_to_float_dtype(dtype),
+            sparse=output.sparse,
+            ragged=output.ragged,
+        )
 
 
 @keras_export(["keras.ops.ldexp", "keras.ops.numpy.ldexp"])
