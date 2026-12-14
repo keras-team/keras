@@ -9,7 +9,6 @@ keras/src/distribution/distribution_lib_test.py
 keras/src/export/litert_torch_test.py
 keras/src/export/saved_model_test.py
 keras/src/export/tfsm_layer_test.py
-keras/src/layers/preprocessing/discretization_test.py
 keras/src/layers/preprocessing/feature_space_test.py
 keras/src/layers/preprocessing/hashed_crossing_test.py
 keras/src/layers/preprocessing/hashing_test.py
@@ -17,7 +16,6 @@ keras/src/layers/preprocessing/image_preprocessing/bounding_boxes/validation_tes
 keras/src/layers/preprocessing/image_preprocessing/rand_augment_test.py
 keras/src/layers/preprocessing/index_lookup_test.py
 keras/src/layers/preprocessing/integer_lookup_test.py
-keras/src/layers/preprocessing/normalization_test.py
 keras/src/layers/preprocessing/string_lookup_test.py
 keras/src/layers/preprocessing/text_vectorization_test.py
 keras/src/trainers/data_adapters/tf_dataset_adapter_test.py
@@ -36,6 +34,7 @@ keras/src/export/openvino_test.py::ExportOpenVINOTest::test_standard_model_expor
 keras/src/layers/core/dense_test.py::DenseTest::test_dense_sparse
 keras/src/layers/preprocessing/category_encoding_test.py::CategoryEncodingTest::test_tf_data_compatibility
 keras/src/layers/preprocessing/data_layer_test.py::DataLayerTest::test_tf_data_compatibility
+keras/src/layers/preprocessing/discretization_test.py::DiscretizationTest::test_tf_data_compatibility
 keras/src/layers/preprocessing/image_preprocessing/aug_mix_test.py::AugMixTest::test_graph_issue
 keras/src/layers/preprocessing/image_preprocessing/aug_mix_test.py::AugMixTest::test_tf_data_compatibility
 keras/src/layers/preprocessing/image_preprocessing/center_crop_test.py::CenterCropTest::test_center_crop_tf_data_bounding_boxes_normal
@@ -84,6 +83,9 @@ keras/src/layers/preprocessing/image_preprocessing/resizing_test.py::ResizingTes
 keras/src/layers/preprocessing/image_preprocessing/resizing_test.py::ResizingTest::test_resize_tf_data_bounding_boxes_with_pad_to_aspect_ratio
 keras/src/layers/preprocessing/image_preprocessing/resizing_test.py::ResizingTest::test_tf_data_compatibility
 keras/src/layers/preprocessing/mel_spectrogram_test.py::MelSpectrogramTest::test_tf_data_compatibility
+keras/src/layers/preprocessing/normalization_test.py::NormalizationTest::test_adapt_tf_dataset_with_labels
+keras/src/layers/preprocessing/normalization_test.py::NormalizationTest::test_normalization_adapt_tf_data
+keras/src/layers/preprocessing/normalization_test.py::NormalizationTest::test_tf_data_compatibility
 keras/src/layers/preprocessing/pipeline_test.py::PipelineTest::test_tf_data_compatibility
 keras/src/layers/preprocessing/rescaling_test.py::RescalingTest::test_tf_data_compatibility
 keras/src/ops/core_test.py::CoreOpsCorrectnessTest::test_shape_ragged
@@ -391,9 +393,6 @@ keras/src/utils/jax_layer_test.py::TestJaxLayer::test_jax_layer_stateless
 keras/src/utils/jax_layer_test.py::TestJaxLayer::test_jax_layer_training_independent
 keras/src/utils/jax_layer_test.py::TestJaxLayer::test_jax_layer_training_state
 keras/src/utils/jax_layer_test.py::TestJaxLayer::test_jax_layer_training_state_dtype_policy
-keras/src/utils/jax_layer_test.py::TestJaxLayer::test_rng_seeding
-keras/src/utils/jax_layer_test.py::TestJaxLayer::test_with_different_argument_order
-keras/src/utils/jax_layer_test.py::TestJaxLayer::test_with_training_in_call_fn_but_not_init_fn
 keras/src/utils/text_dataset_utils_test.py::TextDatasetFromDirectoryTest::test_sample_count_tf
 keras/src/utils/text_dataset_utils_test.py::TextDatasetFromDirectoryTest::test_text_dataset_from_directory_binary_tf
 keras/src/utils/text_dataset_utils_test.py::TextDatasetFromDirectoryTest::test_text_dataset_from_directory_follow_links_tf

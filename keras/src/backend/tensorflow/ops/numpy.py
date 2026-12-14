@@ -1155,10 +1155,6 @@ def bitwise_left_shift(x, y):
     return tf.bitwise.left_shift(x, y)
 
 
-def left_shift(x, y):
-    return bitwise_left_shift(x, y)
-
-
 def bitwise_right_shift(x, y):
     x = convert_to_tensor(x)
     if not isinstance(y, int):
@@ -1167,10 +1163,6 @@ def bitwise_right_shift(x, y):
         x = tf.cast(x, dtype)
         y = tf.cast(y, dtype)
     return tf.bitwise.right_shift(x, y)
-
-
-def right_shift(x, y):
-    return bitwise_right_shift(x, y)
 
 
 def blackman(x):
@@ -1558,13 +1550,6 @@ def exp(x):
     return tf.exp(x)
 
 
-@sparse.densifying_unary(1)
-def exp2(x):
-    x = convert_to_tensor(x)
-    x = tf.cast(x, dtypes.promote_to_float_dtype(x.dtype))
-    return tf.math.pow(2.0, x)
-
-
 def expand_dims(x, axis):
     x = convert_to_tensor(x)
     axis = to_tuple_or_list(axis)
@@ -1779,8 +1764,10 @@ def imag(x):
 
 def i0(x):
     x = convert_to_tensor(x)
-    x = tf.cast(x, dtypes.promote_to_float_dtype(x.dtype))
-    return tf.math.bessel_i0(x)
+    dtype = dtypes.promote_to_float_dtype(x.dtype)
+    if dtype == "bfloat16":
+        return tf.cast(tf.math.bessel_i0(tf.cast(x, "float32")), dtype)
+    return tf.math.bessel_i0(tf.cast(x, dtype))
 
 
 def isclose(x1, x2, rtol=1e-5, atol=1e-8, equal_nan=False):

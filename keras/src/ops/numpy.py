@@ -34,7 +34,7 @@ class Rot90(Operation):
         self.axes = axes
 
     def call(self, array):
-        return backend.ops.numpy.rot90(array, k=self.k, axes=self.axes)
+        return _rot90(array, k=self.k, axes=self.axes)
 
     def compute_output_spec(self, array):
         array_shape = list(array.shape)
@@ -96,7 +96,40 @@ def rot90(array, k=1, axes=(0, 1)):
     """
     if any_symbolic_tensors((array,)):
         return Rot90(k=k, axes=axes).symbolic_call(array)
-    return backend.ops.numpy.rot90(array, k=k, axes=axes)
+    return _rot90(array, k=k, axes=axes)
+
+
+def _rot90(array, k=1, axes=(0, 1)):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "rot90"
+    ):
+        return backend.ops.numpy.rot90(array, k=k, axes=axes)
+    array = backend.ops.convert_to_tensor(array)
+    ndim = len(array.shape)
+    if ndim < 2:
+        raise ValueError(
+            "Input array must have at least 2 dimensions. "
+            f"Received: array.ndim={ndim}"
+        )
+    if len(axes) != 2:
+        raise ValueError(
+            f"Invalid axes: {axes}. Axes must be a tuple of "
+            "two different dimensions."
+        )
+    axis1 = canonicalize_axis(axes[0], ndim)
+    axis2 = canonicalize_axis(axes[1], ndim)
+    if axis1 == axis2:
+        raise ValueError(
+            f"Invalid axes: {axes}. Axes must be a tuple of "
+            "two different dimensions."
+        )
+    k = k % 4
+    if k == 0:
+        return array
+    if k == 2:
+        return backend.ops.numpy.flip(array, axis=(axis1, axis2))
+    array = backend.ops.numpy.flip(array, axis=axis2 if k == 1 else axis1)
+    return backend.ops.numpy.swapaxes(array, axis1, axis2)
 
 
 def shape_equal(shape1, shape2, axis=None, allow_none=True):
@@ -1496,7 +1529,25 @@ def kaiser(x, beta):
             f"Kaiser operation does not support symbolic tensors. "
             f"Received input x = {x} of type {type(x)}"
         )
-    return backend.ops.numpy.kaiser(x, beta)
+    return _kaiser(x, beta)
+
+
+def _kaiser(x, beta):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "kaiser"
+    ):
+        return backend.ops.numpy.kaiser(x, beta)
+    dtype = config.floatx()
+    compute_dtype = result_type(dtype, "float32")
+    x = backend.ops.cast(x, "int32") if backend.ops.is_tensor(x) else int(x)
+    beta = backend.ops.cast(beta, compute_dtype)
+    n = backend.ops.numpy.arange(x, dtype=compute_dtype)
+    x_minus_1 = backend.ops.cast(x - 1, compute_dtype)
+    ratio = (2 * n - x_minus_1) / backend.ops.numpy.maximum(x_minus_1, 1.0)
+    window = _i0(
+        beta * backend.ops.numpy.sqrt(1.0 - backend.ops.numpy.square(ratio))
+    ) / _i0(beta)
+    return backend.ops.cast(window, dtype)
 
 
 class Bincount(Operation):
@@ -1711,8 +1762,19 @@ class BitwiseLeftShift(ElementwiseBinaryOperation):
         return self.call_fn(x, y)
 
 
+class LeftShift(BitwiseLeftShift):
+    """Kept for backward compatibility of saved models using `left_shift`."""
+
+    pass
+
+
 @keras_export(
-    ["keras.ops.bitwise_left_shift", "keras.ops.numpy.bitwise_left_shift"]
+    [
+        "keras.ops.bitwise_left_shift",
+        "keras.ops.left_shift",
+        "keras.ops.numpy.bitwise_left_shift",
+        "keras.ops.numpy.left_shift",
+    ]
 )
 def bitwise_left_shift(x, y):
     """Shift the bits of an integer to the left.
@@ -1720,6 +1782,8 @@ def bitwise_left_shift(x, y):
     Bits are shifted to the left by appending `y` 0s at the right of `x`.
     Since the internal representation of numbers is in binary format, this
     operation is equivalent to multiplying `x` by `2**y`.
+
+    `keras.ops.left_shift` is an alias for this function.
 
     Args:
         x: Input integer tensor.
@@ -1733,33 +1797,6 @@ def bitwise_left_shift(x, y):
     return backend.ops.numpy.bitwise_left_shift(x, y)
 
 
-class LeftShift(ElementwiseBinaryOperation):
-    call_fn = backend.ops.numpy.left_shift
-
-    def call(self, x, y):
-        return self.call_fn(x, y)
-
-
-@keras_export(["keras.ops.left_shift", "keras.ops.numpy.left_shift"])
-def left_shift(x, y):
-    """Shift the bits of an integer to the left.
-
-    Bits are shifted to the left by appending `y` 0s at the right of `x`.
-    Since the internal representation of numbers is in binary format, this
-    operation is equivalent to multiplying `x` by `2**y`.
-
-    Args:
-        x: Input integer tensor.
-        y: Input integer tensor.
-
-    Returns:
-        Result tensor.
-    """
-    if any_symbolic_tensors((x, y)):
-        return LeftShift().symbolic_call(x, y)
-    return backend.ops.numpy.left_shift(x, y)
-
-
 class BitwiseRightShift(ElementwiseBinaryOperation):
     call_fn = backend.ops.numpy.bitwise_right_shift
 
@@ -1767,8 +1804,19 @@ class BitwiseRightShift(ElementwiseBinaryOperation):
         return self.call_fn(x, y)
 
 
+class RightShift(BitwiseRightShift):
+    """Kept for backward compatibility of saved models using `right_shift`."""
+
+    pass
+
+
 @keras_export(
-    ["keras.ops.bitwise_right_shift", "keras.ops.numpy.bitwise_right_shift"]
+    [
+        "keras.ops.bitwise_right_shift",
+        "keras.ops.right_shift",
+        "keras.ops.numpy.bitwise_right_shift",
+        "keras.ops.numpy.right_shift",
+    ]
 )
 def bitwise_right_shift(x, y):
     """Shift the bits of an integer to the right.
@@ -1776,6 +1824,8 @@ def bitwise_right_shift(x, y):
     Bits are shifted to the right `y`. Because the internal representation of
     numbers is in binary format, this operation is equivalent to dividing `x` by
     `2**y`.
+
+    `keras.ops.right_shift` is an alias for this function.
 
     Args:
         x: Input integer tensor.
@@ -1787,33 +1837,6 @@ def bitwise_right_shift(x, y):
     if any_symbolic_tensors((x, y)):
         return BitwiseRightShift().symbolic_call(x, y)
     return backend.ops.numpy.bitwise_right_shift(x, y)
-
-
-class RightShift(ElementwiseBinaryOperation):
-    call_fn = backend.ops.numpy.right_shift
-
-    def call(self, x, y):
-        return self.call_fn(x, y)
-
-
-@keras_export(["keras.ops.right_shift", "keras.ops.numpy.right_shift"])
-def right_shift(x, y):
-    """Shift the bits of an integer to the right.
-
-    Bits are shifted to the right `y`. Because the internal representation of
-    numbers is in binary format, this operation is equivalent to dividing `x` by
-    `2**y`.
-
-    Args:
-        x: Input integer tensor.
-        y: Input integer tensor.
-
-    Returns:
-        Result tensor.
-    """
-    if any_symbolic_tensors((x, y)):
-        return RightShift().symbolic_call(x, y)
-    return backend.ops.numpy.right_shift(x, y)
 
 
 @keras_export(["keras.ops.blackman", "keras.ops.numpy.blackman"])
@@ -3397,7 +3420,8 @@ def _empty_like(x, dtype=None):
         backend.ops.numpy, "empty_like"
     ):
         return backend.ops.numpy.empty_like(x, dtype=dtype)
-    return backend.ops.numpy.zeros_like(x, dtype=dtype)
+    x = backend.ops.convert_to_tensor(x)
+    return backend.ops.numpy.empty(backend.ops.shape(x), dtype=dtype or x.dtype)
 
 
 class Equal(ElementwiseBinaryOperation):
@@ -4295,7 +4319,7 @@ def imag(x):
 
 class I0(Operation):
     def call(self, x):
-        return backend.ops.numpy.i0(x)
+        return _i0(x)
 
     def compute_output_spec(self, x):
         dtype = dtypes.promote_to_float_dtype(x.dtype)
@@ -4315,7 +4339,103 @@ def i0(x):
     """
     if any_symbolic_tensors((x,)):
         return I0().symbolic_call(x)
-    return backend.ops.numpy.i0(x)
+    return _i0(x)
+
+
+# Cephes Chebyshev coefficients for `exp(-|x|) * i0(|x|)` on [0, 8] (A) and
+# (8, inf) (B). float32 uses only the last 18 and 7 coefficients.
+_I0E_COEFFS_A = (
+    -4.41534164647933937950e-18,
+    3.33079451882223809783e-17,
+    -2.43127984654795469359e-16,
+    1.71539128555513303061e-15,
+    -1.16853328779934516808e-14,
+    7.67618549860493561688e-14,
+    -4.85644678311192946090e-13,
+    2.95505266312963983461e-12,
+    -1.72682629144155570723e-11,
+    9.67580903537323691224e-11,
+    -5.18979560163526290666e-10,
+    2.65982372468238665035e-9,
+    -1.30002500998624804212e-8,
+    6.04699502254191894932e-8,
+    -2.67079385394061173391e-7,
+    1.11738753912010371815e-6,
+    -4.41673835845875056359e-6,
+    1.64484480707288970893e-5,
+    -5.75419501008210370398e-5,
+    1.88502885095841655729e-4,
+    -5.76375574538582365885e-4,
+    1.63947561694133579842e-3,
+    -4.32430999505057594430e-3,
+    1.05464603945949983183e-2,
+    -2.37374148058994688156e-2,
+    4.93052842396707084878e-2,
+    -9.49010970480476444210e-2,
+    1.71620901522208775349e-1,
+    -3.04682672343198398683e-1,
+    6.76795274409476084995e-1,
+)
+_I0E_COEFFS_B = (
+    -7.23318048787475395456e-18,
+    -4.83050448594418207126e-18,
+    4.46562142029675999901e-17,
+    3.46122286769746109310e-17,
+    -2.82762398051658348494e-16,
+    -3.42548561967721913462e-16,
+    1.77256013305652638360e-15,
+    3.81168066935262242075e-15,
+    -9.55484669882830764870e-15,
+    -4.15056934728722208663e-14,
+    1.54008621752140982691e-14,
+    3.85277838274214270114e-13,
+    7.18012445138366623367e-13,
+    -1.79417853150680611778e-12,
+    -1.32158118404477131188e-11,
+    -3.14991652796324136454e-11,
+    1.18891471078464383424e-11,
+    4.94060238822496958910e-10,
+    3.39623202570838634515e-9,
+    2.26666899049817806459e-8,
+    2.04891858946906374183e-7,
+    2.89137052083475648297e-6,
+    6.88975834691682398426e-5,
+    3.36911647825569408990e-3,
+    8.04490411014108831608e-1,
+)
+
+
+def _chebyshev_polynomial(x, coefficients):
+    b0 = b1 = b2 = 0.0
+    for c in coefficients:
+        b2 = b1
+        b1 = b0
+        b0 = x * b1 - b2 + c
+    return 0.5 * (b0 - b2)
+
+
+def _i0(x):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "i0"
+    ):
+        return backend.ops.numpy.i0(x)
+    x = backend.ops.convert_to_tensor(x)
+    dtype = dtypes.promote_to_float_dtype(x.dtype)
+    if dtype == "float64":
+        coeffs_a, coeffs_b = _I0E_COEFFS_A, _I0E_COEFFS_B
+    else:
+        coeffs_a, coeffs_b = _I0E_COEFFS_A[-18:], _I0E_COEFFS_B[-7:]
+    compute_dtype = "float32" if dtype in ("float16", "bfloat16") else dtype
+    x = backend.ops.numpy.abs(backend.ops.cast(x, compute_dtype))
+    is_small = backend.ops.numpy.less_equal(x, 8.0)
+    x_large = backend.ops.numpy.where(is_small, 8.0, x)
+    i0e = backend.ops.numpy.where(
+        is_small,
+        _chebyshev_polynomial(x / 2.0 - 2.0, coeffs_a),
+        _chebyshev_polynomial(32.0 / x_large - 2.0, coeffs_b)
+        / backend.ops.numpy.sqrt(x_large),
+    )
+    return backend.ops.cast(backend.ops.numpy.exp(x) * i0e, dtype)
 
 
 class Isclose(Operation):
@@ -4389,7 +4509,7 @@ class IsIn(Operation):
         self.invert = invert
 
     def call(self, x1, x2):
-        return backend.ops.numpy.isin(
+        return _isin(
             x1, x2, assume_unique=self.assume_unique, invert=self.invert
         )
 
@@ -4433,9 +4553,26 @@ def isin(x1, x2, assume_unique=False, invert=False):
         return IsIn(assume_unique=assume_unique, invert=invert).symbolic_call(
             x1, x2
         )
-    return backend.ops.numpy.isin(
-        x1, x2, assume_unique=assume_unique, invert=invert
+    return _isin(x1, x2, assume_unique=assume_unique, invert=invert)
+
+
+def _isin(x1, x2, assume_unique=False, invert=False):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "isin"
+    ):
+        return backend.ops.numpy.isin(
+            x1, x2, assume_unique=assume_unique, invert=invert
+        )
+    x1 = backend.ops.convert_to_tensor(x1)
+    x2 = backend.ops.convert_to_tensor(x2)
+    x2 = backend.ops.numpy.reshape(x2, [-1])
+    result = backend.ops.numpy.any(
+        backend.ops.numpy.equal(backend.ops.numpy.expand_dims(x1, -1), x2),
+        axis=-1,
     )
+    if invert:
+        return backend.ops.numpy.logical_not(result)
+    return result
 
 
 class Isinf(ElementwiseUnaryOperation):
@@ -4478,8 +4615,20 @@ def isnan(x):
     return backend.ops.numpy.isnan(x)
 
 
+def _isneginf(x):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "isneginf"
+    ):
+        return backend.ops.numpy.isneginf(x)
+    x = backend.ops.convert_to_tensor(x)
+    if not is_float_dtype(x.dtype):
+        return backend.ops.numpy.zeros_like(x, dtype="bool")
+    neg_inf = backend.ops.cast(float("-inf"), x.dtype)
+    return backend.ops.numpy.equal(x, neg_inf)
+
+
 class Isneginf(ElementwiseUnaryOperation):
-    call_fn = backend.ops.numpy.isneginf
+    call_fn = _isneginf
     output_dtype = "bool"
 
 
@@ -4495,11 +4644,23 @@ def isneginf(x):
     """
     if any_symbolic_tensors((x,)):
         return Isneginf().symbolic_call(x)
-    return backend.ops.numpy.isneginf(x)
+    return _isneginf(x)
+
+
+def _isposinf(x):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "isposinf"
+    ):
+        return backend.ops.numpy.isposinf(x)
+    x = backend.ops.convert_to_tensor(x)
+    if not is_float_dtype(x.dtype):
+        return backend.ops.numpy.zeros_like(x, dtype="bool")
+    pos_inf = backend.ops.cast(float("inf"), x.dtype)
+    return backend.ops.numpy.equal(x, pos_inf)
 
 
 class Isposinf(ElementwiseUnaryOperation):
-    call_fn = backend.ops.numpy.isposinf
+    call_fn = _isposinf
     output_dtype = "bool"
 
 
@@ -4515,11 +4676,22 @@ def isposinf(x):
     """
     if any_symbolic_tensors((x,)):
         return Isposinf().symbolic_call(x)
-    return backend.ops.numpy.isposinf(x)
+    return _isposinf(x)
+
+
+def _isreal(x):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "isreal"
+    ):
+        return backend.ops.numpy.isreal(x)
+    x = backend.ops.convert_to_tensor(x)
+    if "complex" in standardize_dtype(x.dtype):
+        return backend.ops.numpy.equal(backend.ops.numpy.imag(x), 0)
+    return backend.ops.numpy.ones_like(x, dtype="bool")
 
 
 class Isreal(ElementwiseUnaryOperation):
-    call_fn = backend.ops.numpy.isreal
+    call_fn = _isreal
     output_dtype = "bool"
 
 
@@ -4541,7 +4713,7 @@ def isreal(x):
     """
     if any_symbolic_tensors((x,)):
         return Isreal().symbolic_call(x)
-    return backend.ops.numpy.isreal(x)
+    return _isreal(x)
 
 
 class Kron(Operation):
@@ -4585,8 +4757,38 @@ def kron(x1, x2):
     return backend.ops.numpy.kron(x1, x2)
 
 
+def _lcm(x1, x2):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "lcm"
+    ):
+        return backend.ops.numpy.lcm(x1, x2)
+    if not isinstance(x1, (int, float)):
+        x1 = backend.ops.convert_to_tensor(x1)
+    if not isinstance(x2, (int, float)):
+        x2 = backend.ops.convert_to_tensor(x2)
+    dtype = dtypes.result_type(
+        getattr(x1, "dtype", type(x1)),
+        getattr(x2, "dtype", type(x2)),
+    )
+    if not is_int_dtype(dtype):
+        raise ValueError(
+            f"Arguments to lcm must be integers. Received: dtype={dtype}"
+        )
+    x1 = backend.ops.numpy.absolute(backend.ops.convert_to_tensor(x1, dtype))
+    x2 = backend.ops.numpy.absolute(backend.ops.convert_to_tensor(x2, dtype))
+    divisor = _gcd(x1, x2)
+    divisor = backend.ops.numpy.where(
+        backend.ops.numpy.equal(divisor, 0),
+        backend.ops.numpy.ones_like(divisor),
+        divisor,
+    )
+    return backend.ops.numpy.multiply(
+        x1, backend.ops.numpy.floor_divide(x2, divisor)
+    )
+
+
 class Lcm(ElementwiseBinaryOperation):
-    call_fn = backend.ops.numpy.lcm
+    call_fn = _lcm
 
 
 @keras_export(["keras.ops.lcm", "keras.ops.numpy.lcm"])
@@ -4608,7 +4810,7 @@ def lcm(x1, x2):
     """
     if any_symbolic_tensors((x1, x2)):
         return Lcm().symbolic_call(x1, x2)
-    return backend.ops.numpy.lcm(x1, x2)
+    return _lcm(x1, x2)
 
 
 class Ldexp(ElementwiseBinaryOperation):
@@ -4906,8 +5108,39 @@ def logaddexp(x1, x2):
     return backend.ops.numpy.logaddexp(x1, x2)
 
 
+def _logaddexp2(x1, x2):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "logaddexp2"
+    ):
+        return backend.ops.numpy.logaddexp2(x1, x2)
+    x1 = backend.ops.convert_to_tensor(x1)
+    x2 = backend.ops.convert_to_tensor(x2)
+    dtype = dtypes.promote_to_float_dtype(
+        dtypes.result_type(x1.dtype, x2.dtype)
+    )
+    x1 = backend.ops.cast(x1, dtype)
+    x2 = backend.ops.cast(x2, dtype)
+    x1_is_max = backend.ops.numpy.greater_equal(x1, x2)
+    amax = backend.ops.numpy.where(x1_is_max, x1, x2)
+    amin = backend.ops.numpy.where(x1_is_max, x2, x1)
+    delta = backend.ops.numpy.subtract(amin, amax)
+    delta_is_nan = backend.ops.numpy.isnan(delta)
+    delta = backend.ops.numpy.where(delta_is_nan, 0, delta)
+    return backend.ops.numpy.where(
+        delta_is_nan,
+        backend.ops.numpy.add(x1, x2),
+        backend.ops.numpy.add(
+            amax,
+            backend.ops.numpy.divide(
+                backend.ops.numpy.log1p(_exp2(delta)),
+                backend.ops.numpy.log(backend.ops.cast(2.0, dtype)),
+            ),
+        ),
+    )
+
+
 class Logaddexp2(ElementwiseBinaryOperation):
-    call_fn = backend.ops.numpy.logaddexp2
+    call_fn = _logaddexp2
     promote_to_float = True
 
 
@@ -4933,7 +5166,7 @@ def logaddexp2(x1, x2):
     """
     if any_symbolic_tensors((x1, x2)):
         return Logaddexp2().symbolic_call(x1, x2)
-    return backend.ops.numpy.logaddexp2(x1, x2)
+    return _logaddexp2(x1, x2)
 
 
 class LogicalAnd(ElementwiseBinaryOperation):
@@ -7173,7 +7406,7 @@ class Percentile(Operation):
         self.keepdims = keepdims
 
     def call(self, x, q):
-        return backend.ops.numpy.percentile(
+        return _percentile(
             x, q, axis=self.axis, method=self.method, keepdims=self.keepdims
         )
 
@@ -7239,7 +7472,18 @@ def percentile(x, q, axis=None, method="linear", keepdims=False):
             axis=axis, method=method, keepdims=keepdims
         ).symbolic_call(x, q)
 
-    return backend.ops.numpy.percentile(
+    return _percentile(x, q, axis=axis, method=method, keepdims=keepdims)
+
+
+def _percentile(x, q, axis=None, method="linear", keepdims=False):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "percentile"
+    ):
+        return backend.ops.numpy.percentile(
+            x, q, axis=axis, method=method, keepdims=keepdims
+        )
+    q = backend.ops.numpy.divide(q, 100.0)
+    return backend.ops.numpy.quantile(
         x, q, axis=axis, method=method, keepdims=keepdims
     )
 
@@ -7305,11 +7549,7 @@ class Ptp(Operation):
         self.keepdims = keepdims
 
     def call(self, x):
-        return backend.ops.numpy.ptp(
-            x,
-            axis=self.axis,
-            keepdims=self.keepdims,
-        )
+        return _ptp(x, axis=self.axis, keepdims=self.keepdims)
 
     def compute_output_spec(self, x):
         dtype = canonicalize_dtype(x.dtype)
@@ -7363,7 +7603,19 @@ def ptp(x, axis=None, keepdims=False):
     """
     if any_symbolic_tensors((x,)):
         return Ptp(axis=axis, keepdims=keepdims).symbolic_call(x)
-    return backend.ops.numpy.ptp(x, axis=axis, keepdims=keepdims)
+    return _ptp(x, axis=axis, keepdims=keepdims)
+
+
+def _ptp(x, axis=None, keepdims=False):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "ptp"
+    ):
+        return backend.ops.numpy.ptp(x, axis=axis, keepdims=keepdims)
+    x = backend.ops.convert_to_tensor(x)
+    return backend.ops.numpy.subtract(
+        backend.ops.numpy.max(x, axis=axis, keepdims=keepdims),
+        backend.ops.numpy.min(x, axis=axis, keepdims=keepdims),
+    )
 
 
 class Quantile(Operation):
@@ -7744,11 +7996,7 @@ class SearchSorted(Operation):
         self.side = side
 
     def call(self, sorted_sequence, values):
-        sorted_sequence = backend.ops.convert_to_tensor(sorted_sequence)
-        values = backend.ops.convert_to_tensor(values)
-        return backend.ops.numpy.searchsorted(
-            sorted_sequence, values, side=self.side
-        )
+        return _searchsorted(sorted_sequence, values, side=self.side)
 
     def compute_output_spec(self, sorted_sequence, values):
         if len(sorted_sequence.shape) != 1:
@@ -7783,10 +8031,67 @@ def searchsorted(sorted_sequence, values, side="left"):
     """
     if any_symbolic_tensors((sorted_sequence, values)):
         return SearchSorted(side=side).symbolic_call(sorted_sequence, values)
+    return _searchsorted(sorted_sequence, values, side=side)
 
+
+def _searchsorted(sorted_sequence, values, side="left"):
     sorted_sequence = backend.ops.convert_to_tensor(sorted_sequence)
     values = backend.ops.convert_to_tensor(values)
-    return backend.ops.numpy.searchsorted(sorted_sequence, values, side=side)
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "searchsorted"
+    ):
+        return backend.ops.numpy.searchsorted(
+            sorted_sequence, values, side=side
+        )
+    if side not in ("left", "right"):
+        raise ValueError(
+            f"`side` must be either `left` or `right`. Received: side={side}"
+        )
+    if len(sorted_sequence.shape) != 1:
+        raise ValueError(
+            "`searchsorted` only supports 1-D sorted sequences. "
+            "You can use `keras.ops.vectorized_map` "
+            "to extend it to N-D sequences. Received: "
+            f"sorted_sequence.shape={sorted_sequence.shape}"
+        )
+    sequence_len = sorted_sequence.shape[0]
+    out_type = (
+        "int32"
+        if sequence_len is not None and sequence_len <= np.iinfo(np.int32).max
+        else "int64"
+    )
+    if sequence_len == 0:
+        return backend.ops.numpy.zeros_like(values, dtype=out_type)
+    if sequence_len is None:
+        sequence_len = backend.ops.shape(sorted_sequence)[0]
+        num_steps = backend.ops.numpy.where(
+            backend.ops.numpy.greater(sequence_len, 0), 31, 0
+        )
+    else:
+        num_steps = sequence_len.bit_length()
+    low = backend.ops.numpy.zeros_like(values, dtype=out_type)
+    high = backend.ops.numpy.full_like(values, sequence_len, dtype=out_type)
+
+    def body(_, state):
+        low, high = state
+        mid = backend.ops.numpy.add(
+            low,
+            backend.ops.numpy.floor_divide(
+                backend.ops.numpy.subtract(high, low), 2
+            ),
+        )
+        mid_value = backend.ops.numpy.take(sorted_sequence, mid)
+        if side == "left":
+            go_left = backend.ops.numpy.less_equal(values, mid_value)
+        else:
+            go_left = backend.ops.numpy.less(values, mid_value)
+        return (
+            backend.ops.numpy.where(go_left, low, mid),
+            backend.ops.numpy.where(go_left, mid, high),
+        )
+
+    _, high = backend.ops.fori_loop(0, num_steps, body, (low, high))
+    return high
 
 
 class Sign(ElementwiseUnaryOperation):
@@ -8665,7 +8970,7 @@ def vdot(x1, x2):
 
 class Inner(Operation):
     def call(self, x1, x2):
-        return backend.ops.numpy.inner(x1, x2)
+        return _inner(x1, x2)
 
     def compute_output_spec(self, x1, x2):
         dtype = dtypes.result_type(
@@ -8718,7 +9023,19 @@ def inner(x1, x2):
     """
     if any_symbolic_tensors((x1, x2)):
         return Inner().symbolic_call(x1, x2)
-    return backend.ops.numpy.inner(x1, x2)
+    return _inner(x1, x2)
+
+
+def _inner(x1, x2):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "inner"
+    ):
+        return backend.ops.numpy.inner(x1, x2)
+    x1 = backend.ops.convert_to_tensor(x1)
+    x2 = backend.ops.convert_to_tensor(x2)
+    if len(x1.shape) == 0 or len(x2.shape) == 0:
+        return backend.ops.numpy.multiply(x1, x2)
+    return backend.ops.numpy.tensordot(x1, x2, axes=[[-1], [-1]])
 
 
 @keras_export(["keras.ops.vectorize", "keras.ops.numpy.vectorize"])
@@ -10101,7 +10418,7 @@ def _histogram(x, bins=10, range=None):
     bin_edges = backend.ops.numpy.linspace(
         min_val, max_val, bins + 1, dtype=dtype
     )
-    bin_indices = backend.ops.numpy.searchsorted(bin_edges, x, side="right")
+    bin_indices = _searchsorted(bin_edges, x, side="right")
     bin_indices = backend.ops.numpy.where(
         backend.ops.numpy.equal(x, bin_edges[-1]), bins, bin_indices
     )

@@ -410,10 +410,6 @@ def bitwise_left_shift(x, y):
     return np.left_shift(x, y)
 
 
-def left_shift(x, y):
-    return bitwise_left_shift(x, y)
-
-
 def bitwise_right_shift(x, y):
     x = convert_to_tensor(x)
     if not isinstance(y, int):
@@ -422,10 +418,6 @@ def bitwise_right_shift(x, y):
         x = x.astype(dtype)
         y = y.astype(dtype)
     return np.right_shift(x, y)
-
-
-def right_shift(x, y):
-    return bitwise_right_shift(x, y)
 
 
 def blackman(x):
@@ -752,7 +744,7 @@ def imag(x):
 def i0(x):
     x = convert_to_tensor(x)
     x = x.astype(dtypes.promote_to_float_dtype(x.dtype))
-    return np.i0(x)
+    return np.i0(x).astype(x.dtype)
 
 
 def isclose(x1, x2, rtol=1e-5, atol=1e-8, equal_nan=False):
