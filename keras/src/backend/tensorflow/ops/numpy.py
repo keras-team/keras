@@ -3235,7 +3235,7 @@ def vdot(x1, x2):
     compute_dtype = dtypes.result_type(result_dtype, float)
     x1 = tf.cast(x1, compute_dtype)
     x2 = tf.cast(x2, compute_dtype)
-    x1 = tf.reshape(x1, [-1])
+    x1 = tf.math.conj(tf.reshape(x1, [-1]))
     x2 = tf.reshape(x2, [-1])
     return tf.cast(dot(x1, x2), result_dtype)
 

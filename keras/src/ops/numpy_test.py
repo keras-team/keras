@@ -5424,6 +5424,17 @@ class NumpyTwoInputOpsCorrectnessTest(testing.TestCase):
         x, y = np.array(2.0), np.array(3.0)
         self.assertAllClose(knp.vdot(x, y), np.vdot(x, y))
 
+        # The first argument is conjugated for complex inputs.
+        x = np.array([1 + 2j, 2 - 1j])
+        y = np.array([3j, 1 + 1j])
+        self.assertAllClose(knp.vdot(x, y), np.vdot(x, y))
+        self.assertAllClose(knp.vdot(y, x), np.vdot(y, x))
+        self.assertAllClose(knp.Vdot()(x, y), np.vdot(x, y))
+
+        x = np.array([[1 + 1j, 2j], [3.0, 1 - 2j]])
+        y = np.array([[2.0, 1j], [1 + 1j, 4.0]])
+        self.assertAllClose(knp.vdot(x, y), np.vdot(x, y))
+
     @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
     def test_inner(self, backend_agnostic_ops):
         config._set_use_backend_agnostic_ops(backend_agnostic_ops)
