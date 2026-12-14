@@ -14082,13 +14082,7 @@ class SqueezeTest(UnaryOpTest):
 class KronTest(BinaryOpTest):
     op, op_class = knp.kron, knp.Kron
     reference_fn, jax_fn = np.kron, jnp.kron
+    has_backend_agnostic = True
 
     def test_input_dtypes_bool_bool(self):
         self.skipTest("`jnp.kron` does not support bool inputs.")
-
-
-class KronBackendAgnosticTest(KronTest):
-    def setUp(self):
-        super().setUp()
-        config._set_use_backend_agnostic_ops(True)
-        self.addCleanup(config._set_use_backend_agnostic_ops, False)
