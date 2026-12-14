@@ -8208,13 +8208,12 @@ def _sinc(x):
     x = backend.ops.convert_to_tensor(x)
     x = backend.ops.cast(x, dtypes.promote_to_float_dtype(x.dtype))
     is_zero = backend.ops.numpy.equal(x, 0)
-    ones = backend.ops.numpy.ones_like(x)
     pi = backend.ops.numpy.full((), python_math.pi, dtype=x.dtype)
     pi_x = backend.ops.numpy.multiply(x, pi)
-    safe_pi_x = backend.ops.numpy.where(is_zero, ones, pi_x)
+    safe_pi_x = backend.ops.numpy.where(is_zero, 1.0, pi_x)
     return backend.ops.numpy.where(
         is_zero,
-        ones,
+        1.0,
         backend.ops.numpy.divide(backend.ops.numpy.sin(safe_pi_x), safe_pi_x),
     )
 
