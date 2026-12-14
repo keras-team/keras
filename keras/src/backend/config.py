@@ -324,50 +324,38 @@ def _validate_x64_mode(mode):
         )
 
 
-def _jax_x64_flags():
-    """Returns the mode JAX's 64-bit flags select, and the flag that is on.
+def _reconcile_jax_x64_options(mode):
+    """Reconciles JAX's 64-bit flags with `mode`, and returns the mode to use.
 
-    `jax_enable_x64` wins when both flags are on, as it does in JAX.
+    `None` means no Keras mode is set: Keras uses the mode JAX's flags
+    select, and warns if one of them is on. Otherwise, if the flags are off,
+    the one matching `mode` is turned on. If they select another mode, Keras
+    warns and keeps `mode`, since it never turns JAX's flags off.
     """
     import jax
 
-    if jax.config.jax_enable_x64:
-        return "enable_x64", "`jax.config.jax_enable_x64` is True"
     # JAX < 0.8 has no `jax_explicit_x64_dtypes`. Its value is an enum.
     explicit = getattr(jax.config, "jax_explicit_x64_dtypes", None)
-    if getattr(explicit, "name", None) == "ALLOW":
+    if jax.config.jax_enable_x64:  # It wins over the other flag, as in JAX.
+        jax_mode, flag = "enable_x64", "`jax.config.jax_enable_x64` is True"
+    elif getattr(explicit, "name", None) == "ALLOW":
+        jax_mode = "explicit_x64"
         flag = "`jax.config.jax_explicit_x64_dtypes` is 'allow'"
-        return "explicit_x64", flag
-    return "off", None
-
-
-def _x64_mode_from_jax_flags():
-    """Returns the mode that JAX's 64-bit flags select, or None if off."""
-    jax_mode, flag = _jax_x64_flags()
-    if flag is None:
-        return None
-    warnings.warn(
-        f"{flag} and Keras's `x64_mode` is not set, so Keras uses "
-        f"`x64_mode={jax_mode!r}`. It is recommended to set 64-bit behavior "
-        "through Keras's `x64_mode` instead: `keras.config.set_x64_mode()`, "
-        'the `KERAS_X64_MODE` environment variable or the `"x64_mode"` '
-        "field of `keras.json`."
-    )
-    return jax_mode
-
-
-def _reconcile_jax_x64_options(mode):
-    """Puts JAX's 64-bit flags in `mode`, or warns if they disagree with it.
-
-    Nothing changes if the flags already match `mode`. If they are off, the
-    flag for `mode` is turned on. Otherwise the user set them to another
-    mode, which Keras does not override.
-    """
-    import jax
-
-    jax_mode, flag = _jax_x64_flags()
+    else:
+        jax_mode, flag = "off", None
+    if mode is None:
+        if flag:
+            warnings.warn(
+                f"{flag} and Keras's `x64_mode` is not set, so Keras uses "
+                f"`x64_mode={jax_mode!r}`. It is recommended to set 64-bit "
+                "behavior through Keras's `x64_mode` instead: "
+                "`keras.config.set_x64_mode()`, the `KERAS_X64_MODE` "
+                'environment variable or the `"x64_mode"` field of '
+                "`keras.json`."
+            )
+        return jax_mode
     if jax_mode == mode:
-        return
+        return mode
     if flag:
         warnings.warn(
             f"{flag}, which does not match Keras's `x64_mode={mode!r}`. "
@@ -375,16 +363,16 @@ def _reconcile_jax_x64_options(mode):
             "`x64_mode` rather than directly. Otherwise, make sure JAX and "
             "Keras have matching 64-bit behavior."
         )
-        return
-    if mode == "enable_x64":
+    elif mode == "enable_x64":
         jax.config.update("jax_enable_x64", True)
-    elif hasattr(jax.config, "jax_explicit_x64_dtypes"):
+    elif explicit is not None:
         jax.config.update("jax_explicit_x64_dtypes", "allow")
     else:
         raise ValueError(
             "`x64_mode='explicit_x64'` requires JAX 0.8.0 or newer, which "
             f"adds `jax_explicit_x64_dtypes`. Found JAX {jax.__version__}."
         )
+    return mode
 
 
 @keras_export(["keras.config.epsilon", "keras.backend.epsilon"])
@@ -768,7 +756,7 @@ set_nnx_enabled(_NNX_ENABLED)
 
 _x64_mode = os.environ.get("KERAS_X64_MODE") or _x64_mode_config
 if _x64_mode is None and backend() == "jax":
-    _x64_mode = _x64_mode_from_jax_flags()
+    _x64_mode = _reconcile_jax_x64_options(None)
 if _x64_mode is None:
     _x64_mode = "explicit_x64" if backend() == "tensorflow" else "off"
 

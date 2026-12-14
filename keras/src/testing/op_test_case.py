@@ -462,14 +462,17 @@ class OpTest(TestCase):
             if not _symbolic_matches(symbolic_output, eager_output):
                 self.fail(msg)
 
-    def check_input_dtypes(self, dtypes, inputs=None, kwargs=None):
+    def check_input_dtypes(
+        self, dtypes, inputs=None, kwargs=None, expected_dtypes=None
+    ):
         """Checks the op with the array inputs cast to `dtypes`.
 
         `inputs` and `kwargs` default to the first case. The inputs must fit
-        `dtypes`. The eager outputs must equal `reference_fn`'s, their dtypes
-        must equal `jax_fn`'s, run in the JAX mode matching
-        `keras.config.x64_mode()`, and the symbolic output dtypes must equal
-        the eager ones.
+        `dtypes`. The eager outputs must equal `reference_fn`'s, and the
+        symbolic output dtypes must equal the eager ones. The output dtypes
+        must equal `expected_dtypes`, by default those of `jax_fn` run in the
+        JAX mode matching `keras.config.x64_mode()`. Pass `expected_dtypes`
+        where JAX contradicts its own promotion rules.
         """
         if inputs is None:
             inputs, kwargs = self._first_case()
@@ -486,13 +489,15 @@ class OpTest(TestCase):
         inputs = _with_arrays(inputs, arrays)
         self.check_eager(self.op, self.reference_fn, inputs, kwargs)
         outputs = self.op(*_map_arrays(_to_tensor_with_dtype, inputs), **kwargs)
-        with jax_x64_scope(config.x64_mode()):
-            jax_outputs = self.jax_fn(
-                *_map_arrays(_to_jax_array_with_dtype, inputs), **kwargs
-            )
+        if expected_dtypes is None:
+            with jax_x64_scope(config.x64_mode()):
+                jax_outputs = self.jax_fn(
+                    *_map_arrays(_to_jax_array_with_dtype, inputs), **kwargs
+                )
+            expected_dtypes = _dtypes_of(jax_outputs)
         self.assertEqual(
             _dtypes_of(outputs),
-            _dtypes_of(jax_outputs),
+            list(expected_dtypes),
             f"Output dtype differs from JAX for {_describe(inputs, kwargs)}",
         )
         if _arrays(inputs) or self.op_class is not None:  # Else no spec.

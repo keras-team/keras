@@ -338,9 +338,10 @@ def _cap_to_32bit(out_dtype, dtypes, weak_types):
     to 64-bit, as with JAX's `jax_explicit_x64_dtypes="allow"`. In
     `"enable_x64"` nothing is capped, as with JAX's `jax_enable_x64`.
     """
-    if config.x64_mode() == "enable_x64":
+    mode = config.x64_mode()
+    if mode == "enable_x64":
         return out_dtype
-    if config.x64_mode() == "explicit_x64" and any(
+    if mode == "explicit_x64" and any(
         dtype in BIT64_TO_BIT32_DTYPE and not weak_type
         for dtype, weak_type in zip(dtypes, weak_types)
     ):

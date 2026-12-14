@@ -5,11 +5,13 @@ from absl.testing import parameterized
 
 from keras.src import testing
 from keras.src.backend import config
-from keras.src.backend.common import result_type
 from keras.src.testing.test_utils import x64_mode_scope
 
 X64_SUPPORTED = config.backend() in config._X64_BACKENDS
 ENABLE_X64_SUPPORTED = X64_SUPPORTED and config.backend() != "tensorflow"
+# JAX's 64-bit flags, as a user sets them.
+ALLOW = {"jax_explicit_x64_dtypes": "allow"}
+ENABLE = {"jax_enable_x64": True}
 
 
 class X64ModeTest(testing.TestCase):
@@ -71,97 +73,48 @@ class X64ModeTest(testing.TestCase):
             config.set_x64_mode("explicit_x64")
         self.assertEqual(config.x64_mode(), "off")
 
-    @pytest.mark.skipif(config.backend() != "jax", reason="JAX only.")
-    def test_explicit_x64_sets_jax_flag(self):
-        import jax
-
-        previous = jax.config.jax_explicit_x64_dtypes
-        try:
-            config.set_x64_mode("explicit_x64")
-            self.assertEqual(jax.config.jax_explicit_x64_dtypes.name, "ALLOW")
-        finally:
-            jax.config.update("jax_explicit_x64_dtypes", previous)
-            config.set_x64_mode("off")
-
-    @pytest.mark.skipif(config.backend() != "jax", reason="JAX only.")
-    def test_enable_x64_sets_jax_flag(self):
-        import jax
-
-        previous = jax.config.jax_enable_x64
-        try:
-            config.set_x64_mode("enable_x64")
-            self.assertTrue(jax.config.jax_enable_x64)
-        finally:
-            jax.config.update("jax_enable_x64", previous)
-            config.set_x64_mode("off")
-
-    @pytest.mark.skipif(config.backend() != "jax", reason="JAX only.")
-    def test_matching_jax_flag_does_not_warn(self):
-        with warnings.catch_warnings():
-            warnings.filterwarnings("error", message=".*does not match")
-            # The scope sets JAX's flag first, like a user who sets it
-            # before calling `set_x64_mode`.
-            with x64_mode_scope("explicit_x64"):
-                config.set_x64_mode("explicit_x64")
-
     @parameterized.named_parameters(
-        ("allow_off", "jax_explicit_x64_dtypes", "allow", "off", "int32"),
-        ("enable_off", "jax_enable_x64", True, "off", "int32"),
-        ("enable_explicit", "jax_enable_x64", True, "explicit_x64", "int64"),
-        (
-            "allow_enable",
-            "jax_explicit_x64_dtypes",
-            "allow",
-            "enable_x64",
-            "int64",
-        ),
+        # JAX's flags, Keras's mode, JAX's mode afterwards, warning.
+        ("no_mode", {}, None, "off", None),
+        ("no_mode_allow", ALLOW, None, "explicit_x64", "not set"),
+        ("no_mode_enable", ENABLE, None, "enable_x64", "not set"),
+        ("no_mode_both", {**ALLOW, **ENABLE}, None, "enable_x64", "not set"),
+        ("matching", ALLOW, "explicit_x64", "explicit_x64", None),
+        ("sets_allow", {}, "explicit_x64", "explicit_x64", None),
+        ("sets_enable", {}, "enable_x64", "enable_x64", None),
+        ("allow_off", ALLOW, "off", "explicit_x64", "not match"),
+        ("enable_off", ENABLE, "off", "enable_x64", "not match"),
+        ("enable_explicit", ENABLE, "explicit_x64", "enable_x64", "not match"),
+        ("allow_enable", ALLOW, "enable_x64", "explicit_x64", "not match"),
     )
     @pytest.mark.skipif(config.backend() != "jax", reason="JAX only.")
-    def test_mismatched_jax_flag_warns(self, flag, value, mode, expected):
+    def test_reconcile_jax_x64_options(self, flags, mode, jax_mode, warning):
         import jax
 
-        previous = getattr(jax.config, flag)
-        jax.config.update(flag, value)
-        try:
-            with self.assertWarnsRegex(UserWarning, f"`jax.config.{flag}`"):
-                config.set_x64_mode(mode)
-            # Keras keeps its own mode and does not follow JAX's flags.
-            self.assertEqual(config.x64_mode(), mode)
-            self.assertEqual(result_type("int64", "int64"), expected)
-        finally:
-            jax.config.update(flag, previous)
-            config.set_x64_mode("off")
-
-    @parameterized.named_parameters(
-        ("no_flag", {}, None),
-        ("allow", {"jax_explicit_x64_dtypes": "allow"}, "explicit_x64"),
-        ("enable", {"jax_enable_x64": True}, "enable_x64"),
-        (
-            "both",
-            {"jax_enable_x64": True, "jax_explicit_x64_dtypes": "allow"},
-            "enable_x64",
-        ),
-    )
-    @pytest.mark.skipif(config.backend() != "jax", reason="JAX only.")
-    def test_x64_mode_from_jax_flags(self, flags, expected):
-        # With no Keras mode set, Keras follows JAX's flags at import.
-        import jax
-
-        previous = {flag: getattr(jax.config, flag) for flag in flags}
-        try:
-            for flag, value in flags.items():
-                jax.config.update(flag, value)
-            with warnings.catch_warnings(record=True) as caught:
-                warnings.simplefilter("always")
-                self.assertEqual(config._x64_mode_from_jax_flags(), expected)
-            messages = [str(w.message) for w in caught]
+        for name in ("jax_enable_x64", "jax_explicit_x64_dtypes"):
+            self.addCleanup(jax.config.update, name, getattr(jax.config, name))
+        for name, value in flags.items():
+            jax.config.update(name, value)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            # Keras uses its own mode if set, else the one JAX's flags select.
             self.assertEqual(
-                any("is not set, so Keras uses" in m for m in messages),
-                expected is not None,
+                config._reconcile_jax_x64_options(mode), mode or jax_mode
             )
-        finally:
-            for flag, value in previous.items():
-                jax.config.update(flag, value)
+        messages = [str(w.message) for w in caught]
+        if warning:
+            self.assertLen(messages, 1)
+            self.assertIn(warning, messages[0])
+        else:
+            self.assertEmpty(messages)
+        # Keras turns on the flag for its mode only when none is on, and
+        # never turns one off.
+        allow = jax.config.jax_explicit_x64_dtypes.name == "ALLOW"
+        enable = jax.config.jax_enable_x64
+        self.assertEqual(
+            "enable_x64" if enable else "explicit_x64" if allow else "off",
+            jax_mode,
+        )
 
 
 class IntxTest(testing.TestCase):

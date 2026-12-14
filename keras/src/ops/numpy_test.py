@@ -13905,17 +13905,19 @@ class PowerTest(BinaryOpTest):
         named_product(dtype=DEFAULT_INPUT_DTYPES, scalar_side=["left", "right"])
     )
     def test_python_scalar_types(self, dtype, scalar_side):
-        if (dtype, scalar_side) == ("bool", "right") and (
-            config.x64_mode() == "enable_x64"
-        ):
-            self.skipTest(
-                "Under `jax_enable_x64`, `jnp.power(bool_array, 1)` is int32 "
-                "while `jnp.result_type(bool, int)` is int64."
-            )
         (x, _), kwargs = self._first_case()
         for scalar in (1, 1.0):
             inputs = (scalar, x) if scalar_side == "left" else (x, scalar)
-            self.check_input_dtypes((dtype,), inputs, kwargs)
+            expected_dtypes = None
+            if (
+                config.x64_mode() == "enable_x64"
+                and (dtype, scalar_side) == ("bool", "right")
+                and isinstance(scalar, int)
+            ):
+                # Under `jax_enable_x64`, `jnp.power(bool_array, 1)` is int32
+                # though `jnp.result_type(bool, int)` is int64.
+                expected_dtypes = ["int64"]
+            self.check_input_dtypes((dtype,), inputs, kwargs, expected_dtypes)
 
     def test_incompatible_shapes(self):
         with self.assertRaises(ValueError):
