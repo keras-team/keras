@@ -397,10 +397,10 @@ def standardize_data_format(data_format):
     return data_format
 
 
-def tmp_keras_dir_name():
-    # Private helper returning the name of the `.keras` directory used when
-    # falling back to a tmp location. That location is shared by all local
-    # users, so the name is made user specific to give each user their own.
+def _tmp_keras_dir_name():
+    # Returns the name of the `.keras` directory used when falling back to a
+    # tmp location. That location is shared by all local users, so the name is
+    # made user specific to give each user their own.
     if hasattr(os, "getuid"):
         return f".keras-{os.getuid()}"
     return ".keras"
@@ -414,7 +414,7 @@ else:
     _keras_base_dir = os.path.expanduser("~")
     _KERAS_DIR = os.path.join(_keras_base_dir, ".keras")
     if not os.access(_keras_base_dir, os.W_OK):
-        _KERAS_DIR = os.path.join("/tmp", tmp_keras_dir_name())
+        _KERAS_DIR = os.path.join("/tmp", _tmp_keras_dir_name())
 
 
 def keras_home():
