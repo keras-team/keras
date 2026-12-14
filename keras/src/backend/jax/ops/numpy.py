@@ -1029,7 +1029,7 @@ def ldexp(x1, x2):
             f"Received: x2 dtype={x2.dtype}"
         )
 
-    return jnp.ldexp(x1, x2)
+    return jnp.ldexp(cast(x1, dtypes.promote_to_float_dtype(x1.dtype)), x2)
 
 
 def less(x1, x2):

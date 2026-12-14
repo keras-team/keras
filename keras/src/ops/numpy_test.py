@@ -24,6 +24,7 @@ from keras.src.testing.op_test_case import DEFAULT_INPUT_DTYPES
 from keras.src.testing.op_test_case import BinaryOpTest
 from keras.src.testing.op_test_case import CreationOpTest
 from keras.src.testing.op_test_case import IntxOpTest
+from keras.src.testing.op_test_case import OpTest
 from keras.src.testing.op_test_case import ReductionOpTest
 from keras.src.testing.op_test_case import UnaryOpTest
 from keras.src.testing.op_test_case import X
@@ -391,11 +392,6 @@ class NumpyTwoInputOpsDynamicShapeTest(testing.TestCase):
         x = KerasTensor((None, 3))
         y = KerasTensor((2, None))
         self.assertEqual(knp.lcm(x, y).shape, (2, 3))
-
-    def test_ldexp(self):
-        x = KerasTensor((None, 3))
-        y = KerasTensor((1, 3))
-        self.assertEqual(knp.ldexp(x, y).shape, (None, 3))
 
     def test_less(self):
         x = KerasTensor((None, 3))
@@ -1067,15 +1063,6 @@ class NumpyTwoInputOpsStaticShapeTest(testing.TestCase):
         x = KerasTensor((2, 3))
         y = KerasTensor((2, 3))
         self.assertEqual(knp.lcm(x, y).shape, (2, 3))
-
-    def test_ldexp(self):
-        x = KerasTensor((2, 3))
-        y = KerasTensor((2, 3))
-        self.assertEqual(knp.ldexp(x, y).shape, (2, 3))
-
-        x = KerasTensor((2, 3))
-        y = KerasTensor((1, 3))
-        self.assertEqual(knp.ldexp(x, y).shape, (2, 3))
 
     def test_less(self):
         x = KerasTensor((2, 3))
@@ -4475,11 +4462,6 @@ class NumpyTwoInputOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(knp.Lcm()(x, y), np.lcm(x, y))
 
     def test_ldexp(self):
-        x = np.array([[1, 2, 3], [3, 2, 1]])
-        y = np.array([[4, 5, 6], [3, 2, 1]])
-        self.assertAllClose(knp.ldexp(x, y), np.ldexp(x, y))
-        self.assertAllClose(knp.Ldexp()(x, y), np.ldexp(x, y))
-
         # Test zero input values and overflow exponents preserving signed zero
         # (fixes tensorflow/tensorflow#127244)
         x_f64 = np.array([0.0, -0.0, 0.0, -0.0, 1.0], dtype=np.float64)
@@ -11409,27 +11391,6 @@ class NumpyDtypeTest(testing.TestCase):
         )
 
     @parameterized.named_parameters(
-        named_product(dtypes=list(itertools.product(ALL_DTYPES, INT_DTYPES)))
-    )
-    def test_ldexp(self, dtypes):
-        import jax.numpy as jnp
-
-        dtype1, dtype2 = dtypes
-        x1 = knp.ones((), dtype=dtype1)
-        x2 = knp.ones((), dtype=dtype2)
-        x1_jax = jnp.ones((), dtype=dtype1)
-        x2_jax = jnp.ones((), dtype=dtype2)
-        expected_dtype = standardize_dtype(jnp.ldexp(x1_jax, x2_jax).dtype)
-
-        self.assertEqual(
-            standardize_dtype(knp.ldexp(x1, x2).dtype), expected_dtype
-        )
-        self.assertEqual(
-            standardize_dtype(knp.Ldexp().symbolic_call(x1, x2).dtype),
-            expected_dtype,
-        )
-
-    @parameterized.named_parameters(
         named_product(dtypes=itertools.combinations(ALL_DTYPES, 2))
     )
     def test_less(self, dtypes):
@@ -13931,6 +13892,47 @@ class DivideTest(BinaryOpTest):
     def test_incompatible_shapes(self):
         with self.assertRaises(ValueError):
             knp.divide(KerasTensor((2, 3)), KerasTensor((2, 3, 4)))
+
+
+class LdexpTest(OpTest):
+    op, op_class = knp.ldexp, knp.Ldexp
+    reference_fn, jax_fn = np.ldexp, jnp.ldexp
+    # Not a `BinaryOpTest`: `x2` holds integer exponents, so the operands
+    # are not interchangeable.
+    cases = {
+        "same_shape": ((X, Y), {}),
+        "broadcast": ((X, Z), {}),
+        "python_x1": ((3, Y), {}),
+        "python_x2": ((X, 2), {}),
+    }
+
+    @parameterized.named_parameters(
+        named_dtype_combinations(
+            2, dtypes=[DEFAULT_INPUT_DTYPES, dtypes.INT_TYPES]
+        )
+    )
+    def test_input_dtypes(self, dtypes):
+        if dtypes[1] == "uint64":
+            self.skipTest(
+                "TODO: `np.ldexp`, used by the numpy backend and the "
+                "reference, rejects uint64 exponents."
+            )
+        if config.x64_mode() == "explicit_x64" and dtypes[0] in (
+            "int64",
+            "uint64",
+            "float64",
+        ):
+            self.skipTest(
+                "TODO: `jnp.ldexp` raises OverflowError for float64 under "
+                "`jax_explicit_x64_dtypes='allow'`."
+            )
+        self.check_input_dtypes(dtypes)
+
+    def test_gradients(self):
+        if not backend.SUPPORTS_GRADIENT:
+            self.skipTest(f"No gradients on the {config.backend()} backend")
+        # `x2` holds integer exponents: differentiate with respect to `x1`.
+        self.check_gradients(*self.cases["python_x2"])
 
 
 class SumTest(ReductionOpTest, IntxOpTest):
