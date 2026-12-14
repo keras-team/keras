@@ -8114,8 +8114,28 @@ def sign(x):
     return backend.ops.numpy.sign(x)
 
 
+def _signbit(x):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "signbit"
+    ):
+        return backend.ops.numpy.signbit(x)
+    x = backend.ops.convert_to_tensor(x)
+    dtype = standardize_dtype(x.dtype)
+    if dtype == "bool":
+        return backend.ops.numpy.zeros_like(x, dtype="bool")
+    if "float" in dtype:
+        int_dtype = {
+            "bfloat16": "int16",
+            "float16": "int16",
+            "float32": "int32",
+            "float64": "int64",
+        }[dtype]
+        x = backend.ops.numpy.view(x, int_dtype)
+    return backend.ops.numpy.less(x, 0)
+
+
 class Signbit(ElementwiseUnaryOperation):
-    call_fn = backend.ops.numpy.signbit
+    call_fn = _signbit
     output_dtype = "bool"
     preserves_sparse = True
 
@@ -8135,7 +8155,7 @@ def signbit(x):
     """
     if any_symbolic_tensors((x,)):
         return Signbit().symbolic_call(x)
-    return backend.ops.numpy.signbit(x)
+    return _signbit(x)
 
 
 class Sin(Operation):
