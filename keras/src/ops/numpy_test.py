@@ -7948,7 +7948,10 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
         y = knp.select([cond > 0], [choice], default_value)
         self.assertEqual(y.shape, (2, 3))
 
-    def test_slogdet(self):
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_slogdet(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = np.ones((4, 4)) * 2.0
         out = knp.slogdet(x)
         self.assertAllClose(out[0], 0)

@@ -10209,7 +10209,7 @@ def select(condlist, choicelist, default=0):
 
 class Slogdet(Operation):
     def call(self, x):
-        return backend.ops.numpy.slogdet(x)
+        return _slogdet(x)
 
     def compute_output_spec(self, x):
         sign = KerasTensor(x.shape[:-2], dtype=canonicalize_dtype(x.dtype))
@@ -10233,7 +10233,31 @@ def slogdet(x):
     """
     if any_symbolic_tensors((x,)):
         return Slogdet().symbolic_call(x)
-    return backend.ops.numpy.slogdet(x)
+    return _slogdet(x)
+
+
+def _slogdet(x):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "slogdet"
+    ):
+        return backend.ops.numpy.slogdet(x)
+    x = backend.ops.convert_to_tensor(x)
+    if len(x.shape) < 2 or x.shape[-1] != x.shape[-2]:
+        raise ValueError(
+            "Expected input of shape `(..., M, M)`. "
+            f"Received input with shape {x.shape}"
+        )
+    x = backend.ops.cast(x, dtypes.promote_to_float_dtype(x.dtype))
+    q, r = backend.ops.linalg.qr(x)
+    r_diag = backend.ops.numpy.diagonal(r, axis1=-2, axis2=-1)
+    sign = backend.ops.numpy.multiply(
+        backend.ops.numpy.sign(backend.ops.linalg.det(q)),
+        backend.ops.numpy.prod(backend.ops.numpy.sign(r_diag), axis=-1),
+    )
+    logabsdet = backend.ops.numpy.sum(
+        backend.ops.numpy.log(backend.ops.numpy.abs(r_diag)), axis=-1
+    )
+    return sign, logabsdet
 
 
 class Argpartition(Operation):
