@@ -102,15 +102,22 @@ class GlobalAveragePoolingCorrectnessTest(testing.TestCase):
                 mask = np.expand_dims(
                     mask, 2 if data_format == "channels_last" else 1
                 )
-                x *= mask
-                res = np.sum(x, axis=steps_axis) / np.sum(mask, axis=steps_axis)
+                x = x * mask
+                numerator = np.sum(x, axis=steps_axis)
+                denominator = np.sum(mask, axis=steps_axis)
+                res = np.divide(
+                    numerator,
+                    denominator,
+                    out=np.zeros_like(numerator),
+                    where=denominator != 0,
+                )
             else:
                 res = np.mean(x, axis=steps_axis)
             if keepdims:
                 res = np.expand_dims(res, axis=steps_axis)
             return res
 
-        inputs = np.arange(24, dtype="float32").reshape((2, 3, 4))
+        inputs = np.arange(36, dtype="float32").reshape((3, 3, 4))
         layer = layers.GlobalAveragePooling1D(
             data_format=data_format,
             keepdims=keepdims,
@@ -120,9 +127,11 @@ class GlobalAveragePoolingCorrectnessTest(testing.TestCase):
         self.assertAllClose(outputs, expected)
 
         if data_format == "channels_last":
-            mask = np.array([[1, 1, 0], [0, 1, 0]], dtype="int32")
+            mask = np.array([[1, 1, 0], [0, 1, 0], [0, 0, 0]], dtype="int32")
         else:
-            mask = np.array([[1, 1, 0, 0], [0, 1, 0, 1]], dtype="int32")
+            mask = np.array(
+                [[1, 1, 0, 0], [0, 1, 0, 1], [0, 0, 0, 0]], dtype="int32"
+            )
         outputs = layer(inputs, mask)
         expected = np_gap1d(inputs, data_format, keepdims, mask)
         self.assertAllClose(outputs, expected)
