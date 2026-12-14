@@ -498,7 +498,7 @@ def _angle(x):
         dtype = dtypes.result_type(dtype, float)
     x = backend.ops.cast(x, dtype)
     x_angle = backend.ops.numpy.multiply(
-        backend.ops.cast(backend.ops.numpy.signbit(x), dtype),
+        backend.ops.cast(_signbit(x), dtype),
         backend.ops.numpy.full((), python_math.pi, dtype=dtype),
     )
     return backend.ops.numpy.where(backend.ops.numpy.isnan(x), x, x_angle)
@@ -2161,9 +2161,7 @@ def _copysign(x1, x2):
     x1 = backend.ops.cast(x1, dtype)
     x2 = backend.ops.cast(x2, dtype)
     # Negate `x1` exactly when its sign differs from the sign of `x2`.
-    flip = backend.ops.numpy.logical_xor(
-        backend.ops.numpy.signbit(x1), backend.ops.numpy.signbit(x2)
-    )
+    flip = backend.ops.numpy.logical_xor(_signbit(x1), _signbit(x2))
     return backend.ops.numpy.where(flip, backend.ops.numpy.negative(x1), x1)
 
 
@@ -8121,9 +8119,9 @@ def _signbit(x):
         return backend.ops.numpy.signbit(x)
     x = backend.ops.convert_to_tensor(x)
     dtype = standardize_dtype(x.dtype)
-    if dtype == "bool":
+    if "uint" in dtype or dtype == "bool":
         return backend.ops.numpy.zeros_like(x, dtype="bool")
-    if "float" in dtype:
+    if is_float_dtype(dtype):
         int_dtype = {
             "bfloat16": "int16",
             "float16": "int16",
