@@ -363,12 +363,9 @@ class Distiller(Model):
 
     def _extract_all_student_features(self, x, y_pred, training):
         """Extract all student features in a single forward pass."""
-        if (
-            self._cached_student_features is not None
-            and self._cached_student_features.get("final_output") is y_pred
-        ):
-            features = self._cached_student_features
-            self._cached_student_features = None
+        features = self._cached_student_features
+        self._cached_student_features = None
+        if features is not None and features.get("final_output") is y_pred:
             return features
         if self._student_feature_extractor is not None:
             return self._student_feature_extractor(x, training=training)
@@ -434,6 +431,11 @@ class Distiller(Model):
             return features["final_output"]
         self._cached_student_features = None
         return self.student(inputs, training=training, **kwargs)
+
+    def predict_step(self, *args, **kwargs):
+        outputs = super().predict_step(*args, **kwargs)
+        self._cached_student_features = None
+        return outputs
 
     def compute_loss(
         self, x=None, y=None, y_pred=None, sample_weight=None, training=True
