@@ -8167,7 +8167,7 @@ def sin(x):
 
 class Sinc(Operation):
     def call(self, x):
-        return backend.ops.numpy.sinc(x)
+        return _sinc(x)
 
     def compute_output_spec(self, x):
         dtype = dtypes.promote_to_float_dtype(
@@ -8197,7 +8197,26 @@ def sinc(x):
     """
     if any_symbolic_tensors((x,)):
         return Sinc().symbolic_call(x)
-    return backend.ops.numpy.sinc(x)
+    return _sinc(x)
+
+
+def _sinc(x):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "sinc"
+    ):
+        return backend.ops.numpy.sinc(x)
+    x = backend.ops.convert_to_tensor(x)
+    x = backend.ops.cast(x, dtypes.promote_to_float_dtype(x.dtype))
+    is_zero = backend.ops.numpy.equal(x, 0)
+    ones = backend.ops.numpy.ones_like(x)
+    pi = backend.ops.numpy.full((), python_math.pi, dtype=x.dtype)
+    pi_x = backend.ops.numpy.multiply(x, pi)
+    safe_pi_x = backend.ops.numpy.where(is_zero, ones, pi_x)
+    return backend.ops.numpy.where(
+        is_zero,
+        ones,
+        backend.ops.numpy.divide(backend.ops.numpy.sin(safe_pi_x), safe_pi_x),
+    )
 
 
 class Sinh(Operation):
