@@ -52,6 +52,12 @@ _SKIPPED_DTYPES = {
 # float, whose 8 (bfloat16) or 11 (float16) significant bits round early.
 _TOLERANCES = {"bfloat16": 1e-2, "float16": 1e-3}
 
+_IMPLEMENTATION_INDEPENDENT_TESTS = (
+    "test_symbolic_dynamic",
+    "test_functional_model",
+    "test_serialization",
+)
+
 # Standard op test inputs: small non-negative ints fit every dtype. `Z`
 # broadcasts against `X`.
 X = np.array([[1, 2, 3], [3, 2, 1]], dtype="int32")
@@ -137,6 +143,13 @@ class OpTest(TestCase):
     on a subclass replaces the inherited one, e.g. to skip one dtype
     combination with a reason.
 
+    With `has_backend_agnostic`, every test also runs as
+    `<test>_backend_agnostic`, with the backend-agnostic implementation
+    forced, except `test_symbolic_dynamic`, `test_functional_model` and
+    `test_serialization`, which would repeat `test_symbolic_static` and
+    `test_eager_class`. A `<test>_backend_agnostic` defined on a subclass
+    replaces that variant.
+
     Attributes:
         op: Function form of the op, e.g. `knp.add`.
         op_class: `Operation` class, e.g. `knp.Add`. `None` skips its test.
@@ -148,6 +161,7 @@ class OpTest(TestCase):
         atol: Absolute tolerance of the eager tests.
         rtol: Relative tolerance of the eager tests.
         run_dynamic_shape_checks: Disable for ops that need static sizes.
+        has_backend_agnostic: Also test the backend-agnostic implementation.
     """
 
     __test__ = False  # Not collected by pytest; subclasses that set `op` are.
@@ -162,6 +176,7 @@ class OpTest(TestCase):
     atol = 1e-6
     rtol = 1e-6
     run_dynamic_shape_checks = True
+    has_backend_agnostic = False
 
     def __init_subclass__(cls, **class_kwargs):
         super().__init_subclass__(**class_kwargs)
@@ -172,6 +187,16 @@ class OpTest(TestCase):
                 # A function stored on a class binds `self` when read from
                 # an instance; `staticmethod` keeps `self.op` a plain call.
                 setattr(cls, name, staticmethod(fn))
+        if cls.has_backend_agnostic:
+            for name in dir(cls):
+                if (
+                    name.startswith("test")
+                    and not name.endswith("_backend_agnostic")
+                    and name not in _IMPLEMENTATION_INDEPENDENT_TESTS
+                ):
+                    variant = f"{name}_backend_agnostic"
+                    test = cls.__dict__.get(variant, getattr(cls, name))
+                    setattr(cls, variant, _with_backend_agnostic(test))
 
     def _cases(self):
         return self.cases or {"": (self.inputs, self.kwargs)}
@@ -586,6 +611,21 @@ class IntxOpTest:
             )
             for dtype in filter(is_int_dtype, _dtypes_of(outputs)):
                 self.assertEqual(dtype, "int64", _describe(inputs, kwargs))
+
+
+def _with_backend_agnostic(test):
+    """`test` run with the backend-agnostic implementation forced."""
+
+    @functools.wraps(test)
+    def wrapper(self):
+        self.addCleanup(
+            config._set_use_backend_agnostic_ops,
+            config._use_backend_agnostic_ops(),
+        )
+        config._set_use_backend_agnostic_ops(True)
+        test(self)
+
+    return wrapper
 
 
 def _arrays(inputs):

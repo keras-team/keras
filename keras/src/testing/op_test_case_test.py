@@ -407,6 +407,28 @@ class OpTestTest(testing.TestCase):
         with self.assertRaisesRegex(AssertionError, "int64"):
             case.test_intx()
 
+    def test_backend_agnostic_variants(self):
+        class Case(SquareTest):
+            has_backend_agnostic = True
+
+            def test_flag(self):
+                self.assertFalse(config._use_backend_agnostic_ops())
+
+            def test_eager_backend_agnostic(self):
+                self.assertTrue(config._use_backend_agnostic_ops())
+                self.skipTest("overridden")
+
+        out = outcomes(Case)
+        self.assertEqual(out["test_flag"], "passed")
+        self.assertRegex(out["test_flag_backend_agnostic"], "^failed: ")
+        self.assertEqual(out["test_eager"], "passed")
+        self.assertEqual(
+            out["test_eager_backend_agnostic"], "skipped: overridden"
+        )
+        self.assertIn("test_input_dtypes_int8_backend_agnostic", out)
+        self.assertNotIn("test_serialization_backend_agnostic", out)
+        self.assertFalse(config._use_backend_agnostic_ops())
+
     def test_op_model(self):
         model = op_test_case._op_model(ops.add, (X, X[:1]), {})
         self.assertLen(model.inputs, 2)
