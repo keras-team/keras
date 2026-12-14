@@ -121,7 +121,9 @@ def randint(shape, minval, maxval, dtype="int32", seed=None):
 def truncated_normal(shape, mean=0.0, stddev=1.0, dtype=None, seed=None):
     dtype = to_torch_dtype(dtype)
     trunc_x = torch.empty(shape, dtype=dtype, device=get_device())
-    generator = None if get_device() == "meta" else torch_seed_generator(seed)
+    if get_device() == "meta":
+        return trunc_x
+    generator = torch_seed_generator(seed)
     torch.nn.init.trunc_normal_(
         trunc_x,
         mean=0.0,
