@@ -319,14 +319,13 @@ class DtypesTest(test_case.TestCase):
             self.assertEqual(dtypes.standardize_dtype(complex), "complex128")
 
     def test_result_type_weak_float_under_bfloat16_floatx(self):
-        default = config.floatx()
         config.set_floatx("bfloat16")
         try:
             self.assertEqual(result_type(float), "bfloat16")
             self.assertEqual(result_type("int32", float), "bfloat16")
             self.assertEqual(dtypes.promote_to_float_dtype("int32"), "bfloat16")
         finally:
-            config.set_floatx(default)
+            config.set_floatx(None)
 
     @parameterized.named_parameters(
         ("int32", "int32", "float32", "float32", "float32"),

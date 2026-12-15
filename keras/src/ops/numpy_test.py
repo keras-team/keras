@@ -5882,7 +5882,7 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
     def test_blackman_low_precision_floatx(self, backend_agnostic_ops, floatx):
         config._set_use_backend_agnostic_ops(backend_agnostic_ops)
         self.addCleanup(config._set_use_backend_agnostic_ops, False)
-        self.addCleanup(config.set_floatx, config.floatx())
+        self.addCleanup(config.set_floatx, None)
         config.set_floatx(floatx)
         x = 4097
         out = knp.blackman(x)
@@ -13504,10 +13504,9 @@ class NumpyDtypeTest(testing.TestCase):
     )
     def test_intx(self, op, args, kwargs, expected):
         # TODO: give each op an `OpTest` class with `IntxOpTest` instead.
-        self.addCleanup(config.set_intx, config.intx())
-        config.set_intx("int64")
-        # JAX computes in 32 bits in `off`.
+        # `off` doesn't allow `intx="int64"`. The scope restores it.
         with x64_mode_scope("explicit_x64"):
+            config.set_intx("int64")
             eager = op(*args, **kwargs)
             specs = [KerasTensor(x.shape, x.dtype) for x in args]
             symbolic = op(*specs, **kwargs)

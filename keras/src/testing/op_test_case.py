@@ -403,7 +403,6 @@ class OpTest(TestCase):
         """
         if config.x64_mode() == "enable_x64":
             self.skipTest("`floatx` is float64 in `enable_x64`")
-        default = config.floatx()
         config.set_floatx(floatx)
         try:
             self.check_eager(self.op, self.reference_fn, inputs, kwargs)
@@ -421,7 +420,7 @@ class OpTest(TestCase):
                         f"{_describe(inputs, kwargs)}",
                     )
         finally:
-            config.set_floatx(default)
+            config.set_floatx(None)
 
     def check_symbolic(self, inputs, kwargs, symbolic_shapes=None):
         """Checks the symbolic outputs against the eager ones.
@@ -578,14 +577,14 @@ class IntxOpTest:
 
     `test_intx`: for every case, under `keras.config.set_intx("int64")`, the
     symbolic outputs match the eager ones and the integer outputs are int64.
-    Skipped on JAX in `"off"`, which computes in 32 bits; the `explicit_x64`
-    op tests cover JAX.
+    Skipped in `"off"`, which doesn't allow `intx="int64"`; the
+    `explicit_x64` op tests cover it.
     """
 
     def test_intx(self):
-        if config.backend() == "jax" and config.x64_mode() == "off":
-            self.skipTest("JAX computes in 32 bits in `off`")
-        self.addCleanup(config.set_intx, config.intx())
+        if config.x64_mode() == "off":
+            self.skipTest("`off` doesn't allow `intx='int64'`")
+        self.addCleanup(config.set_intx, None)
         config.set_intx("int64")
         for inputs, kwargs in self._cases().values():
             self.check_symbolic(inputs, kwargs)

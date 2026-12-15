@@ -41,29 +41,48 @@ class X64ModeTest(testing.TestCase):
 
     @pytest.mark.skipif(not ENABLE_X64_SUPPORTED, reason="No enable_x64.")
     def test_floatx_and_intx_in_enable_x64(self):
-        self.addCleanup(config.set_floatx, config.floatx())
-        config.set_floatx("bfloat16")
         with x64_mode_scope("enable_x64"):
             self.assertEqual(config.floatx(), "float64")
             self.assertEqual(config.intx(), "int64")
-        # The override applies again outside `enable_x64`.
-        self.assertEqual(config.floatx(), "bfloat16")
+        self.assertEqual(config.floatx(), "float32")
         self.assertEqual(config.intx(), "int32")
 
     @pytest.mark.skipif(not ENABLE_X64_SUPPORTED, reason="No enable_x64.")
     def test_setters_in_enable_x64(self):
-        self.addCleanup(config.set_floatx, config.floatx())
-        self.addCleanup(config.set_intx, config.intx())
         with x64_mode_scope("enable_x64"):
-            with self.assertRaisesRegex(ValueError, "`floatx` is 'float64'"):
+            with self.assertRaisesRegex(ValueError, "allow `floatx='float32'`"):
                 config.set_floatx("float32")
-            with self.assertRaisesRegex(ValueError, "`intx` is 'int64'"):
+            with self.assertRaisesRegex(ValueError, "allow `intx='int32'`"):
                 config.set_intx("int32")
             config.set_floatx("float64")
             config.set_intx("int64")
-        # They changed nothing outside `enable_x64`.
+        # The scope restores them.
         self.assertEqual(config.floatx(), "float32")
         self.assertEqual(config.intx(), "int32")
+
+    @pytest.mark.skipif(config.backend() == "tensorflow", reason="No `off`.")
+    def test_setters_in_off(self):
+        with x64_mode_scope("off"):
+            with self.assertRaisesRegex(ValueError, "allow `floatx='float64'`"):
+                config.set_floatx("float64")
+            with self.assertRaisesRegex(ValueError, "allow `intx='int64'`"):
+                config.set_intx("int64")
+
+    @pytest.mark.skipif(not ENABLE_X64_SUPPORTED, reason="No enable_x64.")
+    def test_set_x64_mode_checks_floatx_and_intx(self):
+        with x64_mode_scope("explicit_x64"):
+            config.set_floatx("float64")
+            config.set_x64_mode("enable_x64")
+            # Keras doesn't replace the user's float64: it raises.
+            with self.assertRaisesRegex(ValueError, "allow `floatx='float64'`"):
+                config.set_x64_mode("off")
+            self.assertEqual(config.x64_mode(), "enable_x64")
+            config.set_floatx(None)
+            config.set_x64_mode("off")
+            self.assertEqual(config.floatx(), "float32")
+            config.set_intx("int32")
+            with self.assertRaisesRegex(ValueError, "allow `intx='int32'`"):
+                config.set_x64_mode("enable_x64")
 
     @pytest.mark.skipif(X64_SUPPORTED, reason="Supported backend.")
     def test_unsupported_backend_raises(self):
@@ -170,10 +189,12 @@ class IntxTest(testing.TestCase):
     def test_default(self):
         self.assertEqual(config.intx(), "int32")
 
+    @pytest.mark.skipif(not X64_SUPPORTED, reason="Needs `explicit_x64`.")
     def test_set_intx(self):
-        self.addCleanup(config.set_intx, config.intx())
-        config.set_intx("int64")
-        self.assertEqual(config.intx(), "int64")
+        # `off` doesn't allow `intx="int64"`. The scope restores it.
+        with x64_mode_scope("explicit_x64"):
+            config.set_intx("int64")
+            self.assertEqual(config.intx(), "int64")
 
     def test_unknown_value_raises(self):
         with self.assertRaisesRegex(ValueError, "Unknown `intx` value"):
