@@ -10248,14 +10248,40 @@ def _slogdet(x):
             f"Received input with shape {x.shape}"
         )
     x = backend.ops.cast(x, dtypes.promote_to_float_dtype(x.dtype))
-    q, r = backend.ops.linalg.qr(x)
-    r_diag = backend.ops.numpy.diagonal(r, axis1=-2, axis2=-1)
-    sign = backend.ops.numpy.multiply(
-        backend.ops.numpy.sign(backend.ops.linalg.det(q)),
-        backend.ops.numpy.prod(backend.ops.numpy.sign(r_diag), axis=-1),
-    )
+    # LU decomposition with partial pivoting.
+    n = x.shape[-1]
+    rows = backend.ops.numpy.expand_dims(backend.ops.numpy.arange(n), -1)
+    for k in range(n):
+        col = backend.ops.numpy.abs(backend.ops.numpy.take(x, [k], axis=-1))
+        col = backend.ops.numpy.where(backend.ops.numpy.less(rows, k), -1, col)
+        p = backend.ops.numpy.argmax(col, axis=-2, keepdims=True)
+        is_p = backend.ops.numpy.equal(rows, p)
+        is_k = backend.ops.numpy.equal(rows, k)
+        row_p = backend.ops.numpy.sum(
+            backend.ops.numpy.where(is_p, x, 0), axis=-2, keepdims=True
+        )
+        row_k = backend.ops.numpy.take(x, [k], axis=-2)
+        # Negate the swapped-out row so that the determinant is unchanged.
+        x = backend.ops.numpy.where(
+            is_k,
+            row_p,
+            backend.ops.numpy.where(is_p, backend.ops.numpy.negative(row_k), x),
+        )
+        factors = _divide_no_nan(
+            backend.ops.numpy.take(x, [k], axis=-1),
+            backend.ops.numpy.take(row_p, [k], axis=-1),
+        )
+        x = backend.ops.numpy.where(
+            backend.ops.numpy.greater(rows, k),
+            backend.ops.numpy.subtract(
+                x, backend.ops.numpy.multiply(factors, row_p)
+            ),
+            x,
+        )
+    diag = backend.ops.numpy.diagonal(x, axis1=-2, axis2=-1)
+    sign = backend.ops.numpy.prod(backend.ops.numpy.sign(diag), axis=-1)
     logabsdet = backend.ops.numpy.sum(
-        backend.ops.numpy.log(backend.ops.numpy.abs(r_diag)), axis=-1
+        backend.ops.numpy.log(backend.ops.numpy.abs(diag)), axis=-1
     )
     return sign, logabsdet
 
