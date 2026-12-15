@@ -18,21 +18,13 @@ from keras.src.backend.common.backend_utils import canonicalize_axes
 from keras.src.backend.common.backend_utils import canonicalize_axis
 from keras.src.backend.common.backend_utils import normalize_shift_and_axis
 from keras.src.backend.common.backend_utils import to_tuple_or_list
+from keras.src.backend.common.dtypes import canonicalize_dtype
 from keras.src.ops import operation_utils
+from keras.src.ops.operation import ElementwiseBinaryOperation
 from keras.src.ops.operation import ElementwiseUnaryOperation
 from keras.src.ops.operation import Operation
 from keras.src.ops.operation_utils import broadcast_shapes
 from keras.src.ops.operation_utils import reduce_shape
-
-
-def _compute_binary_output_spec(x1, x2):
-    x1_shape = getattr(x1, "shape", [])
-    x2_shape = getattr(x2, "shape", [])
-    dtype = dtypes.result_type(
-        getattr(x1, "dtype", type(x1)),
-        getattr(x2, "dtype", type(x2)),
-    )
-    return KerasTensor(broadcast_shapes(x1_shape, x2_shape), dtype=dtype)
 
 
 class Rot90(Operation):
@@ -42,7 +34,7 @@ class Rot90(Operation):
         self.axes = axes
 
     def call(self, array):
-        return backend.ops.numpy.rot90(array, k=self.k, axes=self.axes)
+        return _rot90(array, k=self.k, axes=self.axes)
 
     def compute_output_spec(self, array):
         array_shape = list(array.shape)
@@ -62,7 +54,9 @@ class Rot90(Operation):
                 array_shape[axis2],
                 array_shape[axis1],
             )
-        return KerasTensor(shape=array_shape, dtype=array.dtype)
+        return KerasTensor(
+            shape=array_shape, dtype=canonicalize_dtype(array.dtype)
+        )
 
 
 @keras_export(["keras.ops.rot90", "keras.ops.numpy.rot90"])
@@ -102,7 +96,40 @@ def rot90(array, k=1, axes=(0, 1)):
     """
     if any_symbolic_tensors((array,)):
         return Rot90(k=k, axes=axes).symbolic_call(array)
-    return backend.ops.numpy.rot90(array, k=k, axes=axes)
+    return _rot90(array, k=k, axes=axes)
+
+
+def _rot90(array, k=1, axes=(0, 1)):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "rot90"
+    ):
+        return backend.ops.numpy.rot90(array, k=k, axes=axes)
+    array = backend.ops.convert_to_tensor(array)
+    ndim = len(array.shape)
+    if ndim < 2:
+        raise ValueError(
+            "Input array must have at least 2 dimensions. "
+            f"Received: array.ndim={ndim}"
+        )
+    if len(axes) != 2:
+        raise ValueError(
+            f"Invalid axes: {axes}. Axes must be a tuple of "
+            "two different dimensions."
+        )
+    axis1 = canonicalize_axis(axes[0], ndim)
+    axis2 = canonicalize_axis(axes[1], ndim)
+    if axis1 == axis2:
+        raise ValueError(
+            f"Invalid axes: {axes}. Axes must be a tuple of "
+            "two different dimensions."
+        )
+    k = k % 4
+    if k == 0:
+        return array
+    if k == 2:
+        return backend.ops.numpy.flip(array, axis=(axis1, axis2))
+    array = backend.ops.numpy.flip(array, axis=axis2 if k == 1 else axis1)
+    return backend.ops.numpy.swapaxes(array, axis1, axis2)
 
 
 def shape_equal(shape1, shape2, axis=None, allow_none=True):
@@ -256,24 +283,9 @@ def _fabs(x):
     return backend.ops.numpy.absolute(x)
 
 
-class Add(Operation):
-    def call(self, x1, x2):
-        return backend.ops.numpy.add(x1, x2)
-
-    def compute_output_spec(self, x1, x2):
-        x1_shape = getattr(x1, "shape", [])
-        x2_shape = getattr(x2, "shape", [])
-        output_shape = broadcast_shapes(x1_shape, x2_shape)
-        output_dtype = dtypes.result_type(
-            getattr(x1, "dtype", type(x1)),
-            getattr(x2, "dtype", type(x2)),
-        )
-        x1_sparse = getattr(x1, "sparse", False)
-        x2_sparse = getattr(x2, "sparse", False)
-        output_sparse = x1_sparse and x2_sparse
-        return KerasTensor(
-            output_shape, dtype=output_dtype, sparse=output_sparse
-        )
+class Add(ElementwiseBinaryOperation):
+    call_fn = backend.ops.numpy.add
+    output_sparse_fn = lambda x1_sparse, x2_sparse: x1_sparse and x2_sparse
 
 
 @keras_export(["keras.ops.add", "keras.ops.numpy.add"])
@@ -477,16 +489,19 @@ def _angle(x):
     x = backend.ops.convert_to_tensor(x)
     dtype = standardize_dtype(x.dtype)
     if dtype in dtypes.COMPLEX_TYPES:
-        x_imag = backend.ops.numpy.imag(x)
-        x_real = backend.ops.numpy.real(x)
+        return backend.ops.numpy.arctan2(
+            backend.ops.numpy.imag(x), backend.ops.numpy.real(x)
+        )
+    if dtype == "int64":
+        dtype = config.floatx()
     else:
-        if dtype == "int64":
-            dtype = config.floatx()
-        else:
-            dtype = dtypes.result_type(dtype, float)
-        x_real = backend.ops.cast(x, dtype)
-        x_imag = backend.ops.numpy.zeros_like(x_real)
-    return backend.ops.numpy.arctan2(x_imag, x_real)
+        dtype = dtypes.result_type(dtype, float)
+    x = backend.ops.cast(x, dtype)
+    x_angle = backend.ops.numpy.multiply(
+        backend.ops.cast(backend.ops.numpy.signbit(x), dtype),
+        backend.ops.numpy.full((), python_math.pi, dtype=dtype),
+    )
+    return backend.ops.numpy.where(backend.ops.numpy.isnan(x), x, x_angle)
 
 
 class Any(Operation):
@@ -873,18 +888,9 @@ def arctan(x):
     return backend.ops.numpy.arctan(x)
 
 
-class Arctan2(Operation):
-    def call(self, x1, x2):
-        return backend.ops.numpy.arctan2(x1, x2)
-
-    def compute_output_spec(self, x1, x2):
-        x1_shape = getattr(x1, "shape", [])
-        x2_shape = getattr(x2, "shape", [])
-        outputs_shape = broadcast_shapes(x1_shape, x2_shape)
-        x1_dtype = standardize_dtype(getattr(x1, "dtype", config.floatx()))
-        x2_dtype = standardize_dtype(getattr(x2, "dtype", config.floatx()))
-        dtype = dtypes.result_type(x1_dtype, x2_dtype, float)
-        return KerasTensor(outputs_shape, dtype=dtype)
+class Arctan2(ElementwiseBinaryOperation):
+    call_fn = backend.ops.numpy.arctan2
+    promote_to_float = True
 
 
 @keras_export(["keras.ops.arctan2", "keras.ops.numpy.arctan2"])
@@ -977,7 +983,7 @@ class Argmax(Operation):
     def compute_output_spec(self, x):
         return KerasTensor(
             reduce_shape(x.shape, axis=self.axis, keepdims=self.keepdims),
-            dtype="int32",
+            dtype=config.intx(),
         )
 
 
@@ -1027,7 +1033,7 @@ class Argmin(Operation):
     def compute_output_spec(self, x):
         return KerasTensor(
             reduce_shape(x.shape, axis=self.axis, keepdims=self.keepdims),
-            dtype="int32",
+            dtype=config.intx(),
         )
 
 
@@ -1072,12 +1078,13 @@ class Argsort(Operation):
         return backend.ops.numpy.argsort(x, axis=self.axis)
 
     def compute_output_spec(self, x):
+        dtype = config.intx()
         if self.axis is None:
             if None in x.shape:
-                return KerasTensor((None,), dtype="int32")
-            return KerasTensor((python_math.prod(x.shape),), dtype="int32")
+                return KerasTensor((None,), dtype=dtype)
+            return KerasTensor((python_math.prod(x.shape),), dtype=dtype)
         canonicalize_axis(self.axis, len(x.shape))
-        return KerasTensor(x.shape, dtype="int32")
+        return KerasTensor(x.shape, dtype=dtype)
 
 
 @keras_export(["keras.ops.argsort", "keras.ops.numpy.argsort"])
@@ -1127,7 +1134,9 @@ class Array(Operation):
         return backend.ops.numpy.array(x, dtype=self.dtype)
 
     def compute_output_spec(self, x, dtype=None):
-        dtype = standardize_dtype(x.dtype) if self.dtype is None else self.dtype
+        dtype = (
+            canonicalize_dtype(x.dtype) if self.dtype is None else self.dtype
+        )
         return KerasTensor(x.shape, dtype=dtype)
 
 
@@ -1164,8 +1173,8 @@ class View(Operation):
         return backend.ops.numpy.view(x, dtype=self.dtype)
 
     def compute_output_spec(self, x):
-        old_dtype = standardize_dtype(x.dtype)
-        new_dtype = standardize_dtype(self.dtype if self.dtype else x.dtype)
+        old_dtype = canonicalize_dtype(x.dtype)
+        new_dtype = standardize_dtype(self.dtype if self.dtype else old_dtype)
 
         old_itemsize = np.dtype(old_dtype).itemsize
         new_itemsize = np.dtype(new_dtype).itemsize
@@ -1225,7 +1234,7 @@ class Average(Operation):
         return backend.ops.numpy.average(x, weights=weights, axis=self.axis)
 
     def compute_output_spec(self, x, weights=None):
-        dtypes_to_resolve = [getattr(x, "dtype", type(x)), float]
+        dtypes_to_resolve = [getattr(x, "dtype", type(x))]
         if weights is not None:
             shape_match = shape_equal(x.shape, weights.shape, allow_none=True)
             if self.axis is not None:
@@ -1243,7 +1252,9 @@ class Average(Operation):
                         [x.shape[self.axis]], weights.shape, allow_none=True
                     )
             dtypes_to_resolve.append(getattr(weights, "dtype", type(weights)))
-        dtype = dtypes.result_type(*dtypes_to_resolve)
+        dtype = dtypes.promote_to_float_dtype(
+            dtypes.result_type(*dtypes_to_resolve)
+        )
         if self.axis is None:
             if weights is None or shape_match:
                 return KerasTensor([], dtype=dtype)
@@ -1399,7 +1410,7 @@ def _hamming(x):
         return backend.ops.numpy.hamming(x)
     dtype = config.floatx()
     compute_dtype = result_type(dtype, "float32")
-    x = backend.ops.cast(x, "int32")
+    x = backend.ops.cast(x, "int32") if backend.ops.is_tensor(x) else int(x)
     n = backend.ops.numpy.arange(x, dtype=compute_dtype)
     x_minus_1 = backend.ops.cast(x - 1, compute_dtype)
     phase = (
@@ -1444,7 +1455,7 @@ def _hanning(x):
         return backend.ops.numpy.hanning(x)
     dtype = config.floatx()
     compute_dtype = result_type(dtype, "float32")
-    x = backend.ops.cast(x, "int32")
+    x = backend.ops.cast(x, "int32") if backend.ops.is_tensor(x) else int(x)
     n = backend.ops.numpy.arange(x, dtype=compute_dtype)
     x_minus_1 = backend.ops.cast(x - 1, compute_dtype)
     phase = (
@@ -1461,11 +1472,9 @@ class Heaviside(Operation):
         return backend.ops.numpy.heaviside(x1, x2)
 
     def compute_output_spec(self, x1, x2):
-        dtype = dtypes.result_type(x1.dtype, x2.dtype)
-        if dtype in ["int8", "int16", "int32", "uint8", "uint16", "uint32"]:
-            dtype = config.floatx()
-        elif dtype == "int64":
-            dtype = "float64"
+        dtype = dtypes.promote_to_float_dtype(
+            dtypes.result_type(x1.dtype, x2.dtype)
+        )
         return KerasTensor(broadcast_shapes(x1.shape, x2.shape), dtype=dtype)
 
 
@@ -1520,7 +1529,25 @@ def kaiser(x, beta):
             f"Kaiser operation does not support symbolic tensors. "
             f"Received input x = {x} of type {type(x)}"
         )
-    return backend.ops.numpy.kaiser(x, beta)
+    return _kaiser(x, beta)
+
+
+def _kaiser(x, beta):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "kaiser"
+    ):
+        return backend.ops.numpy.kaiser(x, beta)
+    dtype = config.floatx()
+    compute_dtype = result_type(dtype, "float32")
+    x = backend.ops.cast(x, "int32") if backend.ops.is_tensor(x) else int(x)
+    beta = backend.ops.cast(beta, compute_dtype)
+    n = backend.ops.numpy.arange(x, dtype=compute_dtype)
+    x_minus_1 = backend.ops.cast(x - 1, compute_dtype)
+    ratio = (2 * n - x_minus_1) / backend.ops.numpy.maximum(x_minus_1, 1.0)
+    window = _i0(
+        beta * backend.ops.numpy.sqrt(1.0 - backend.ops.numpy.square(ratio))
+    ) / _i0(beta)
+    return backend.ops.cast(window, dtype)
 
 
 class Bincount(Operation):
@@ -1545,7 +1572,7 @@ class Bincount(Operation):
             dtypes_to_resolve.append(weights.dtype)
             dtype = dtypes.result_type(*dtypes_to_resolve)
         else:
-            dtype = "int32"
+            dtype = config.intx()
         x_sparse = getattr(x, "sparse", False)
         return KerasTensor(
             list(x.shape[:-1]) + [None],
@@ -1601,12 +1628,11 @@ def bincount(x, weights=None, minlength=0, sparse=False):
     )
 
 
-class BitwiseAnd(Operation):
-    def call(self, x, y):
-        return backend.ops.numpy.bitwise_and(x, y)
+class BitwiseAnd(ElementwiseBinaryOperation):
+    call_fn = backend.ops.numpy.bitwise_and
 
-    def compute_output_spec(self, x, y):
-        return _compute_binary_output_spec(x, y)
+    def call(self, x, y):
+        return self.call_fn(x, y)
 
 
 @keras_export(["keras.ops.bitwise_and", "keras.ops.numpy.bitwise_and"])
@@ -1675,12 +1701,11 @@ def bitwise_not(x):
     return backend.ops.numpy.bitwise_not(x)
 
 
-class BitwiseOr(Operation):
-    def call(self, x, y):
-        return backend.ops.numpy.bitwise_or(x, y)
+class BitwiseOr(ElementwiseBinaryOperation):
+    call_fn = backend.ops.numpy.bitwise_or
 
-    def compute_output_spec(self, x, y):
-        return _compute_binary_output_spec(x, y)
+    def call(self, x, y):
+        return self.call_fn(x, y)
 
 
 @keras_export(["keras.ops.bitwise_or", "keras.ops.numpy.bitwise_or"])
@@ -1703,12 +1728,11 @@ def bitwise_or(x, y):
     return backend.ops.numpy.bitwise_or(x, y)
 
 
-class BitwiseXor(Operation):
-    def call(self, x, y):
-        return backend.ops.numpy.bitwise_xor(x, y)
+class BitwiseXor(ElementwiseBinaryOperation):
+    call_fn = backend.ops.numpy.bitwise_xor
 
-    def compute_output_spec(self, x, y):
-        return _compute_binary_output_spec(x, y)
+    def call(self, x, y):
+        return self.call_fn(x, y)
 
 
 @keras_export(["keras.ops.bitwise_xor", "keras.ops.numpy.bitwise_xor"])
@@ -1731,16 +1755,26 @@ def bitwise_xor(x, y):
     return backend.ops.numpy.bitwise_xor(x, y)
 
 
-class BitwiseLeftShift(Operation):
-    def call(self, x, y):
-        return backend.ops.numpy.bitwise_left_shift(x, y)
+class BitwiseLeftShift(ElementwiseBinaryOperation):
+    call_fn = backend.ops.numpy.bitwise_left_shift
 
-    def compute_output_spec(self, x, y):
-        return _compute_binary_output_spec(x, y)
+    def call(self, x, y):
+        return self.call_fn(x, y)
+
+
+class LeftShift(BitwiseLeftShift):
+    """Kept for backward compatibility of saved models using `left_shift`."""
+
+    pass
 
 
 @keras_export(
-    ["keras.ops.bitwise_left_shift", "keras.ops.numpy.bitwise_left_shift"]
+    [
+        "keras.ops.bitwise_left_shift",
+        "keras.ops.left_shift",
+        "keras.ops.numpy.bitwise_left_shift",
+        "keras.ops.numpy.left_shift",
+    ]
 )
 def bitwise_left_shift(x, y):
     """Shift the bits of an integer to the left.
@@ -1748,6 +1782,8 @@ def bitwise_left_shift(x, y):
     Bits are shifted to the left by appending `y` 0s at the right of `x`.
     Since the internal representation of numbers is in binary format, this
     operation is equivalent to multiplying `x` by `2**y`.
+
+    `keras.ops.left_shift` is an alias for this function.
 
     Args:
         x: Input integer tensor.
@@ -1761,44 +1797,26 @@ def bitwise_left_shift(x, y):
     return backend.ops.numpy.bitwise_left_shift(x, y)
 
 
-class LeftShift(Operation):
+class BitwiseRightShift(ElementwiseBinaryOperation):
+    call_fn = backend.ops.numpy.bitwise_right_shift
+
     def call(self, x, y):
-        return backend.ops.numpy.left_shift(x, y)
-
-    def compute_output_spec(self, x, y):
-        return _compute_binary_output_spec(x, y)
+        return self.call_fn(x, y)
 
 
-@keras_export(["keras.ops.left_shift", "keras.ops.numpy.left_shift"])
-def left_shift(x, y):
-    """Shift the bits of an integer to the left.
+class RightShift(BitwiseRightShift):
+    """Kept for backward compatibility of saved models using `right_shift`."""
 
-    Bits are shifted to the left by appending `y` 0s at the right of `x`.
-    Since the internal representation of numbers is in binary format, this
-    operation is equivalent to multiplying `x` by `2**y`.
-
-    Args:
-        x: Input integer tensor.
-        y: Input integer tensor.
-
-    Returns:
-        Result tensor.
-    """
-    if any_symbolic_tensors((x, y)):
-        return LeftShift().symbolic_call(x, y)
-    return backend.ops.numpy.left_shift(x, y)
-
-
-class BitwiseRightShift(Operation):
-    def call(self, x, y):
-        return backend.ops.numpy.bitwise_right_shift(x, y)
-
-    def compute_output_spec(self, x, y):
-        return _compute_binary_output_spec(x, y)
+    pass
 
 
 @keras_export(
-    ["keras.ops.bitwise_right_shift", "keras.ops.numpy.bitwise_right_shift"]
+    [
+        "keras.ops.bitwise_right_shift",
+        "keras.ops.right_shift",
+        "keras.ops.numpy.bitwise_right_shift",
+        "keras.ops.numpy.right_shift",
+    ]
 )
 def bitwise_right_shift(x, y):
     """Shift the bits of an integer to the right.
@@ -1806,6 +1824,8 @@ def bitwise_right_shift(x, y):
     Bits are shifted to the right `y`. Because the internal representation of
     numbers is in binary format, this operation is equivalent to dividing `x` by
     `2**y`.
+
+    `keras.ops.right_shift` is an alias for this function.
 
     Args:
         x: Input integer tensor.
@@ -1817,34 +1837,6 @@ def bitwise_right_shift(x, y):
     if any_symbolic_tensors((x, y)):
         return BitwiseRightShift().symbolic_call(x, y)
     return backend.ops.numpy.bitwise_right_shift(x, y)
-
-
-class RightShift(Operation):
-    def call(self, x, y):
-        return backend.ops.numpy.right_shift(x, y)
-
-    def compute_output_spec(self, x, y):
-        return _compute_binary_output_spec(x, y)
-
-
-@keras_export(["keras.ops.right_shift", "keras.ops.numpy.right_shift"])
-def right_shift(x, y):
-    """Shift the bits of an integer to the right.
-
-    Bits are shifted to the right `y`. Because the internal representation of
-    numbers is in binary format, this operation is equivalent to dividing `x` by
-    `2**y`.
-
-    Args:
-        x: Input integer tensor.
-        y: Input integer tensor.
-
-    Returns:
-        Result tensor.
-    """
-    if any_symbolic_tensors((x, y)):
-        return RightShift().symbolic_call(x, y)
-    return backend.ops.numpy.right_shift(x, y)
 
 
 @keras_export(["keras.ops.blackman", "keras.ops.numpy.blackman"])
@@ -1878,7 +1870,7 @@ def _blackman(x):
         return backend.ops.numpy.blackman(x)
     dtype = config.floatx()
     compute_dtype = dtypes.result_type(dtype, "float32")
-    x = backend.ops.cast(x, "int32")
+    x = backend.ops.cast(x, "int32") if backend.ops.is_tensor(x) else int(x)
     n = backend.ops.numpy.arange(x, dtype=compute_dtype)
     x_minus_1 = backend.ops.cast(x - 1, compute_dtype)
     phase = (
@@ -1905,7 +1897,7 @@ class BroadcastTo(Operation):
     def compute_output_spec(self, x):
         # Catch broadcasting errors for clear error messages.
         broadcast_shapes(x.shape, self.shape)
-        return KerasTensor(self.shape, dtype=x.dtype)
+        return KerasTensor(self.shape, dtype=canonicalize_dtype(x.dtype))
 
 
 @keras_export(
@@ -2016,7 +2008,7 @@ class Clip(Operation):
         return backend.ops.numpy.clip(x, self.x_min, self.x_max)
 
     def compute_output_spec(self, x):
-        dtype = standardize_dtype(x.dtype)
+        dtype = canonicalize_dtype(x.dtype)
         if dtype == "bool":
             dtype = "int32"
         return KerasTensor(x.shape, dtype=dtype)
@@ -2156,19 +2148,28 @@ def copy(x):
     return backend.ops.numpy.copy(x)
 
 
-class Copysign(Operation):
-    def call(self, x1, x2):
-        return _copysign(x1, x2)
+def _copysign(x1, x2):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "copysign"
+    ):
+        return backend.ops.numpy.copysign(x1, x2)
+    x1 = backend.ops.convert_to_tensor(x1)
+    x2 = backend.ops.convert_to_tensor(x2)
+    dtype = dtypes.promote_to_float_dtype(
+        dtypes.result_type(x1.dtype, x2.dtype)
+    )
+    x1 = backend.ops.cast(x1, dtype)
+    x2 = backend.ops.cast(x2, dtype)
+    # Negate `x1` exactly when its sign differs from the sign of `x2`.
+    flip = backend.ops.numpy.logical_xor(
+        backend.ops.numpy.signbit(x1), backend.ops.numpy.signbit(x2)
+    )
+    return backend.ops.numpy.where(flip, backend.ops.numpy.negative(x1), x1)
 
-    def compute_output_spec(self, x1, x2):
-        x1_shape = getattr(x1, "shape", [])
-        x2_shape = getattr(x2, "shape", [])
-        output_shape = broadcast_shapes(x1_shape, x2_shape)
 
-        x1_type = standardize_dtype(getattr(x1, "dtype", type(x1)))
-        x2_type = standardize_dtype(getattr(x2, "dtype", type(x2)))
-        dtype = dtypes.result_type(x1_type, x2_type, float)
-        return KerasTensor(output_shape, dtype=dtype)
+class Copysign(ElementwiseBinaryOperation):
+    call_fn = _copysign
+    promote_to_float = True
 
 
 @keras_export(["keras.ops.copysign", "keras.ops.numpy.copysign"])
@@ -2194,23 +2195,6 @@ def copysign(x1, x2):
     if any_symbolic_tensors((x1, x2)):
         return Copysign().symbolic_call(x1, x2)
     return _copysign(x1, x2)
-
-
-def _copysign(x1, x2):
-    if not config._use_backend_agnostic_ops() and hasattr(
-        backend.ops.numpy, "copysign"
-    ):
-        return backend.ops.numpy.copysign(x1, x2)
-    x1 = backend.ops.convert_to_tensor(x1)
-    x2 = backend.ops.convert_to_tensor(x2)
-    dtype = dtypes.result_type(x1.dtype, x2.dtype, float)
-    x1 = backend.ops.cast(x1, dtype)
-    x2 = backend.ops.cast(x2, dtype)
-    # Negate `x1` exactly when its sign differs from the sign of `x2`.
-    flip = backend.ops.numpy.logical_xor(
-        backend.ops.numpy.signbit(x1), backend.ops.numpy.signbit(x2)
-    )
-    return backend.ops.numpy.where(flip, backend.ops.numpy.negative(x1), x1)
 
 
 class Cos(Operation):
@@ -2279,7 +2263,7 @@ class CountNonzero(Operation):
     def compute_output_spec(self, x):
         return KerasTensor(
             reduce_shape(x.shape, axis=self.axis),
-            dtype="int32",
+            dtype=config.intx(),
         )
 
 
@@ -2436,10 +2420,10 @@ class Cumprod(Operation):
             canonicalize_axis(self.axis, len(x.shape))
             output_shape = x.shape
         output_dtype = (
-            standardize_dtype(x.dtype) if self.dtype is None else self.dtype
+            canonicalize_dtype(x.dtype) if self.dtype is None else self.dtype
         )
         if output_dtype == "bool":
-            output_dtype = "int32"
+            output_dtype = config.intx()
         return KerasTensor(output_shape, output_dtype)
 
 
@@ -2481,10 +2465,10 @@ class Cumsum(Operation):
             canonicalize_axis(self.axis, len(x.shape))
             output_shape = x.shape
         output_dtype = (
-            standardize_dtype(x.dtype) if self.dtype is None else self.dtype
+            canonicalize_dtype(x.dtype) if self.dtype is None else self.dtype
         )
         if output_dtype == "bool":
-            output_dtype = "int32"
+            output_dtype = config.intx()
         return KerasTensor(output_shape, output_dtype)
 
 
@@ -2631,7 +2615,7 @@ class Diag(Operation):
             raise ValueError(
                 f"`x` must be 1-D or 2-D, but received shape {x.shape}."
             )
-        return KerasTensor(output_shape, dtype=x.dtype)
+        return KerasTensor(output_shape, dtype=canonicalize_dtype(x.dtype))
 
 
 @keras_export(["keras.ops.diag", "keras.ops.numpy.diag"])
@@ -2707,7 +2691,7 @@ class Diagflat(Operation):
                 flat_size + int(np.abs(self.k)),
             ]
 
-        return KerasTensor(output_shape, dtype=x.dtype)
+        return KerasTensor(output_shape, dtype=canonicalize_dtype(x.dtype))
 
 
 @keras_export(["keras.ops.diagflat", "keras.ops.numpy.diagflat"])
@@ -2778,7 +2762,7 @@ class Diagonal(Operation):
                 int(np.maximum(0, np.minimum(remaining, shorter_side)))
             ]
         output_shape = output_shape + diag_shape
-        return KerasTensor(output_shape, dtype=x.dtype)
+        return KerasTensor(output_shape, dtype=canonicalize_dtype(x.dtype))
 
 
 @keras_export(["keras.ops.diagonal", "keras.ops.numpy.diagonal"])
@@ -2866,7 +2850,7 @@ class Diff(Operation):
         size = shape[axis]
         if size is not None:
             shape[axis] = builtins.max(size - self.n, 0)
-        return KerasTensor(shape, dtype=a.dtype)
+        return KerasTensor(shape, dtype=canonicalize_dtype(a.dtype))
 
 
 @keras_export(["keras.ops.diff", "keras.ops.numpy.diff"])
@@ -3399,7 +3383,9 @@ class EmptyLike(Operation):
         return _empty_like(x, dtype=self.dtype)
 
     def compute_output_spec(self, x):
-        dtype = standardize_dtype(x.dtype) if self.dtype is None else self.dtype
+        dtype = (
+            canonicalize_dtype(x.dtype) if self.dtype is None else self.dtype
+        )
         return KerasTensor(x.shape, dtype=dtype)
 
 
@@ -3434,18 +3420,13 @@ def _empty_like(x, dtype=None):
         backend.ops.numpy, "empty_like"
     ):
         return backend.ops.numpy.empty_like(x, dtype=dtype)
-    return backend.ops.numpy.zeros_like(x, dtype=dtype)
+    x = backend.ops.convert_to_tensor(x)
+    return backend.ops.numpy.empty(backend.ops.shape(x), dtype=dtype or x.dtype)
 
 
-class Equal(Operation):
-    def call(self, x1, x2):
-        return backend.ops.numpy.equal(x1, x2)
-
-    def compute_output_spec(self, x1, x2):
-        x1_shape = getattr(x1, "shape", [])
-        x2_shape = getattr(x2, "shape", [])
-        output_shape = broadcast_shapes(x1_shape, x2_shape)
-        return KerasTensor(output_shape, dtype="bool")
+class Equal(ElementwiseBinaryOperation):
+    call_fn = backend.ops.numpy.equal
+    output_dtype = "bool"
 
 
 @keras_export(["keras.ops.equal", "keras.ops.numpy.equal"])
@@ -3491,7 +3472,9 @@ def _exp2(x):
         return backend.ops.numpy.exp2(x)
     x = backend.ops.convert_to_tensor(x)
     x = backend.ops.cast(x, dtypes.promote_to_float_dtype(x.dtype))
-    return backend.ops.numpy.power(2.0, x)
+    return backend.ops.numpy.exp(
+        backend.ops.numpy.multiply(x, python_math.log(2.0))
+    )
 
 
 class Exp2(ElementwiseUnaryOperation):
@@ -3532,7 +3515,9 @@ class ExpandDims(Operation):
             x.shape, self.axis
         )
         sparse = getattr(x, "sparse", False)
-        return KerasTensor(output_shape, dtype=x.dtype, sparse=sparse)
+        return KerasTensor(
+            output_shape, dtype=canonicalize_dtype(x.dtype), sparse=sparse
+        )
 
 
 @keras_export(
@@ -3591,7 +3576,7 @@ class Flip(Operation):
     def compute_output_spec(self, x):
         if self.axis is not None:
             canonicalize_axes(self.axis, len(x.shape))
-        return KerasTensor(x.shape, dtype=x.dtype)
+        return KerasTensor(x.shape, dtype=canonicalize_dtype(x.dtype))
 
 
 @keras_export(["keras.ops.flip", "keras.ops.numpy.flip"])
@@ -3623,7 +3608,7 @@ class Fliplr(Operation):
                 "`fliplr` requires input with 2 or more dimensions. "
                 f"Received: x.shape={x.shape}"
             )
-        return KerasTensor(x.shape, dtype=x.dtype)
+        return KerasTensor(x.shape, dtype=canonicalize_dtype(x.dtype))
 
 
 @keras_export(["keras.ops.fliplr", "keras.ops.numpy.fliplr"])
@@ -3669,7 +3654,7 @@ class Flipud(Operation):
                 "`flipud` requires input with 1 or more dimensions. "
                 f"Received: x.shape={x.shape}"
             )
-        return KerasTensor(x.shape, dtype=x.dtype)
+        return KerasTensor(x.shape, dtype=canonicalize_dtype(x.dtype))
 
 
 @keras_export(["keras.ops.flipud", "keras.ops.numpy.flipud"])
@@ -3773,7 +3758,9 @@ class FullLike(Operation):
         return backend.ops.numpy.full_like(x, fill_value, dtype=self.dtype)
 
     def compute_output_spec(self, x, fill_value):
-        dtype = standardize_dtype(x.dtype) if self.dtype is None else self.dtype
+        dtype = (
+            canonicalize_dtype(x.dtype) if self.dtype is None else self.dtype
+        )
         return KerasTensor(x.shape, dtype=dtype)
 
 
@@ -3793,37 +3780,6 @@ def full_like(x, fill_value, dtype=None):
     if any_symbolic_tensors((x, fill_value)):
         return FullLike(dtype=dtype).symbolic_call(x, fill_value)
     return backend.ops.numpy.full_like(x, fill_value, dtype=dtype)
-
-
-class Gcd(Operation):
-    def call(self, x1, x2):
-        return _gcd(x1, x2)
-
-    def compute_output_spec(self, x1, x2):
-        x1_shape = getattr(x1, "shape", [])
-        x2_shape = getattr(x2, "shape", [])
-        output_shape = broadcast_shapes(x1_shape, x2_shape)
-
-        x1_type = standardize_dtype(getattr(x1, "dtype", type(x1)))
-        x2_type = standardize_dtype(getattr(x2, "dtype", type(x2)))
-        dtype = dtypes.result_type(x1_type, x2_type)
-        return KerasTensor(output_shape, dtype=dtype)
-
-
-@keras_export(["keras.ops.gcd", "keras.ops.numpy.gcd"])
-def gcd(x1, x2):
-    """Greatest common divisor of `x1` and `x2`, element-wise.
-
-    Args:
-        x1: First input tensor (integer type).
-        x2: Second input tensor (integer type).
-
-    Returns:
-        Output tensor, element-wise greatest common divisor of `x1` and `x2`.
-    """
-    if any_symbolic_tensors((x1, x2)):
-        return Gcd().symbolic_call(x1, x2)
-    return _gcd(x1, x2)
 
 
 def _gcd(x1, x2):
@@ -3864,6 +3820,26 @@ def _gcd(x1, x2):
 
     x1, _ = backend.ops.while_loop(cond, body, (x1, x2))
     return x1
+
+
+class Gcd(ElementwiseBinaryOperation):
+    call_fn = _gcd
+
+
+@keras_export(["keras.ops.gcd", "keras.ops.numpy.gcd"])
+def gcd(x1, x2):
+    """Greatest common divisor of `x1` and `x2`, element-wise.
+
+    Args:
+        x1: First input tensor (integer type).
+        x2: Second input tensor (integer type).
+
+    Returns:
+        Output tensor, element-wise greatest common divisor of `x1` and `x2`.
+    """
+    if any_symbolic_tensors((x1, x2)):
+        return Gcd().symbolic_call(x1, x2)
+    return _gcd(x1, x2)
 
 
 class GetItem(Operation):
@@ -3936,7 +3912,7 @@ class GetItem(Operation):
                 raise ValueError(
                     f"Unsupported key type for array slice. Received: `{key}`"
                 )
-        return KerasTensor(tuple(new_shape), dtype=x.dtype)
+        return KerasTensor(tuple(new_shape), dtype=canonicalize_dtype(x.dtype))
 
 
 @keras_export(["keras.ops.get_item", "keras.ops.numpy.get_item"])
@@ -4056,15 +4032,9 @@ def _geomspace(start, stop, num=50, endpoint=True, dtype=None, axis=0):
     return result
 
 
-class Greater(Operation):
-    def call(self, x1, x2):
-        return backend.ops.numpy.greater(x1, x2)
-
-    def compute_output_spec(self, x1, x2):
-        x1_shape = getattr(x1, "shape", [])
-        x2_shape = getattr(x2, "shape", [])
-        output_shape = broadcast_shapes(x1_shape, x2_shape)
-        return KerasTensor(output_shape, dtype="bool")
+class Greater(ElementwiseBinaryOperation):
+    call_fn = backend.ops.numpy.greater
+    output_dtype = "bool"
 
 
 @keras_export(["keras.ops.greater", "keras.ops.numpy.greater"])
@@ -4083,15 +4053,9 @@ def greater(x1, x2):
     return backend.ops.numpy.greater(x1, x2)
 
 
-class GreaterEqual(Operation):
-    def call(self, x1, x2):
-        return backend.ops.numpy.greater_equal(x1, x2)
-
-    def compute_output_spec(self, x1, x2):
-        x1_shape = getattr(x1, "shape", [])
-        x2_shape = getattr(x2, "shape", [])
-        output_shape = broadcast_shapes(x1_shape, x2_shape)
-        return KerasTensor(output_shape, dtype="bool")
+class GreaterEqual(ElementwiseBinaryOperation):
+    call_fn = backend.ops.numpy.greater_equal
+    output_dtype = "bool"
 
 
 @keras_export(
@@ -4240,14 +4204,12 @@ def _hsplit(x, indices_or_sections):
 
 class Hypot(Operation):
     def call(self, x1, x2):
-        return backend.ops.numpy.hypot(x1, x2)
+        return _hypot(x1, x2)
 
     def compute_output_spec(self, x1, x2):
-        dtype = dtypes.result_type(x1.dtype, x2.dtype)
-        if dtype in ["int8", "int16", "int32", "uint8", "uint16", "uint32"]:
-            dtype = config.floatx()
-        elif dtype == "int64":
-            dtype = "float64"
+        dtype = dtypes.promote_to_float_dtype(
+            dtypes.result_type(x1.dtype, x2.dtype)
+        )
         return KerasTensor(broadcast_shapes(x1.shape, x2.shape), dtype=dtype)
 
 
@@ -4279,7 +4241,43 @@ def hypot(x1, x2):
     """
     if any_symbolic_tensors((x1, x2)):
         return Hypot().symbolic_call(x1, x2)
-    return backend.ops.numpy.hypot(x1, x2)
+    return _hypot(x1, x2)
+
+
+def _hypot(x1, x2):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "hypot"
+    ):
+        return backend.ops.numpy.hypot(x1, x2)
+    x1 = backend.ops.convert_to_tensor(x1)
+    x2 = backend.ops.convert_to_tensor(x2)
+    dtype = dtypes.promote_to_float_dtype(
+        dtypes.result_type(x1.dtype, x2.dtype)
+    )
+    x1 = backend.ops.cast(x1, dtype)
+    x2 = backend.ops.cast(x2, dtype)
+    x1_abs = backend.ops.numpy.absolute(x1)
+    x2_abs = backend.ops.numpy.absolute(x2)
+    scale = backend.ops.numpy.maximum(x1_abs, x2_abs)
+    both_zero = backend.ops.numpy.equal(scale, 0)
+    scale = backend.ops.stop_gradient(
+        backend.ops.numpy.where(both_zero, 1, scale)
+    )
+    sum_sq = backend.ops.numpy.add(
+        backend.ops.numpy.square(backend.ops.numpy.divide(x1, scale)),
+        backend.ops.numpy.square(backend.ops.numpy.divide(x2, scale)),
+    )
+    sum_sq = backend.ops.numpy.where(both_zero, 1, sum_sq)
+    result = backend.ops.numpy.where(
+        both_zero,
+        0,
+        backend.ops.numpy.multiply(scale, backend.ops.numpy.sqrt(sum_sq)),
+    )
+    is_inf = backend.ops.numpy.logical_or(
+        backend.ops.numpy.isinf(x1_abs), backend.ops.numpy.isinf(x2_abs)
+    )
+    inf = backend.ops.cast(float("inf"), dtype)
+    return backend.ops.numpy.where(is_inf, inf, result)
 
 
 @keras_export(["keras.ops.identity", "keras.ops.numpy.identity"])
@@ -4321,7 +4319,7 @@ def imag(x):
 
 class I0(Operation):
     def call(self, x):
-        return backend.ops.numpy.i0(x)
+        return _i0(x)
 
     def compute_output_spec(self, x):
         dtype = dtypes.promote_to_float_dtype(x.dtype)
@@ -4341,7 +4339,103 @@ def i0(x):
     """
     if any_symbolic_tensors((x,)):
         return I0().symbolic_call(x)
-    return backend.ops.numpy.i0(x)
+    return _i0(x)
+
+
+# Cephes Chebyshev coefficients for `exp(-|x|) * i0(|x|)` on [0, 8] (A) and
+# (8, inf) (B). float32 uses only the last 18 and 7 coefficients.
+_I0E_COEFFS_A = (
+    -4.41534164647933937950e-18,
+    3.33079451882223809783e-17,
+    -2.43127984654795469359e-16,
+    1.71539128555513303061e-15,
+    -1.16853328779934516808e-14,
+    7.67618549860493561688e-14,
+    -4.85644678311192946090e-13,
+    2.95505266312963983461e-12,
+    -1.72682629144155570723e-11,
+    9.67580903537323691224e-11,
+    -5.18979560163526290666e-10,
+    2.65982372468238665035e-9,
+    -1.30002500998624804212e-8,
+    6.04699502254191894932e-8,
+    -2.67079385394061173391e-7,
+    1.11738753912010371815e-6,
+    -4.41673835845875056359e-6,
+    1.64484480707288970893e-5,
+    -5.75419501008210370398e-5,
+    1.88502885095841655729e-4,
+    -5.76375574538582365885e-4,
+    1.63947561694133579842e-3,
+    -4.32430999505057594430e-3,
+    1.05464603945949983183e-2,
+    -2.37374148058994688156e-2,
+    4.93052842396707084878e-2,
+    -9.49010970480476444210e-2,
+    1.71620901522208775349e-1,
+    -3.04682672343198398683e-1,
+    6.76795274409476084995e-1,
+)
+_I0E_COEFFS_B = (
+    -7.23318048787475395456e-18,
+    -4.83050448594418207126e-18,
+    4.46562142029675999901e-17,
+    3.46122286769746109310e-17,
+    -2.82762398051658348494e-16,
+    -3.42548561967721913462e-16,
+    1.77256013305652638360e-15,
+    3.81168066935262242075e-15,
+    -9.55484669882830764870e-15,
+    -4.15056934728722208663e-14,
+    1.54008621752140982691e-14,
+    3.85277838274214270114e-13,
+    7.18012445138366623367e-13,
+    -1.79417853150680611778e-12,
+    -1.32158118404477131188e-11,
+    -3.14991652796324136454e-11,
+    1.18891471078464383424e-11,
+    4.94060238822496958910e-10,
+    3.39623202570838634515e-9,
+    2.26666899049817806459e-8,
+    2.04891858946906374183e-7,
+    2.89137052083475648297e-6,
+    6.88975834691682398426e-5,
+    3.36911647825569408990e-3,
+    8.04490411014108831608e-1,
+)
+
+
+def _chebyshev_polynomial(x, coefficients):
+    b0 = b1 = b2 = 0.0
+    for c in coefficients:
+        b2 = b1
+        b1 = b0
+        b0 = x * b1 - b2 + c
+    return 0.5 * (b0 - b2)
+
+
+def _i0(x):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "i0"
+    ):
+        return backend.ops.numpy.i0(x)
+    x = backend.ops.convert_to_tensor(x)
+    dtype = dtypes.promote_to_float_dtype(x.dtype)
+    if dtype == "float64":
+        coeffs_a, coeffs_b = _I0E_COEFFS_A, _I0E_COEFFS_B
+    else:
+        coeffs_a, coeffs_b = _I0E_COEFFS_A[-18:], _I0E_COEFFS_B[-7:]
+    compute_dtype = "float32" if dtype in ("float16", "bfloat16") else dtype
+    x = backend.ops.numpy.abs(backend.ops.cast(x, compute_dtype))
+    is_small = backend.ops.numpy.less_equal(x, 8.0)
+    x_large = backend.ops.numpy.where(is_small, 8.0, x)
+    i0e = backend.ops.numpy.where(
+        is_small,
+        _chebyshev_polynomial(x / 2.0 - 2.0, coeffs_a),
+        _chebyshev_polynomial(32.0 / x_large - 2.0, coeffs_b)
+        / backend.ops.numpy.sqrt(x_large),
+    )
+    return backend.ops.cast(backend.ops.numpy.exp(x) * i0e, dtype)
 
 
 class Isclose(Operation):
@@ -4415,7 +4509,7 @@ class IsIn(Operation):
         self.invert = invert
 
     def call(self, x1, x2):
-        return backend.ops.numpy.isin(
+        return _isin(
             x1, x2, assume_unique=self.assume_unique, invert=self.invert
         )
 
@@ -4459,9 +4553,26 @@ def isin(x1, x2, assume_unique=False, invert=False):
         return IsIn(assume_unique=assume_unique, invert=invert).symbolic_call(
             x1, x2
         )
-    return backend.ops.numpy.isin(
-        x1, x2, assume_unique=assume_unique, invert=invert
+    return _isin(x1, x2, assume_unique=assume_unique, invert=invert)
+
+
+def _isin(x1, x2, assume_unique=False, invert=False):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "isin"
+    ):
+        return backend.ops.numpy.isin(
+            x1, x2, assume_unique=assume_unique, invert=invert
+        )
+    x1 = backend.ops.convert_to_tensor(x1)
+    x2 = backend.ops.convert_to_tensor(x2)
+    x2 = backend.ops.numpy.reshape(x2, [-1])
+    result = backend.ops.numpy.any(
+        backend.ops.numpy.equal(backend.ops.numpy.expand_dims(x1, -1), x2),
+        axis=-1,
     )
+    if invert:
+        return backend.ops.numpy.logical_not(result)
+    return result
 
 
 class Isinf(ElementwiseUnaryOperation):
@@ -4504,8 +4615,20 @@ def isnan(x):
     return backend.ops.numpy.isnan(x)
 
 
+def _isneginf(x):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "isneginf"
+    ):
+        return backend.ops.numpy.isneginf(x)
+    x = backend.ops.convert_to_tensor(x)
+    if not is_float_dtype(x.dtype):
+        return backend.ops.numpy.zeros_like(x, dtype="bool")
+    neg_inf = backend.ops.cast(float("-inf"), x.dtype)
+    return backend.ops.numpy.equal(x, neg_inf)
+
+
 class Isneginf(ElementwiseUnaryOperation):
-    call_fn = backend.ops.numpy.isneginf
+    call_fn = _isneginf
     output_dtype = "bool"
 
 
@@ -4521,11 +4644,23 @@ def isneginf(x):
     """
     if any_symbolic_tensors((x,)):
         return Isneginf().symbolic_call(x)
-    return backend.ops.numpy.isneginf(x)
+    return _isneginf(x)
+
+
+def _isposinf(x):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "isposinf"
+    ):
+        return backend.ops.numpy.isposinf(x)
+    x = backend.ops.convert_to_tensor(x)
+    if not is_float_dtype(x.dtype):
+        return backend.ops.numpy.zeros_like(x, dtype="bool")
+    pos_inf = backend.ops.cast(float("inf"), x.dtype)
+    return backend.ops.numpy.equal(x, pos_inf)
 
 
 class Isposinf(ElementwiseUnaryOperation):
-    call_fn = backend.ops.numpy.isposinf
+    call_fn = _isposinf
     output_dtype = "bool"
 
 
@@ -4541,11 +4676,22 @@ def isposinf(x):
     """
     if any_symbolic_tensors((x,)):
         return Isposinf().symbolic_call(x)
-    return backend.ops.numpy.isposinf(x)
+    return _isposinf(x)
+
+
+def _isreal(x):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "isreal"
+    ):
+        return backend.ops.numpy.isreal(x)
+    x = backend.ops.convert_to_tensor(x)
+    if "complex" in standardize_dtype(x.dtype):
+        return backend.ops.numpy.equal(backend.ops.numpy.imag(x), 0)
+    return backend.ops.numpy.ones_like(x, dtype="bool")
 
 
 class Isreal(ElementwiseUnaryOperation):
-    call_fn = backend.ops.numpy.isreal
+    call_fn = _isreal
     output_dtype = "bool"
 
 
@@ -4567,29 +4713,27 @@ def isreal(x):
     """
     if any_symbolic_tensors((x,)):
         return Isreal().symbolic_call(x)
-    return backend.ops.numpy.isreal(x)
+    return _isreal(x)
 
 
 class Kron(Operation):
     def call(self, x1, x2):
-        return backend.ops.numpy.kron(x1, x2)
+        return _kron(x1, x2)
 
     def compute_output_spec(self, x1, x2):
-        x1_shape = getattr(x1, "shape", [])
-        x2_shape = getattr(x2, "shape", [])
-
-        def _mul_shape_dim(a, b):
-            if a is None or b is None:
-                return None
-            return a * b
-
+        # As in NumPy, the input of lower rank gets leading dimensions of 1.
+        x1_shape = tuple(getattr(x1, "shape", ()))
+        x2_shape = tuple(getattr(x2, "shape", ()))
+        ndim = builtins.max(len(x1_shape), len(x2_shape))
+        x1_shape = (1,) * (ndim - len(x1_shape)) + x1_shape
+        x2_shape = (1,) * (ndim - len(x2_shape)) + x2_shape
         output_shape = tuple(
-            _mul_shape_dim(a, b) for a, b in zip(x1_shape, x2_shape)
+            None if a is None or b is None else a * b
+            for a, b in zip(x1_shape, x2_shape)
         )
-
-        x1_type = standardize_dtype(getattr(x1, "dtype", type(x1)))
-        x2_type = standardize_dtype(getattr(x2, "dtype", type(x2)))
-        dtype = dtypes.result_type(x1_type, x2_type)
+        dtype = dtypes.result_type(
+            getattr(x1, "dtype", type(x1)), getattr(x2, "dtype", type(x2))
+        )
         return KerasTensor(output_shape, dtype=dtype)
 
 
@@ -4610,22 +4754,70 @@ def kron(x1, x2):
     """
     if any_symbolic_tensors((x1, x2)):
         return Kron().symbolic_call(x1, x2)
-    return backend.ops.numpy.kron(x1, x2)
+    return _kron(x1, x2)
 
 
-class Lcm(Operation):
-    def call(self, x1, x2):
+def _kron(x1, x2):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "kron"
+    ):
+        return backend.ops.numpy.kron(x1, x2)
+    if not isinstance(x1, (int, float)):
+        x1 = backend.ops.convert_to_tensor(x1)
+    if not isinstance(x2, (int, float)):
+        x2 = backend.ops.convert_to_tensor(x2)
+    dtype = dtypes.result_type(
+        getattr(x1, "dtype", type(x1)), getattr(x2, "dtype", type(x2))
+    )
+    x1 = backend.ops.convert_to_tensor(x1, dtype)
+    x2 = backend.ops.convert_to_tensor(x2, dtype)
+    for _ in range(len(x2.shape) - len(x1.shape)):
+        x1 = backend.ops.numpy.expand_dims(x1, 0)
+    for _ in range(len(x1.shape) - len(x2.shape)):
+        x2 = backend.ops.numpy.expand_dims(x2, 0)
+    ndim = len(x1.shape)
+    output_shape = [
+        a * b for a, b in zip(backend.ops.shape(x1), backend.ops.shape(x2))
+    ]
+    x1 = backend.ops.numpy.expand_dims(x1, tuple(range(1, 2 * ndim, 2)))
+    x2 = backend.ops.numpy.expand_dims(x2, tuple(range(0, 2 * ndim, 2)))
+    return backend.ops.numpy.reshape(
+        backend.ops.numpy.multiply(x1, x2), output_shape
+    )
+
+
+def _lcm(x1, x2):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "lcm"
+    ):
         return backend.ops.numpy.lcm(x1, x2)
+    if not isinstance(x1, (int, float)):
+        x1 = backend.ops.convert_to_tensor(x1)
+    if not isinstance(x2, (int, float)):
+        x2 = backend.ops.convert_to_tensor(x2)
+    dtype = dtypes.result_type(
+        getattr(x1, "dtype", type(x1)),
+        getattr(x2, "dtype", type(x2)),
+    )
+    if not is_int_dtype(dtype):
+        raise ValueError(
+            f"Arguments to lcm must be integers. Received: dtype={dtype}"
+        )
+    x1 = backend.ops.numpy.absolute(backend.ops.convert_to_tensor(x1, dtype))
+    x2 = backend.ops.numpy.absolute(backend.ops.convert_to_tensor(x2, dtype))
+    divisor = _gcd(x1, x2)
+    divisor = backend.ops.numpy.where(
+        backend.ops.numpy.equal(divisor, 0),
+        backend.ops.numpy.ones_like(divisor),
+        divisor,
+    )
+    return backend.ops.numpy.multiply(
+        x1, backend.ops.numpy.floor_divide(x2, divisor)
+    )
 
-    def compute_output_spec(self, x1, x2):
-        x1_shape = getattr(x1, "shape", [])
-        x2_shape = getattr(x2, "shape", [])
-        output_shape = broadcast_shapes(x1_shape, x2_shape)
 
-        x1_type = standardize_dtype(getattr(x1, "dtype", type(x1)))
-        x2_type = standardize_dtype(getattr(x2, "dtype", type(x2)))
-        dtype = dtypes.result_type(x1_type, x2_type)
-        return KerasTensor(output_shape, dtype=dtype)
+class Lcm(ElementwiseBinaryOperation):
+    call_fn = _lcm
 
 
 @keras_export(["keras.ops.lcm", "keras.ops.numpy.lcm"])
@@ -4647,22 +4839,22 @@ def lcm(x1, x2):
     """
     if any_symbolic_tensors((x1, x2)):
         return Lcm().symbolic_call(x1, x2)
-    return backend.ops.numpy.lcm(x1, x2)
+    return _lcm(x1, x2)
 
 
-class Ldexp(Operation):
-    def call(self, x1, x2):
-        return backend.ops.numpy.ldexp(x1, x2)
+class Ldexp(ElementwiseBinaryOperation):
+    call_fn = backend.ops.numpy.ldexp
 
     def compute_output_spec(self, x1, x2):
-        x1_shape = getattr(x1, "shape", [])
-        x2_shape = getattr(x2, "shape", [])
-        output_shape = broadcast_shapes(x1_shape, x2_shape)
-
-        x1_type = standardize_dtype(getattr(x1, "dtype", type(x1)))
-        x2_type = standardize_dtype(getattr(x2, "dtype", type(x2)))
-        dtype = dtypes.result_type(x1_type, x2_type, float)
-        return KerasTensor(output_shape, dtype=dtype)
+        output = super().compute_output_spec(x1, x2)
+        # The integer exponents in `x2` don't change the dtype, as in JAX.
+        dtype = dtypes.result_type(getattr(x1, "dtype", type(x1)))
+        return KerasTensor(
+            output.shape,
+            dtype=dtypes.promote_to_float_dtype(dtype),
+            sparse=output.sparse,
+            ragged=output.ragged,
+        )
 
 
 @keras_export(["keras.ops.ldexp", "keras.ops.numpy.ldexp"])
@@ -4690,15 +4882,9 @@ def ldexp(x1, x2):
     return backend.ops.numpy.ldexp(x1, x2)
 
 
-class Less(Operation):
-    def call(self, x1, x2):
-        return backend.ops.numpy.less(x1, x2)
-
-    def compute_output_spec(self, x1, x2):
-        x1_shape = getattr(x1, "shape", [])
-        x2_shape = getattr(x2, "shape", [])
-        output_shape = broadcast_shapes(x1_shape, x2_shape)
-        return KerasTensor(output_shape, dtype="bool")
+class Less(ElementwiseBinaryOperation):
+    call_fn = backend.ops.numpy.less
+    output_dtype = "bool"
 
 
 @keras_export(["keras.ops.less", "keras.ops.numpy.less"])
@@ -4717,15 +4903,9 @@ def less(x1, x2):
     return backend.ops.numpy.less(x1, x2)
 
 
-class LessEqual(Operation):
-    def call(self, x1, x2):
-        return backend.ops.numpy.less_equal(x1, x2)
-
-    def compute_output_spec(self, x1, x2):
-        x1_shape = getattr(x1, "shape", [])
-        x2_shape = getattr(x2, "shape", [])
-        output_shape = broadcast_shapes(x1_shape, x2_shape)
-        return KerasTensor(output_shape, dtype="bool")
+class LessEqual(ElementwiseBinaryOperation):
+    call_fn = backend.ops.numpy.less_equal
+    output_dtype = "bool"
 
 
 @keras_export(
@@ -4943,20 +5123,9 @@ def log2(x):
     return backend.ops.numpy.log2(x)
 
 
-class Logaddexp(Operation):
-    def call(self, x1, x2):
-        return backend.ops.numpy.logaddexp(x1, x2)
-
-    def compute_output_spec(self, x1, x2):
-        x1_shape = getattr(x1, "shape", [])
-        x2_shape = getattr(x2, "shape", [])
-        output_shape = broadcast_shapes(x1_shape, x2_shape)
-        dtype = dtypes.result_type(
-            getattr(x1, "dtype", type(x1)),
-            getattr(x2, "dtype", type(x2)),
-            float,
-        )
-        return KerasTensor(output_shape, dtype=dtype)
+class Logaddexp(ElementwiseBinaryOperation):
+    call_fn = backend.ops.numpy.logaddexp
+    promote_to_float = True
 
 
 @keras_export(["keras.ops.logaddexp", "keras.ops.numpy.logaddexp"])
@@ -4978,20 +5147,40 @@ def logaddexp(x1, x2):
     return backend.ops.numpy.logaddexp(x1, x2)
 
 
-class Logaddexp2(Operation):
-    def call(self, x1, x2):
+def _logaddexp2(x1, x2):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "logaddexp2"
+    ):
         return backend.ops.numpy.logaddexp2(x1, x2)
+    x1 = backend.ops.convert_to_tensor(x1)
+    x2 = backend.ops.convert_to_tensor(x2)
+    dtype = dtypes.promote_to_float_dtype(
+        dtypes.result_type(x1.dtype, x2.dtype)
+    )
+    x1 = backend.ops.cast(x1, dtype)
+    x2 = backend.ops.cast(x2, dtype)
+    x1_is_max = backend.ops.numpy.greater_equal(x1, x2)
+    amax = backend.ops.numpy.where(x1_is_max, x1, x2)
+    amin = backend.ops.numpy.where(x1_is_max, x2, x1)
+    delta = backend.ops.numpy.subtract(amin, amax)
+    delta_is_nan = backend.ops.numpy.isnan(delta)
+    delta = backend.ops.numpy.where(delta_is_nan, 0, delta)
+    return backend.ops.numpy.where(
+        delta_is_nan,
+        backend.ops.numpy.add(x1, x2),
+        backend.ops.numpy.add(
+            amax,
+            backend.ops.numpy.divide(
+                backend.ops.numpy.log1p(_exp2(delta)),
+                backend.ops.numpy.log(backend.ops.cast(2.0, dtype)),
+            ),
+        ),
+    )
 
-    def compute_output_spec(self, x1, x2):
-        x1_shape = getattr(x1, "shape", [])
-        x2_shape = getattr(x2, "shape", [])
-        output_shape = broadcast_shapes(x1_shape, x2_shape)
-        dtype = dtypes.result_type(
-            getattr(x1, "dtype", type(x1)),
-            getattr(x2, "dtype", type(x2)),
-            float,
-        )
-        return KerasTensor(output_shape, dtype=dtype)
+
+class Logaddexp2(ElementwiseBinaryOperation):
+    call_fn = _logaddexp2
+    promote_to_float = True
 
 
 @keras_export(["keras.ops.logaddexp2", "keras.ops.numpy.logaddexp2"])
@@ -5016,18 +5205,12 @@ def logaddexp2(x1, x2):
     """
     if any_symbolic_tensors((x1, x2)):
         return Logaddexp2().symbolic_call(x1, x2)
-    return backend.ops.numpy.logaddexp2(x1, x2)
+    return _logaddexp2(x1, x2)
 
 
-class LogicalAnd(Operation):
-    def call(self, x1, x2):
-        return backend.ops.numpy.logical_and(x1, x2)
-
-    def compute_output_spec(self, x1, x2):
-        x1_shape = getattr(x1, "shape", [])
-        x2_shape = getattr(x2, "shape", [])
-        output_shape = broadcast_shapes(x1_shape, x2_shape)
-        return KerasTensor(output_shape, dtype="bool")
+class LogicalAnd(ElementwiseBinaryOperation):
+    call_fn = backend.ops.numpy.logical_and
+    output_dtype = "bool"
 
 
 @keras_export(
@@ -5080,15 +5263,9 @@ def logical_not(x):
     return backend.ops.numpy.logical_not(x)
 
 
-class LogicalOr(Operation):
-    def call(self, x1, x2):
-        return backend.ops.numpy.logical_or(x1, x2)
-
-    def compute_output_spec(self, x1, x2):
-        x1_shape = getattr(x1, "shape", [])
-        x2_shape = getattr(x2, "shape", [])
-        output_shape = broadcast_shapes(x1_shape, x2_shape)
-        return KerasTensor(output_shape, dtype="bool")
+class LogicalOr(ElementwiseBinaryOperation):
+    call_fn = backend.ops.numpy.logical_or
+    output_dtype = "bool"
 
 
 @keras_export(
@@ -5258,7 +5435,7 @@ class Max(Operation):
     def compute_output_spec(self, x):
         return KerasTensor(
             reduce_shape(x.shape, axis=self.axis, keepdims=self.keepdims),
-            dtype=x.dtype,
+            dtype=canonicalize_dtype(x.dtype),
         )
 
 
@@ -5301,24 +5478,9 @@ def max(x, axis=None, keepdims=False, initial=None):
     )
 
 
-class Maximum(Operation):
-    def call(self, x1, x2):
-        return backend.ops.numpy.maximum(x1, x2)
-
-    def compute_output_spec(self, x1, x2):
-        x1_shape = getattr(x1, "shape", [])
-        x2_shape = getattr(x2, "shape", [])
-        output_shape = broadcast_shapes(x1_shape, x2_shape)
-        output_dtype = dtypes.result_type(
-            getattr(x1, "dtype", type(x1)),
-            getattr(x2, "dtype", type(x2)),
-        )
-        x1_sparse = getattr(x1, "sparse", False)
-        x2_sparse = getattr(x2, "sparse", False)
-        output_sparse = x1_sparse and x2_sparse
-        return KerasTensor(
-            output_shape, dtype=output_dtype, sparse=output_sparse
-        )
+class Maximum(ElementwiseBinaryOperation):
+    call_fn = backend.ops.numpy.maximum
+    output_sparse_fn = lambda x1_sparse, x2_sparse: x1_sparse and x2_sparse
 
 
 @keras_export(["keras.ops.maximum", "keras.ops.numpy.maximum"])
@@ -5337,24 +5499,31 @@ def maximum(x1, x2):
     return backend.ops.numpy.maximum(x1, x2)
 
 
-class Fmax(Operation):
-    def call(self, x1, x2):
-        return _fmax(x1, x2)
+def _fmax(x1, x2):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "fmax"
+    ):
+        return backend.ops.numpy.fmax(x1, x2)
+    if not isinstance(x1, (int, float)):
+        x1 = backend.ops.convert_to_tensor(x1)
+    if not isinstance(x2, (int, float)):
+        x2 = backend.ops.convert_to_tensor(x2)
+    dtype = dtypes.result_type(
+        getattr(x1, "dtype", type(x1)),
+        getattr(x2, "dtype", type(x2)),
+    )
+    x1 = backend.ops.convert_to_tensor(x1, dtype)
+    x2 = backend.ops.convert_to_tensor(x2, dtype)
+    res = backend.ops.numpy.maximum(x1, x2)
+    if "float" not in dtype:
+        return res
 
-    def compute_output_spec(self, x1, x2):
-        x1_shape = getattr(x1, "shape", [])
-        x2_shape = getattr(x2, "shape", [])
-        output_shape = broadcast_shapes(x1_shape, x2_shape)
-        output_dtype = dtypes.result_type(
-            getattr(x1, "dtype", type(x1)),
-            getattr(x2, "dtype", type(x2)),
-        )
-        x1_sparse = getattr(x1, "sparse", False)
-        x2_sparse = getattr(x2, "sparse", False)
-        output_sparse = x1_sparse and x2_sparse
-        return KerasTensor(
-            output_shape, dtype=output_dtype, sparse=output_sparse
-        )
+    res = backend.ops.numpy.where(backend.ops.numpy.isnan(x2), x1, res)
+    return backend.ops.numpy.where(backend.ops.numpy.isnan(x1), x2, res)
+
+
+class Fmax(ElementwiseBinaryOperation):
+    call_fn = _fmax
 
 
 @keras_export(["keras.ops.fmax", "keras.ops.numpy.fmax"])
@@ -5383,29 +5552,6 @@ def fmax(x1, x2):
     return _fmax(x1, x2)
 
 
-def _fmax(x1, x2):
-    if not config._use_backend_agnostic_ops() and hasattr(
-        backend.ops.numpy, "fmax"
-    ):
-        return backend.ops.numpy.fmax(x1, x2)
-    if not isinstance(x1, (int, float)):
-        x1 = backend.ops.convert_to_tensor(x1)
-    if not isinstance(x2, (int, float)):
-        x2 = backend.ops.convert_to_tensor(x2)
-    dtype = dtypes.result_type(
-        getattr(x1, "dtype", type(x1)),
-        getattr(x2, "dtype", type(x2)),
-    )
-    x1 = backend.ops.convert_to_tensor(x1, dtype)
-    x2 = backend.ops.convert_to_tensor(x2, dtype)
-    res = backend.ops.numpy.maximum(x1, x2)
-    if "float" not in dtype:
-        return res
-
-    res = backend.ops.numpy.where(backend.ops.numpy.isnan(x2), x1, res)
-    return backend.ops.numpy.where(backend.ops.numpy.isnan(x1), x2, res)
-
-
 class Median(Operation):
     def __init__(self, axis=None, keepdims=False, *, name=None):
         super().__init__(name=name)
@@ -5423,10 +5569,7 @@ class Median(Operation):
         output_shape = reduce_shape(
             x.shape, axis=self.axis, keepdims=self.keepdims
         )
-        if standardize_dtype(x.dtype) == "int64":
-            dtype = config.floatx()
-        else:
-            dtype = dtypes.result_type(x.dtype, float)
+        dtype = dtypes.promote_to_float_dtype(x.dtype)
         return KerasTensor(output_shape, dtype=dtype)
 
 
@@ -5480,7 +5623,8 @@ class Meshgrid(Operation):
         output_shape[0] = output_shape[1]
         output_shape[1] = tmp
         return [
-            KerasTensor(output_shape, dtype=xi.dtype) for _ in range(len(x))
+            KerasTensor(output_shape, dtype=canonicalize_dtype(xi.dtype))
+            for _ in range(len(x))
         ]
 
 
@@ -5539,7 +5683,7 @@ class Min(Operation):
     def compute_output_spec(self, x):
         return KerasTensor(
             reduce_shape(x.shape, axis=self.axis, keepdims=self.keepdims),
-            dtype=x.dtype,
+            dtype=canonicalize_dtype(x.dtype),
         )
 
 
@@ -5582,24 +5726,9 @@ def min(x, axis=None, keepdims=False, initial=None):
     )
 
 
-class Minimum(Operation):
-    def call(self, x1, x2):
-        return backend.ops.numpy.minimum(x1, x2)
-
-    def compute_output_spec(self, x1, x2):
-        x1_shape = getattr(x1, "shape", [])
-        x2_shape = getattr(x2, "shape", [])
-        output_shape = broadcast_shapes(x1_shape, x2_shape)
-        output_dtype = dtypes.result_type(
-            getattr(x1, "dtype", type(x1)),
-            getattr(x2, "dtype", type(x2)),
-        )
-        x1_sparse = getattr(x1, "sparse", False)
-        x2_sparse = getattr(x2, "sparse", False)
-        output_sparse = x1_sparse and x2_sparse
-        return KerasTensor(
-            output_shape, dtype=output_dtype, sparse=output_sparse
-        )
+class Minimum(ElementwiseBinaryOperation):
+    call_fn = backend.ops.numpy.minimum
+    output_sparse_fn = lambda x1_sparse, x2_sparse: x1_sparse and x2_sparse
 
 
 @keras_export(["keras.ops.minimum", "keras.ops.numpy.minimum"])
@@ -5618,24 +5747,31 @@ def minimum(x1, x2):
     return backend.ops.numpy.minimum(x1, x2)
 
 
-class Fmin(Operation):
-    def call(self, x1, x2):
-        return _fmin(x1, x2)
+def _fmin(x1, x2):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "fmin"
+    ):
+        return backend.ops.numpy.fmin(x1, x2)
+    if not isinstance(x1, (int, float)):
+        x1 = backend.ops.convert_to_tensor(x1)
+    if not isinstance(x2, (int, float)):
+        x2 = backend.ops.convert_to_tensor(x2)
+    dtype = dtypes.result_type(
+        getattr(x1, "dtype", type(x1)),
+        getattr(x2, "dtype", type(x2)),
+    )
+    x1 = backend.ops.convert_to_tensor(x1, dtype)
+    x2 = backend.ops.convert_to_tensor(x2, dtype)
+    res = backend.ops.numpy.minimum(x1, x2)
+    if "float" not in dtype:
+        return res
 
-    def compute_output_spec(self, x1, x2):
-        x1_shape = getattr(x1, "shape", [])
-        x2_shape = getattr(x2, "shape", [])
-        output_shape = broadcast_shapes(x1_shape, x2_shape)
-        output_dtype = dtypes.result_type(
-            getattr(x1, "dtype", type(x1)),
-            getattr(x2, "dtype", type(x2)),
-        )
-        x1_sparse = getattr(x1, "sparse", False)
-        x2_sparse = getattr(x2, "sparse", False)
-        output_sparse = x1_sparse and x2_sparse
-        return KerasTensor(
-            output_shape, dtype=output_dtype, sparse=output_sparse
-        )
+    res = backend.ops.numpy.where(backend.ops.numpy.isnan(x2), x1, res)
+    return backend.ops.numpy.where(backend.ops.numpy.isnan(x1), x2, res)
+
+
+class Fmin(ElementwiseBinaryOperation):
+    call_fn = _fmin
 
 
 @keras_export(["keras.ops.fmin", "keras.ops.numpy.fmin"])
@@ -5662,29 +5798,6 @@ def fmin(x1, x2):
     if any_symbolic_tensors((x1, x2)):
         return Fmin().symbolic_call(x1, x2)
     return _fmin(x1, x2)
-
-
-def _fmin(x1, x2):
-    if not config._use_backend_agnostic_ops() and hasattr(
-        backend.ops.numpy, "fmin"
-    ):
-        return backend.ops.numpy.fmin(x1, x2)
-    if not isinstance(x1, (int, float)):
-        x1 = backend.ops.convert_to_tensor(x1)
-    if not isinstance(x2, (int, float)):
-        x2 = backend.ops.convert_to_tensor(x2)
-    dtype = dtypes.result_type(
-        getattr(x1, "dtype", type(x1)),
-        getattr(x2, "dtype", type(x2)),
-    )
-    x1 = backend.ops.convert_to_tensor(x1, dtype)
-    x2 = backend.ops.convert_to_tensor(x2, dtype)
-    res = backend.ops.numpy.minimum(x1, x2)
-    if "float" not in dtype:
-        return res
-
-    res = backend.ops.numpy.where(backend.ops.numpy.isnan(x2), x1, res)
-    return backend.ops.numpy.where(backend.ops.numpy.isnan(x1), x2, res)
 
 
 class Mod(Operation):
@@ -5835,7 +5948,7 @@ class Moveaxis(Operation):
             output_shape[i] = x_shape[j]
             i += 1
             j += 1
-        return KerasTensor(output_shape, dtype=x.dtype)
+        return KerasTensor(output_shape, dtype=canonicalize_dtype(x.dtype))
 
 
 @keras_export(["keras.ops.moveaxis", "keras.ops.numpy.moveaxis"])
@@ -5871,7 +5984,7 @@ class Nanargmax(Operation):
         axis = [self.axis] if self.axis is not None else None
         return KerasTensor(
             reduce_shape(x.shape, axis=axis, keepdims=self.keepdims),
-            dtype="int32",
+            dtype=config.intx(),
         )
 
 
@@ -5950,7 +6063,7 @@ class Nanargmin(Operation):
         axis = [self.axis] if self.axis is not None else None
         return KerasTensor(
             reduce_shape(x.shape, axis=axis, keepdims=self.keepdims),
-            dtype="int32",
+            dtype=config.intx(),
         )
 
 
@@ -6035,11 +6148,11 @@ class Nancumsum(Operation):
             output_shape = x.shape
 
         output_dtype = (
-            standardize_dtype(x.dtype) if self.dtype is None else self.dtype
+            canonicalize_dtype(x.dtype) if self.dtype is None else self.dtype
         )
 
         if output_dtype == "bool":
-            output_dtype = "int32"
+            output_dtype = config.intx()
 
         return KerasTensor(output_shape, output_dtype)
 
@@ -6107,11 +6220,11 @@ class Nancumprod(Operation):
             output_shape = x.shape
 
         output_dtype = (
-            standardize_dtype(x.dtype) if self.dtype is None else self.dtype
+            canonicalize_dtype(x.dtype) if self.dtype is None else self.dtype
         )
 
         if output_dtype == "bool":
-            output_dtype = "int32"
+            output_dtype = config.intx()
 
         return KerasTensor(output_shape, output_dtype)
 
@@ -6172,7 +6285,7 @@ class Nanmax(Operation):
     def compute_output_spec(self, x):
         dtype = dtypes.result_type(getattr(x, "dtype", config.floatx()))
 
-        if backend.backend() == "torch" and dtype == "uint32":
+        if config.backend() == "torch" and dtype == "uint32":
             dtype = "int32"
 
         return KerasTensor(
@@ -6250,7 +6363,7 @@ class Nanmean(Operation):
         return _nanmean(x, axis=self.axis, keepdims=self.keepdims)
 
     def compute_output_spec(self, x):
-        dtype = dtypes.result_type(x.dtype, float)
+        dtype = dtypes.promote_to_float_dtype(x.dtype)
         return KerasTensor(
             reduce_shape(x.shape, axis=self.axis, keepdims=self.keepdims),
             dtype=dtype,
@@ -6299,7 +6412,7 @@ def _nanmean(x, axis=None, keepdims=False):
     ):
         return backend.ops.numpy.nanmean(x, axis=axis, keepdims=keepdims)
     x = backend.ops.convert_to_tensor(x)
-    dtype = dtypes.result_type(x.dtype, float)
+    dtype = dtypes.promote_to_float_dtype(x.dtype)
     x = backend.ops.cast(x, dtype)
     if axis == () or axis == []:
         return x
@@ -6324,7 +6437,7 @@ class Nanmedian(Operation):
         return _nanmedian(x, axis=self.axis, keepdims=self.keepdims)
 
     def compute_output_spec(self, x):
-        dtype = dtypes.result_type(x.dtype, float)
+        dtype = dtypes.promote_to_float_dtype(x.dtype)
         return KerasTensor(
             reduce_shape(x.shape, axis=self.axis, keepdims=self.keepdims),
             dtype=dtype,
@@ -6377,7 +6490,7 @@ def _nanmedian(x, axis=None, keepdims=False):
         return backend.ops.numpy.nanmedian(x, axis=axis, keepdims=keepdims)
     x = backend.ops.convert_to_tensor(x)
     if axis == () or axis == []:
-        return backend.ops.cast(x, dtypes.result_type(x.dtype, float))
+        return backend.ops.cast(x, dtypes.promote_to_float_dtype(x.dtype))
     return _nanquantile(x, 0.5, axis=axis, keepdims=keepdims)
 
 
@@ -6393,7 +6506,7 @@ class Nanmin(Operation):
     def compute_output_spec(self, x):
         dtype = dtypes.result_type(getattr(x, "dtype", config.floatx()))
 
-        if backend.backend() == "torch" and dtype == "uint32":
+        if config.backend() == "torch" and dtype == "uint32":
             dtype = "int32"
 
         return KerasTensor(
@@ -6485,10 +6598,7 @@ class Nanpercentile(Operation):
         elif isinstance(q, (list, tuple)):
             output_shape = (len(q),) + output_shape
 
-        if standardize_dtype(x.dtype) == "int64":
-            dtype = config.floatx()
-        else:
-            dtype = dtypes.result_type(x.dtype, float)
+        dtype = dtypes.promote_to_float_dtype(x.dtype)
 
         return KerasTensor(output_shape, dtype=dtype)
 
@@ -6571,17 +6681,7 @@ class Nanprod(Operation):
         return _nanprod(x, axis=self.axis, keepdims=self.keepdims)
 
     def compute_output_spec(self, x):
-        dtype = standardize_dtype(x.dtype)
-
-        if dtype == "bool":
-            dtype = "int32"
-        elif dtype in ("int8", "int16"):
-            dtype = "int32"
-        elif dtype in ("uint8", "uint16"):
-            dtype = "uint32"
-
-        if backend.backend() == "torch" and dtype == "uint32":
-            dtype = "int32"
+        dtype = dtypes.accumulator_dtype(canonicalize_dtype(x.dtype))
 
         return KerasTensor(
             reduce_shape(x.shape, axis=self.axis, keepdims=self.keepdims),
@@ -6660,10 +6760,7 @@ class Nanquantile(Operation):
         elif isinstance(q, (list, tuple)) and len(q) > 1:
             output_shape = (len(q),) + output_shape
 
-        if standardize_dtype(x.dtype) == "int64":
-            dtype = config.floatx()
-        else:
-            dtype = dtypes.result_type(x.dtype, float)
+        dtype = dtypes.promote_to_float_dtype(x.dtype)
 
         return KerasTensor(output_shape, dtype=dtype)
 
@@ -6734,10 +6831,7 @@ def _nanquantile(x, q, axis=None, method="linear", keepdims=False):
             f"'midpoint', or 'nearest'. Received: method={method}"
         )
     x = backend.ops.convert_to_tensor(x)
-    if standardize_dtype(x.dtype) == "int64":
-        dtype = config.floatx()
-    else:
-        dtype = dtypes.result_type(x.dtype, float)
+    dtype = dtypes.promote_to_float_dtype(x.dtype)
     x = backend.ops.cast(x, dtype)
     q = backend.ops.convert_to_tensor(q, dtype=dtype)
     x_shape = backend.ops.shape(x)
@@ -6824,7 +6918,7 @@ class Nanstd(Operation):
         return _nanstd(x, axis=self.axis, keepdims=self.keepdims)
 
     def compute_output_spec(self, x):
-        output_dtype = result_type(getattr(x, "dtype", type(x)), float)
+        output_dtype = dtypes.promote_to_float_dtype(x.dtype)
         return KerasTensor(
             reduce_shape(x.shape, axis=self.axis, keepdims=self.keepdims),
             dtype=output_dtype,
@@ -6886,13 +6980,8 @@ class Nansum(Operation):
     def compute_output_spec(self, x):
         dtype = dtypes.result_type(getattr(x, "dtype", config.floatx()))
 
-        if dtype in ("bool", "int8", "int16"):
-            dtype = "int32"
-        elif dtype in ("uint8", "uint16"):
-            dtype = "uint32"
+        dtype = dtypes.accumulator_dtype(dtype)
 
-        if backend.backend() == "torch" and dtype == "uint32":
-            dtype = "int32"
         sparse = getattr(x, "sparse", False)
         return KerasTensor(
             reduce_shape(x.shape, axis=self.axis, keepdims=self.keepdims),
@@ -6956,7 +7045,7 @@ class Nanvar(Operation):
         return _nanvar(x, axis=self.axis, keepdims=self.keepdims)
 
     def compute_output_spec(self, x):
-        output_dtype = result_type(getattr(x, "dtype", type(x)), float)
+        output_dtype = dtypes.promote_to_float_dtype(x.dtype)
         return KerasTensor(
             reduce_shape(x.shape, axis=self.axis, keepdims=self.keepdims),
             dtype=output_dtype,
@@ -7004,7 +7093,7 @@ def _nanvar(x, axis=None, keepdims=False):
     ):
         return backend.ops.numpy.nanvar(x, axis=axis, keepdims=keepdims)
     x = backend.ops.convert_to_tensor(x)
-    dtype = result_type(x.dtype, float)
+    dtype = dtypes.promote_to_float_dtype(x.dtype)
     x = backend.ops.cast(x, dtype)
     nan_mask = backend.ops.numpy.isnan(x)
     mean = _nanmean(x, axis=axis, keepdims=True)
@@ -7088,8 +7177,9 @@ class Nonzero(Operation):
         return backend.ops.numpy.nonzero(x)
 
     def compute_output_spec(self, x):
+        dtype = config.intx()
         return tuple(
-            [KerasTensor((None,), dtype="int32") for _ in range(len(x.shape))]
+            [KerasTensor((None,), dtype=dtype) for _ in range(len(x.shape))]
         )
 
 
@@ -7108,15 +7198,9 @@ def nonzero(x):
     return backend.ops.numpy.nonzero(x)
 
 
-class NotEqual(Operation):
-    def call(self, x1, x2):
-        return backend.ops.numpy.not_equal(x1, x2)
-
-    def compute_output_spec(self, x1, x2):
-        x1_shape = getattr(x1, "shape", [])
-        x2_shape = getattr(x2, "shape", [])
-        output_shape = broadcast_shapes(x1_shape, x2_shape)
-        return KerasTensor(output_shape, dtype="bool")
+class NotEqual(ElementwiseBinaryOperation):
+    call_fn = backend.ops.numpy.not_equal
+    output_dtype = "bool"
 
 
 @keras_export(["keras.ops.not_equal", "keras.ops.numpy.not_equal"])
@@ -7144,7 +7228,9 @@ class OnesLike(Operation):
         return backend.ops.numpy.ones_like(x, dtype=self.dtype)
 
     def compute_output_spec(self, x):
-        dtype = standardize_dtype(x.dtype) if self.dtype is None else self.dtype
+        dtype = (
+            canonicalize_dtype(x.dtype) if self.dtype is None else self.dtype
+        )
         sparse = getattr(x, "sparse", False)
         return KerasTensor(x.shape, dtype=dtype, sparse=sparse)
 
@@ -7175,7 +7261,9 @@ class ZerosLike(Operation):
         return backend.ops.numpy.zeros_like(x, dtype=self.dtype)
 
     def compute_output_spec(self, x, dtype=None):
-        dtype = standardize_dtype(x.dtype) if self.dtype is None else self.dtype
+        dtype = (
+            canonicalize_dtype(x.dtype) if self.dtype is None else self.dtype
+        )
         sparse = getattr(x, "sparse", False)
         return KerasTensor(x.shape, dtype=dtype, sparse=sparse)
 
@@ -7308,7 +7396,7 @@ class Pad(Operation):
                 output_shape[i] = None
             else:
                 output_shape[i] += pad_width[i][0] + pad_width[i][1]
-        return KerasTensor(output_shape, dtype=x.dtype)
+        return KerasTensor(output_shape, dtype=canonicalize_dtype(x.dtype))
 
 
 @keras_export(["keras.ops.pad", "keras.ops.numpy.pad"])
@@ -7357,7 +7445,7 @@ class Percentile(Operation):
         self.keepdims = keepdims
 
     def call(self, x, q):
-        return backend.ops.numpy.percentile(
+        return _percentile(
             x, q, axis=self.axis, method=self.method, keepdims=self.keepdims
         )
 
@@ -7372,10 +7460,7 @@ class Percentile(Operation):
         elif isinstance(q, (list, tuple)):
             output_shape = (len(q),) + output_shape
 
-        if not is_float_dtype(x.dtype):
-            dtype = config.floatx()
-        else:
-            dtype = x.dtype
+        dtype = dtypes.promote_to_float_dtype(x.dtype)
         return KerasTensor(output_shape, dtype=dtype)
 
 
@@ -7426,7 +7511,18 @@ def percentile(x, q, axis=None, method="linear", keepdims=False):
             axis=axis, method=method, keepdims=keepdims
         ).symbolic_call(x, q)
 
-    return backend.ops.numpy.percentile(
+    return _percentile(x, q, axis=axis, method=method, keepdims=keepdims)
+
+
+def _percentile(x, q, axis=None, method="linear", keepdims=False):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "percentile"
+    ):
+        return backend.ops.numpy.percentile(
+            x, q, axis=axis, method=method, keepdims=keepdims
+        )
+    q = backend.ops.numpy.divide(q, 100.0)
+    return backend.ops.numpy.quantile(
         x, q, axis=axis, method=method, keepdims=keepdims
     )
 
@@ -7450,19 +7546,13 @@ class Prod(Operation):
         )
 
     def compute_output_spec(self, x):
-        if self.dtype is not None:
-            dtype = self.dtype
+        if self.dtype is None:
+            dtype = dtypes.accumulator_dtype(canonicalize_dtype(x.dtype))
         else:
-            dtype = standardize_dtype(x.dtype)
-            if dtype == "bool":
+            dtype = self.dtype
+            # TODO: torch doesn't support uint32
+            if config.backend() == "torch" and dtype == "uint32":
                 dtype = "int32"
-            elif dtype in ("int8", "int16"):
-                dtype = "int32"
-            elif dtype in ("uint8", "uint16"):
-                dtype = "uint32"
-        # TODO: torch doesn't support uint32
-        if backend.backend() == "torch" and dtype == "uint32":
-            dtype = "int32"
         return KerasTensor(
             reduce_shape(x.shape, axis=self.axis, keepdims=self.keepdims),
             dtype=dtype,
@@ -7498,14 +7588,10 @@ class Ptp(Operation):
         self.keepdims = keepdims
 
     def call(self, x):
-        return backend.ops.numpy.ptp(
-            x,
-            axis=self.axis,
-            keepdims=self.keepdims,
-        )
+        return _ptp(x, axis=self.axis, keepdims=self.keepdims)
 
     def compute_output_spec(self, x):
-        dtype = standardize_dtype(x.dtype)
+        dtype = canonicalize_dtype(x.dtype)
         return KerasTensor(
             reduce_shape(x.shape, axis=self.axis, keepdims=self.keepdims),
             dtype=dtype,
@@ -7556,7 +7642,19 @@ def ptp(x, axis=None, keepdims=False):
     """
     if any_symbolic_tensors((x,)):
         return Ptp(axis=axis, keepdims=keepdims).symbolic_call(x)
-    return backend.ops.numpy.ptp(x, axis=axis, keepdims=keepdims)
+    return _ptp(x, axis=axis, keepdims=keepdims)
+
+
+def _ptp(x, axis=None, keepdims=False):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "ptp"
+    ):
+        return backend.ops.numpy.ptp(x, axis=axis, keepdims=keepdims)
+    x = backend.ops.convert_to_tensor(x)
+    return backend.ops.numpy.subtract(
+        backend.ops.numpy.max(x, axis=axis, keepdims=keepdims),
+        backend.ops.numpy.min(x, axis=axis, keepdims=keepdims),
+    )
 
 
 class Quantile(Operation):
@@ -7584,10 +7682,7 @@ class Quantile(Operation):
                 output_shape = (q.shape[0],) + output_shape
         elif isinstance(q, (list, tuple)) and len(q) > 1:
             output_shape = (len(q),) + output_shape
-        if standardize_dtype(x.dtype) == "int64":
-            dtype = config.floatx()
-        else:
-            dtype = dtypes.result_type(x.dtype, float)
+        dtype = dtypes.promote_to_float_dtype(x.dtype)
         return KerasTensor(output_shape, dtype=dtype)
 
 
@@ -7639,7 +7734,7 @@ class Ravel(Operation):
             output_shape = (None,)
         else:
             output_shape = (python_math.prod(x.shape),)
-        return KerasTensor(output_shape, dtype=x.dtype)
+        return KerasTensor(output_shape, dtype=canonicalize_dtype(x.dtype))
 
 
 @keras_export(["keras.ops.ravel", "keras.ops.numpy.ravel"])
@@ -7683,7 +7778,8 @@ class UnravelIndex(Operation):
                     output_shapes = [[None] for _ in self.shape]
 
         return [
-            KerasTensor(shape, dtype=indices.dtype) for shape in output_shapes
+            KerasTensor(shape, dtype=canonicalize_dtype(indices.dtype))
+            for shape in output_shapes
         ]
 
 
@@ -7780,7 +7876,7 @@ class Repeat(Operation):
 
         if self.axis is None:
             if None in x_shape:
-                return KerasTensor([None], dtype=x.dtype)
+                return KerasTensor([None], dtype=canonicalize_dtype(x.dtype))
 
             x_flatten_size = python_math.prod(x_shape)
             if broadcast:
@@ -7793,11 +7889,11 @@ class Repeat(Operation):
                 )
             else:
                 output_shape = (builtins.sum(repeats),)
-            return KerasTensor(output_shape, dtype=x.dtype)
+            return KerasTensor(output_shape, dtype=canonicalize_dtype(x.dtype))
 
         size_on_ax = x_shape[self.axis]
         if size_on_ax is None:
-            return KerasTensor(x_shape, dtype=x.dtype)
+            return KerasTensor(x_shape, dtype=canonicalize_dtype(x.dtype))
 
         output_shape = x_shape
         if broadcast:
@@ -7810,7 +7906,7 @@ class Repeat(Operation):
             )
         else:
             output_shape[self.axis] = builtins.sum(repeats)
-        return KerasTensor(output_shape, dtype=x.dtype)
+        return KerasTensor(output_shape, dtype=canonicalize_dtype(x.dtype))
 
 
 @keras_export(["keras.ops.repeat", "keras.ops.numpy.repeat"])
@@ -7844,7 +7940,9 @@ class Reshape(Operation):
             x.shape, self.newshape, "newshape"
         )
         sparse = getattr(x, "sparse", False)
-        return KerasTensor(output_shape, dtype=x.dtype, sparse=sparse)
+        return KerasTensor(
+            output_shape, dtype=canonicalize_dtype(x.dtype), sparse=sparse
+        )
 
 
 @keras_export(["keras.ops.reshape", "keras.ops.numpy.reshape"])
@@ -7879,7 +7977,7 @@ class Roll(Operation):
         if self.axis is not None:
             _, axes = normalize_shift_and_axis(self.shift, self.axis)
             canonicalize_axes(axes, len(x.shape))
-        return KerasTensor(x.shape, dtype=x.dtype)
+        return KerasTensor(x.shape, dtype=canonicalize_dtype(x.dtype))
 
 
 @keras_export(["keras.ops.roll", "keras.ops.numpy.roll"])
@@ -7937,11 +8035,7 @@ class SearchSorted(Operation):
         self.side = side
 
     def call(self, sorted_sequence, values):
-        sorted_sequence = backend.ops.convert_to_tensor(sorted_sequence)
-        values = backend.ops.convert_to_tensor(values)
-        return backend.ops.numpy.searchsorted(
-            sorted_sequence, values, side=self.side
-        )
+        return _searchsorted(sorted_sequence, values, side=self.side)
 
     def compute_output_spec(self, sorted_sequence, values):
         if len(sorted_sequence.shape) != 1:
@@ -7976,10 +8070,67 @@ def searchsorted(sorted_sequence, values, side="left"):
     """
     if any_symbolic_tensors((sorted_sequence, values)):
         return SearchSorted(side=side).symbolic_call(sorted_sequence, values)
+    return _searchsorted(sorted_sequence, values, side=side)
 
+
+def _searchsorted(sorted_sequence, values, side="left"):
     sorted_sequence = backend.ops.convert_to_tensor(sorted_sequence)
     values = backend.ops.convert_to_tensor(values)
-    return backend.ops.numpy.searchsorted(sorted_sequence, values, side=side)
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "searchsorted"
+    ):
+        return backend.ops.numpy.searchsorted(
+            sorted_sequence, values, side=side
+        )
+    if side not in ("left", "right"):
+        raise ValueError(
+            f"`side` must be either `left` or `right`. Received: side={side}"
+        )
+    if len(sorted_sequence.shape) != 1:
+        raise ValueError(
+            "`searchsorted` only supports 1-D sorted sequences. "
+            "You can use `keras.ops.vectorized_map` "
+            "to extend it to N-D sequences. Received: "
+            f"sorted_sequence.shape={sorted_sequence.shape}"
+        )
+    sequence_len = sorted_sequence.shape[0]
+    out_type = (
+        "int32"
+        if sequence_len is not None and sequence_len <= np.iinfo(np.int32).max
+        else "int64"
+    )
+    if sequence_len == 0:
+        return backend.ops.numpy.zeros_like(values, dtype=out_type)
+    if sequence_len is None:
+        sequence_len = backend.ops.shape(sorted_sequence)[0]
+        num_steps = backend.ops.numpy.where(
+            backend.ops.numpy.greater(sequence_len, 0), 31, 0
+        )
+    else:
+        num_steps = sequence_len.bit_length()
+    low = backend.ops.numpy.zeros_like(values, dtype=out_type)
+    high = backend.ops.numpy.full_like(values, sequence_len, dtype=out_type)
+
+    def body(_, state):
+        low, high = state
+        mid = backend.ops.numpy.add(
+            low,
+            backend.ops.numpy.floor_divide(
+                backend.ops.numpy.subtract(high, low), 2
+            ),
+        )
+        mid_value = backend.ops.numpy.take(sorted_sequence, mid)
+        if side == "left":
+            go_left = backend.ops.numpy.less_equal(values, mid_value)
+        else:
+            go_left = backend.ops.numpy.less(values, mid_value)
+        return (
+            backend.ops.numpy.where(go_left, low, mid),
+            backend.ops.numpy.where(go_left, mid, high),
+        )
+
+    _, high = backend.ops.fori_loop(0, num_steps, body, (low, high))
+    return high
 
 
 class Sign(ElementwiseUnaryOperation):
@@ -8151,9 +8302,9 @@ class Sort(Operation):
                 output_shape = (None,)
             else:
                 output_shape = (python_math.prod(x.shape),)
-            return KerasTensor(output_shape, x.dtype)
+            return KerasTensor(output_shape, canonicalize_dtype(x.dtype))
         canonicalize_axis(self.axis, len(x.shape))
-        return KerasTensor(x.shape, x.dtype)
+        return KerasTensor(x.shape, canonicalize_dtype(x.dtype))
 
 
 @keras_export(["keras.ops.sort", "keras.ops.numpy.sort"])
@@ -8181,7 +8332,7 @@ def _compute_split_output_spec(x, indices_or_sections, axis):
         if x_size_on_axis is None:
             x_shape[axis] = None
             return [
-                KerasTensor(x_shape, dtype=x.dtype)
+                KerasTensor(x_shape, dtype=canonicalize_dtype(x.dtype))
                 for _ in range(indices_or_sections)
             ]
 
@@ -8196,7 +8347,7 @@ def _compute_split_output_spec(x, indices_or_sections, axis):
         size = x_size_on_axis // indices_or_sections
         x_shape[axis] = size
         return [
-            KerasTensor(x_shape, dtype=x.dtype)
+            KerasTensor(x_shape, dtype=canonicalize_dtype(x.dtype))
             for _ in range(indices_or_sections)
         ]
 
@@ -8212,7 +8363,9 @@ def _compute_split_output_spec(x, indices_or_sections, axis):
             output_size = end - start
         output_shape = list(x_shape)
         output_shape[axis] = output_size
-        outputs.append(KerasTensor(output_shape, dtype=x.dtype))
+        outputs.append(
+            KerasTensor(output_shape, dtype=canonicalize_dtype(x.dtype))
+        )
 
     return outputs
 
@@ -8322,10 +8475,8 @@ class Std(Operation):
         return backend.ops.numpy.std(x, axis=self.axis, keepdims=self.keepdims)
 
     def compute_output_spec(self, x):
-        output_dtype = standardize_dtype(x.dtype)
-        if "int" in output_dtype or output_dtype == "bool":
-            output_dtype = config.floatx()
-        elif output_dtype == "complex64":
+        output_dtype = dtypes.promote_to_float_dtype(x.dtype)
+        if output_dtype == "complex64":
             output_dtype = "float32"
         elif output_dtype == "complex128":
             output_dtype = "float64"
@@ -8371,7 +8522,7 @@ class Swapaxes(Operation):
         ax2 = canonicalize_axis(self.axis2, ndim)
         x_shape = list(x.shape)
         x_shape[ax1], x_shape[ax2] = x_shape[ax2], x_shape[ax1]
-        return KerasTensor(x_shape, dtype=x.dtype)
+        return KerasTensor(x_shape, dtype=canonicalize_dtype(x.dtype))
 
 
 @keras_export(["keras.ops.swapaxes", "keras.ops.numpy.swapaxes"])
@@ -8408,11 +8559,13 @@ class Take(Operation):
             indices_shape = list(getattr(np.array(indices), "shape", []))
             ragged = False
         if self.axis is None:
-            return KerasTensor(indices_shape, dtype=x.dtype)
+            return KerasTensor(indices_shape, dtype=canonicalize_dtype(x.dtype))
 
         axis = canonicalize_axis(self.axis, len(x_shape))
         output_shape = x_shape[:axis] + indices_shape + x_shape[axis + 1 :]
-        return KerasTensor(output_shape, dtype=x.dtype, ragged=ragged)
+        return KerasTensor(
+            output_shape, dtype=canonicalize_dtype(x.dtype), ragged=ragged
+        )
 
 
 @keras_export(["keras.ops.take", "keras.ops.numpy.take"])
@@ -8445,7 +8598,7 @@ class TakeAlongAxis(Operation):
         output_shape = operation_utils.compute_take_along_axis_output_shape(
             x.shape, indices.shape, self.axis
         )
-        return KerasTensor(output_shape, dtype=x.dtype)
+        return KerasTensor(output_shape, dtype=canonicalize_dtype(x.dtype))
 
 
 @keras_export(
@@ -8619,7 +8772,7 @@ class Tile(Operation):
                 output_shape.append(x_size * repeat)
             else:
                 output_shape.append(None)
-        return KerasTensor(output_shape, dtype=x.dtype)
+        return KerasTensor(output_shape, dtype=canonicalize_dtype(x.dtype))
 
 
 @keras_export(["keras.ops.tile", "keras.ops.numpy.tile"])
@@ -8672,14 +8825,7 @@ class Trace(Operation):
         x_shape[axis1] = -1
         x_shape[axis2] = -1
         output_shape = [d for d in x_shape if d != -1]
-        output_dtype = standardize_dtype(x.dtype)
-        if output_dtype in ("bool", "int8", "int16"):
-            output_dtype = "int32"
-        elif output_dtype in ("uint8", "uint16"):
-            output_dtype = "uint32"
-        if output_dtype == "uint32" and backend.backend() == "torch":
-            # Torch backend doesn't support uint32 dtype.
-            output_dtype = "int32"
+        output_dtype = dtypes.accumulator_dtype(canonicalize_dtype(x.dtype))
         return KerasTensor(output_shape, dtype=output_dtype)
 
 
@@ -8744,7 +8890,7 @@ class Tril(Operation):
         return backend.ops.numpy.tril(x, k=self.k)
 
     def compute_output_spec(self, x):
-        return KerasTensor(x.shape, dtype=x.dtype)
+        return KerasTensor(x.shape, dtype=canonicalize_dtype(x.dtype))
 
 
 @keras_export(["keras.ops.tril", "keras.ops.numpy.tril"])
@@ -8776,7 +8922,7 @@ class Triu(Operation):
         return backend.ops.numpy.triu(x, k=self.k)
 
     def compute_output_spec(self, x):
-        return KerasTensor(x.shape, dtype=x.dtype)
+        return KerasTensor(x.shape, dtype=canonicalize_dtype(x.dtype))
 
 
 @keras_export(["keras.ops.triu", "keras.ops.numpy.triu"])
@@ -8863,7 +9009,7 @@ def vdot(x1, x2):
 
 class Inner(Operation):
     def call(self, x1, x2):
-        return backend.ops.numpy.inner(x1, x2)
+        return _inner(x1, x2)
 
     def compute_output_spec(self, x1, x2):
         dtype = dtypes.result_type(
@@ -8916,7 +9062,19 @@ def inner(x1, x2):
     """
     if any_symbolic_tensors((x1, x2)):
         return Inner().symbolic_call(x1, x2)
-    return backend.ops.numpy.inner(x1, x2)
+    return _inner(x1, x2)
+
+
+def _inner(x1, x2):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "inner"
+    ):
+        return backend.ops.numpy.inner(x1, x2)
+    x1 = backend.ops.convert_to_tensor(x1)
+    x2 = backend.ops.convert_to_tensor(x2)
+    if len(x1.shape) == 0 or len(x2.shape) == 0:
+        return backend.ops.numpy.multiply(x1, x2)
+    return backend.ops.numpy.tensordot(x1, x2, axes=[[-1], [-1]])
 
 
 @keras_export(["keras.ops.vectorize", "keras.ops.numpy.vectorize"])
@@ -9104,22 +9262,9 @@ def where(condition, x1=None, x2=None):
     return backend.ops.numpy.where(condition, x1, x2)
 
 
-class Subtract(Operation):
-    def call(self, x1, x2):
-        return backend.ops.numpy.subtract(x1, x2)
-
-    def compute_output_spec(self, x1, x2):
-        x1_shape = getattr(x1, "shape", [])
-        x2_shape = getattr(x2, "shape", [])
-        output_shape = broadcast_shapes(x1_shape, x2_shape)
-        x1_sparse = getattr(x1, "sparse", False)
-        x2_sparse = getattr(x2, "sparse", False)
-        output_sparse = x1_sparse and x2_sparse
-        dtype = dtypes.result_type(
-            getattr(x1, "dtype", type(x1)),
-            getattr(x2, "dtype", type(x2)),
-        )
-        return KerasTensor(output_shape, dtype=dtype, sparse=output_sparse)
+class Subtract(ElementwiseBinaryOperation):
+    call_fn = backend.ops.numpy.subtract
+    output_sparse_fn = lambda x1_sparse, x2_sparse: x1_sparse and x2_sparse
 
 
 @keras_export(["keras.ops.subtract", "keras.ops.numpy.subtract"])
@@ -9138,22 +9283,9 @@ def subtract(x1, x2):
     return backend.ops.numpy.subtract(x1, x2)
 
 
-class Multiply(Operation):
-    def call(self, x1, x2):
-        return backend.ops.numpy.multiply(x1, x2)
-
-    def compute_output_spec(self, x1, x2):
-        x1_shape = getattr(x1, "shape", [])
-        x2_shape = getattr(x2, "shape", [])
-        output_shape = broadcast_shapes(x1_shape, x2_shape)
-        x1_sparse = getattr(x1, "sparse", True)
-        x2_sparse = getattr(x2, "sparse", True)
-        output_sparse = x1_sparse or x2_sparse
-        dtype = dtypes.result_type(
-            getattr(x1, "dtype", type(x1)),
-            getattr(x2, "dtype", type(x2)),
-        )
-        return KerasTensor(output_shape, dtype=dtype, sparse=output_sparse)
+class Multiply(ElementwiseBinaryOperation):
+    call_fn = backend.ops.numpy.multiply
+    output_sparse_fn = lambda x1_sparse, x2_sparse: x1_sparse or x2_sparse
 
 
 @keras_export(["keras.ops.multiply", "keras.ops.numpy.multiply"])
@@ -9172,25 +9304,10 @@ def multiply(x1, x2):
     return backend.ops.numpy.multiply(x1, x2)
 
 
-class Divide(Operation):
-    def call(self, x1, x2):
-        return backend.ops.numpy.divide(x1, x2)
-
-    def compute_output_spec(self, x1, x2):
-        x1_shape = getattr(x1, "shape", [])
-        x2_shape = getattr(x2, "shape", [])
-        output_shape = broadcast_shapes(x1_shape, x2_shape)
-        output_dtype = dtypes.result_type(
-            getattr(x1, "dtype", type(x1)),
-            getattr(x2, "dtype", type(x2)),
-            float,
-        )
-        x1_sparse = getattr(x1, "sparse", False)
-        x2_sparse = getattr(x2, "sparse", False)
-        output_sparse = x1_sparse and not x2_sparse
-        return KerasTensor(
-            output_shape, dtype=output_dtype, sparse=output_sparse
-        )
+class Divide(ElementwiseBinaryOperation):
+    call_fn = backend.ops.numpy.divide
+    promote_to_float = True
+    output_sparse_fn = lambda x1_sparse, x2_sparse: x1_sparse and not x2_sparse
 
 
 @keras_export(["keras.ops.divide", "keras.ops.numpy.divide"])
@@ -9211,25 +9328,33 @@ def divide(x1, x2):
     return backend.ops.numpy.divide(x1, x2)
 
 
-class DivideNoNan(Operation):
-    def call(self, x1, x2):
-        return _divide_no_nan(x1, x2)
-
-    def compute_output_spec(self, x1, x2):
-        x1_shape = getattr(x1, "shape", [])
-        x2_shape = getattr(x2, "shape", [])
-        output_shape = broadcast_shapes(x1_shape, x2_shape)
-        output_dtype = dtypes.result_type(
+def _divide_no_nan(x1, x2):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "divide_no_nan"
+    ):
+        return backend.ops.numpy.divide_no_nan(x1, x2)
+    if not isinstance(x1, (int, float)):
+        x1 = backend.ops.convert_to_tensor(x1)
+    if not isinstance(x2, (int, float)):
+        x2 = backend.ops.convert_to_tensor(x2)
+    dtype = dtypes.promote_to_float_dtype(
+        dtypes.result_type(
             getattr(x1, "dtype", type(x1)),
             getattr(x2, "dtype", type(x2)),
-            float,
         )
-        x1_sparse = getattr(x1, "sparse", False)
-        x2_sparse = getattr(x2, "sparse", False)
-        output_sparse = x1_sparse and not x2_sparse
-        return KerasTensor(
-            output_shape, dtype=output_dtype, sparse=output_sparse
-        )
+    )
+    x1 = backend.ops.cast(x1, dtype)
+    x2 = backend.ops.cast(x2, dtype)
+    x2_is_zero = backend.ops.numpy.equal(x2, 0)
+    safe_x2 = backend.ops.numpy.where(x2_is_zero, 1, x2)
+    return backend.ops.numpy.where(
+        x2_is_zero, 0, backend.ops.numpy.divide(x1, safe_x2)
+    )
+
+
+class DivideNoNan(ElementwiseBinaryOperation):
+    call_fn = _divide_no_nan
+    promote_to_float = True
 
 
 @keras_export(["keras.ops.divide_no_nan", "keras.ops.numpy.divide_no_nan"])
@@ -9248,48 +9373,10 @@ def divide_no_nan(x1, x2):
     return _divide_no_nan(x1, x2)
 
 
-def _divide_no_nan(x1, x2):
-    if not config._use_backend_agnostic_ops() and hasattr(
-        backend.ops.numpy, "divide_no_nan"
-    ):
-        return backend.ops.numpy.divide_no_nan(x1, x2)
-    if not isinstance(x1, (int, float)):
-        x1 = backend.ops.convert_to_tensor(x1)
-    if not isinstance(x2, (int, float)):
-        x2 = backend.ops.convert_to_tensor(x2)
-    dtype = dtypes.result_type(
-        getattr(x1, "dtype", type(x1)),
-        getattr(x2, "dtype", type(x2)),
-        float,
-    )
-    x1 = backend.ops.cast(x1, dtype)
-    x2 = backend.ops.cast(x2, dtype)
-    x2_is_zero = backend.ops.numpy.equal(x2, 0)
-    safe_x2 = backend.ops.numpy.where(x2_is_zero, 1, x2)
-    return backend.ops.numpy.where(
-        x2_is_zero, 0, backend.ops.numpy.divide(x1, safe_x2)
-    )
-
-
-class TrueDivide(Operation):
-    def call(self, x1, x2):
-        return backend.ops.numpy.true_divide(x1, x2)
-
-    def compute_output_spec(self, x1, x2):
-        x1_shape = getattr(x1, "shape", [])
-        x2_shape = getattr(x2, "shape", [])
-        output_shape = broadcast_shapes(x1_shape, x2_shape)
-        output_dtype = dtypes.result_type(
-            getattr(x1, "dtype", type(x1)),
-            getattr(x2, "dtype", type(x2)),
-            float,
-        )
-        x1_sparse = getattr(x1, "sparse", False)
-        x2_sparse = getattr(x2, "sparse", False)
-        output_sparse = x1_sparse and not x2_sparse
-        return KerasTensor(
-            output_shape, dtype=output_dtype, sparse=output_sparse
-        )
+class TrueDivide(ElementwiseBinaryOperation):
+    call_fn = backend.ops.numpy.true_divide
+    promote_to_float = True
+    output_sparse_fn = lambda x1_sparse, x2_sparse: x1_sparse and not x2_sparse
 
 
 @keras_export(
@@ -9305,18 +9392,8 @@ def true_divide(x1, x2):
     return backend.ops.numpy.true_divide(x1, x2)
 
 
-class Power(Operation):
-    def call(self, x1, x2):
-        return backend.ops.numpy.power(x1, x2)
-
-    def compute_output_spec(self, x1, x2):
-        x1_shape = getattr(x1, "shape", [])
-        x2_shape = getattr(x2, "shape", [])
-        output_shape = broadcast_shapes(x1_shape, x2_shape)
-        output_dtype = dtypes.result_type(
-            getattr(x1, "dtype", type(x1)), getattr(x2, "dtype", type(x2))
-        )
-        return KerasTensor(output_shape, dtype=output_dtype)
+class Power(ElementwiseBinaryOperation):
+    call_fn = backend.ops.numpy.power
 
 
 @keras_export(["keras.ops.power", "keras.ops.numpy.power"])
@@ -9335,19 +9412,24 @@ def power(x1, x2):
     return backend.ops.numpy.power(x1, x2)
 
 
-class FloatPower(Operation):
-    def call(self, x1, x2):
-        return _float_power(x1, x2)
+def _float_power(x1, x2):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "float_power"
+    ):
+        return backend.ops.numpy.float_power(x1, x2)
+    x1 = backend.ops.convert_to_tensor(x1)
+    x2 = backend.ops.convert_to_tensor(x2)
+    dtype = dtypes.promote_to_float_dtype(
+        dtypes.result_type(x1.dtype, x2.dtype)
+    )
+    x1 = backend.ops.cast(x1, dtype)
+    x2 = backend.ops.cast(x2, dtype)
+    return backend.ops.numpy.power(x1, x2)
 
-    def compute_output_spec(self, x1, x2):
-        x1_shape = getattr(x1, "shape", [])
-        x2_shape = getattr(x2, "shape", [])
-        output_shape = broadcast_shapes(x1_shape, x2_shape)
 
-        x1_type = standardize_dtype(getattr(x1, "dtype", type(x1)))
-        x2_type = standardize_dtype(getattr(x2, "dtype", type(x2)))
-        dtype = dtypes.result_type(x1_type, x2_type, float)
-        return KerasTensor(output_shape, dtype=dtype)
+class FloatPower(ElementwiseBinaryOperation):
+    call_fn = _float_power
+    promote_to_float = True
 
 
 @keras_export(["keras.ops.float_power", "keras.ops.numpy.float_power"])
@@ -9376,19 +9458,6 @@ def float_power(x1, x2):
     return _float_power(x1, x2)
 
 
-def _float_power(x1, x2):
-    if not config._use_backend_agnostic_ops() and hasattr(
-        backend.ops.numpy, "float_power"
-    ):
-        return backend.ops.numpy.float_power(x1, x2)
-    x1 = backend.ops.convert_to_tensor(x1)
-    x2 = backend.ops.convert_to_tensor(x2)
-    dtype = dtypes.result_type(x1.dtype, x2.dtype, float)
-    x1 = backend.ops.cast(x1, dtype)
-    x2 = backend.ops.cast(x2, dtype)
-    return backend.ops.numpy.power(x1, x2)
-
-
 class Negative(ElementwiseUnaryOperation):
     call_fn = backend.ops.numpy.negative
     preserves_sparse = True
@@ -9409,19 +9478,9 @@ def negative(x):
     return backend.ops.numpy.negative(x)
 
 
-class Nextafter(Operation):
-    def call(self, x1, x2):
-        return backend.ops.numpy.nextafter(x1, x2)
-
-    def compute_output_spec(self, x1, x2):
-        x1_shape = getattr(x1, "shape", [])
-        x2_shape = getattr(x2, "shape", [])
-        output_shape = broadcast_shapes(x1_shape, x2_shape)
-
-        x1_type = standardize_dtype(getattr(x1, "dtype", type(x1)))
-        x2_type = standardize_dtype(getattr(x2, "dtype", type(x2)))
-        dtype = dtypes.result_type(x1_type, x2_type, float)
-        return KerasTensor(output_shape, dtype=dtype)
+class Nextafter(ElementwiseBinaryOperation):
+    call_fn = backend.ops.numpy.nextafter
+    promote_to_float = True
 
 
 @keras_export(["keras.ops.nextafter", "keras.ops.numpy.nextafter"])
@@ -9458,7 +9517,7 @@ class Square(Operation):
 
     def compute_output_spec(self, x):
         sparse = getattr(x, "sparse", False)
-        dtype = standardize_dtype(x.dtype)
+        dtype = canonicalize_dtype(x.dtype)
         if dtype == "bool":
             dtype = "int32"
         return KerasTensor(x.shape, dtype=dtype, sparse=sparse)
@@ -9520,7 +9579,9 @@ class Squeeze(Operation):
         axis = to_tuple_or_list(self.axis)
         if axis is None:
             output_shape = [d for d in input_shape if d != 1]
-            return KerasTensor(output_shape, dtype=x.dtype, sparse=sparse)
+            return KerasTensor(
+                output_shape, dtype=canonicalize_dtype(x.dtype), sparse=sparse
+            )
         else:
             for a in axis:
                 if input_shape[a] != 1:
@@ -9531,7 +9592,9 @@ class Squeeze(Operation):
             axis = [canonicalize_axis(a, len(input_shape)) for a in axis]
             for a in sorted(axis, reverse=True):
                 del input_shape[a]
-            return KerasTensor(input_shape, dtype=x.dtype, sparse=sparse)
+            return KerasTensor(
+                input_shape, dtype=canonicalize_dtype(x.dtype), sparse=sparse
+            )
 
 
 @keras_export(["keras.ops.squeeze", "keras.ops.numpy.squeeze"])
@@ -9564,7 +9627,9 @@ class Transpose(Operation):
             x.shape, self.axes
         )
         sparse = getattr(x, "sparse", False)
-        return KerasTensor(output_shape, dtype=x.dtype, sparse=sparse)
+        return KerasTensor(
+            output_shape, dtype=canonicalize_dtype(x.dtype), sparse=sparse
+        )
 
 
 @keras_export(["keras.ops.transpose", "keras.ops.numpy.transpose"])
@@ -9592,15 +9657,13 @@ class Trapezoid(Operation):
         self.axis = axis
 
     def call(self, y):
-        return backend.ops.numpy.trapezoid(
-            y, x=self.x, dx=self.dx, axis=self.axis
-        )
+        return _trapezoid(y, x=self.x, dx=self.dx, axis=self.axis)
 
     def compute_output_spec(self, y):
         out_shape = list(y.shape)
         if self.axis is not None and len(out_shape) > 0:
             out_shape.pop(self.axis % len(out_shape))
-        dtype = result_type(getattr(y, "dtype", type(y)), float)
+        dtype = dtypes.promote_to_float_dtype(y.dtype)
         return KerasTensor(tuple(out_shape), dtype=dtype)
 
 
@@ -9625,7 +9688,33 @@ def trapezoid(y, x=None, dx=1.0, axis=-1):
     """
     if any_symbolic_tensors((y,)):
         return Trapezoid(x=x, dx=dx, axis=axis).symbolic_call(y)
-    return backend.ops.numpy.trapezoid(y, x=x, dx=dx, axis=axis)
+    return _trapezoid(y, x=x, dx=dx, axis=axis)
+
+
+def _trapezoid(y, x=None, dx=1.0, axis=-1):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "trapezoid"
+    ):
+        return backend.ops.numpy.trapezoid(y, x=x, dx=dx, axis=axis)
+    y = backend.ops.convert_to_tensor(y)
+    dtype = dtypes.promote_to_float_dtype(y.dtype)
+    y = backend.ops.cast(y, dtype)
+    if x is None:
+        dx = backend.ops.convert_to_tensor(dx, dtype=dtype)
+    else:
+        x = backend.ops.convert_to_tensor(x, dtype=dtype)
+        if len(x.shape) == 1:
+            dx = backend.ops.numpy.diff(x)
+        else:
+            dx = backend.ops.numpy.moveaxis(
+                backend.ops.numpy.diff(x, axis=axis), axis, -1
+            )
+    y = backend.ops.numpy.moveaxis(y, axis, -1)
+    y = backend.ops.numpy.add(y[..., 1:], y[..., :-1])
+    return backend.ops.numpy.multiply(
+        backend.ops.numpy.sum(backend.ops.numpy.multiply(dx, y), axis=-1),
+        0.5,
+    )
 
 
 class Mean(Operation):
@@ -9640,9 +9729,7 @@ class Mean(Operation):
         return backend.ops.numpy.mean(x, axis=self.axis, keepdims=self.keepdims)
 
     def compute_output_spec(self, x):
-        result_dtype = standardize_dtype(x.dtype)
-        if "int" in result_dtype or result_dtype == "bool":
-            result_dtype = config.floatx()
+        result_dtype = dtypes.promote_to_float_dtype(x.dtype)
         sparse = getattr(x, "sparse", False)
         return KerasTensor(
             reduce_shape(x.shape, axis=self.axis, keepdims=self.keepdims),
@@ -9686,7 +9773,7 @@ class Vander(Operation):
             N = self.N
 
         out_shape = x.shape + (N,)
-        return KerasTensor(tuple(out_shape), dtype=x.dtype)
+        return KerasTensor(tuple(out_shape), dtype=canonicalize_dtype(x.dtype))
 
 
 @keras_export(["keras.ops.vander", "keras.ops.numpy.vander"])
@@ -9753,7 +9840,7 @@ class Var(Operation):
         return backend.ops.numpy.var(x, axis=self.axis, keepdims=self.keepdims)
 
     def compute_output_spec(self, x):
-        output_dtype = result_type(getattr(x, "dtype", type(x)), float)
+        output_dtype = dtypes.promote_to_float_dtype(x.dtype)
         return KerasTensor(
             reduce_shape(x.shape, axis=self.axis, keepdims=self.keepdims),
             dtype=output_dtype,
@@ -9793,13 +9880,7 @@ class Sum(Operation):
     def compute_output_spec(self, x):
         dtype = dtypes.result_type(getattr(x, "dtype", config.floatx()))
         # follow jax's rule
-        if dtype in ("bool", "int8", "int16"):
-            dtype = "int32"
-        elif dtype in ("uint8", "uint16"):
-            dtype = "uint32"
-        # TODO: torch doesn't support uint32
-        if backend.backend() == "torch" and dtype == "uint32":
-            dtype = "int32"
+        dtype = dtypes.accumulator_dtype(dtype)
         sparse = getattr(x, "sparse", False)
         return KerasTensor(
             reduce_shape(x.shape, axis=self.axis, keepdims=self.keepdims),
@@ -9886,19 +9967,8 @@ def eye(N, M=None, k=0, dtype=None):
     return backend.ops.numpy.eye(N, M=M, k=k, dtype=dtype)
 
 
-class FloorDivide(Operation):
-    def call(self, x1, x2):
-        return backend.ops.numpy.floor_divide(x1, x2)
-
-    def compute_output_spec(self, x1, x2):
-        x1_shape = getattr(x1, "shape", [])
-        x2_shape = getattr(x2, "shape", [])
-        output_shape = broadcast_shapes(x1_shape, x2_shape)
-        output_dtype = dtypes.result_type(
-            getattr(x1, "dtype", type(x1)),
-            getattr(x2, "dtype", type(x2)),
-        )
-        return KerasTensor(output_shape, dtype=output_dtype)
+class FloorDivide(ElementwiseBinaryOperation):
+    call_fn = backend.ops.numpy.floor_divide
 
 
 @keras_export(["keras.ops.floor_divide", "keras.ops.numpy.floor_divide"])
@@ -9917,15 +9987,9 @@ def floor_divide(x1, x2):
     return backend.ops.numpy.floor_divide(x1, x2)
 
 
-class LogicalXor(Operation):
-    def call(self, x1, x2):
-        return backend.ops.numpy.logical_xor(x1, x2)
-
-    def compute_output_spec(self, x1, x2):
-        x1_shape = getattr(x1, "shape", [])
-        x2_shape = getattr(x2, "shape", [])
-        output_shape = broadcast_shapes(x1_shape, x2_shape)
-        return KerasTensor(output_shape, dtype="bool")
+class LogicalXor(ElementwiseBinaryOperation):
+    call_fn = backend.ops.numpy.logical_xor
+    output_dtype = "bool"
 
 
 @keras_export(["keras.ops.logical_xor", "keras.ops.numpy.logical_xor"])
@@ -9949,11 +10013,7 @@ class Corrcoef(Operation):
         return _corrcoef(x)
 
     def compute_output_spec(self, x):
-        dtype = standardize_dtype(getattr(x, "dtype", config.floatx()))
-        if dtype == "int64":
-            dtype = "float64"
-        else:
-            dtype = dtypes.result_type(dtype, float)
+        dtype = dtypes.promote_to_float_dtype(x.dtype)
         if len(x.shape) > 2:
             raise ValueError(
                 "Input tensor must have at most 2 dimensions. "
@@ -10030,14 +10090,12 @@ class Correlate(Operation):
                 "`mode` must be either `valid`, `same`, or `full`, but"
                 f"received: {self.mode}"
             )
-        output_dtype = dtypes.result_type(
-            getattr(x1, "dtype", type(x1)),
-            getattr(x2, "dtype", type(x2)),
+        output_dtype = dtypes.promote_to_float_dtype(
+            dtypes.result_type(
+                getattr(x1, "dtype", type(x1)),
+                getattr(x2, "dtype", type(x2)),
+            )
         )
-        if output_dtype == "int64":
-            output_dtype = "float64"
-        elif "int" in output_dtype or output_dtype == "bool":
-            output_dtype = "float32"
         return KerasTensor(output_shape, dtype=output_dtype)
 
 
@@ -10089,47 +10147,44 @@ def _correlate(x1, x2, mode="valid"):
             "`x1` and `x2` must be 1-dimensional tensors. "
             f"Received: x1.shape={x1.shape}, x2.shape={x2.shape}"
         )
-    dtype = dtypes.result_type(x1.dtype, x2.dtype)
-    if dtype == "int64":
-        dtype = "float64"
-    elif "int" in dtype or dtype == "bool":
-        dtype = "float32"
+    dtype = dtypes.promote_to_float_dtype(
+        dtypes.result_type(x1.dtype, x2.dtype)
+    )
     x1 = backend.ops.cast(x1, dtype)
     x2 = backend.ops.cast(x2, dtype)
     x1_len = backend.ops.shape(x1)[0]
     x2_len = backend.ops.shape(x2)[0]
-    full_len = x1_len + x2_len - 1
-    x1 = backend.ops.numpy.pad(x1, [(x2_len - 1, x2_len - 1)])
-    indices = backend.ops.numpy.add(
-        backend.ops.numpy.expand_dims(
-            backend.ops.numpy.arange(full_len), axis=1
-        ),
-        backend.ops.numpy.arange(x2_len),
-    )
-    output = backend.ops.numpy.matmul(backend.ops.numpy.take(x1, indices), x2)
-    if mode == "full":
-        return output
     len_diff = builtins.abs(x1_len - x2_len)
-    shorter_len = (x1_len + x2_len - len_diff) // 2
     if mode == "valid":
-        start = shorter_len - 1
-        output_len = len_diff + 1
+        pad = (x2_len - x1_len + len_diff) // 2
     else:
-        start = backend.ops.numpy.where(
-            backend.ops.numpy.less(x1_len, x2_len),
-            shorter_len // 2,
-            (shorter_len - 1) // 2,
-        )
-        output_len = shorter_len + len_diff
+        pad = x2_len - 1
+    x1 = backend.ops.numpy.pad(x1, [(pad, pad)])
+    output = backend.ops.nn.conv(
+        backend.ops.numpy.reshape(x1, (1, -1, 1)),
+        backend.ops.numpy.reshape(x2, (-1, 1, 1)),
+        data_format="channels_last",
+    )
+    output = backend.ops.numpy.reshape(output, (-1,))
+    if mode != "same":
+        return output
+    shorter_len = (x1_len + x2_len - len_diff) // 2
+    start = backend.ops.numpy.where(
+        backend.ops.numpy.less(x1_len, x2_len),
+        shorter_len // 2,
+        (shorter_len - 1) // 2,
+    )
     return backend.ops.numpy.take(
         output,
-        backend.ops.numpy.add(backend.ops.numpy.arange(output_len), start),
+        backend.ops.numpy.add(
+            backend.ops.numpy.arange(shorter_len + len_diff), start
+        ),
     )
 
 
 class Select(Operation):
     def call(self, condlist, choicelist, default=0):
-        return backend.ops.numpy.select(condlist, choicelist, default)
+        return _select(condlist, choicelist, default)
 
     def compute_output_spec(self, condlist, choicelist, default=0):
         # `select` broadcasts every array in `condlist` and `choicelist` (and
@@ -10200,9 +10255,38 @@ def select(condlist, choicelist, default=0):
             f"condlist = {condlist}, "
             f"choicelist = {choicelist}"
         )
+    if len(condlist) != len(choicelist):
+        raise ValueError(
+            "condlist and choicelist must have the same length. Received: "
+            f"len(condlist) = {len(condlist)}, "
+            f"len(choicelist) = {len(choicelist)}"
+        )
     if any_symbolic_tensors(condlist + choicelist + [default]):
         return Select().symbolic_call(condlist, choicelist, default)
-    return backend.ops.numpy.select(condlist, choicelist, default)
+    return _select(condlist, choicelist, default)
+
+
+def _select(condlist, choicelist, default=0):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "select"
+    ):
+        return backend.ops.numpy.select(condlist, choicelist, default)
+    choicelist = [
+        x if isinstance(x, (int, float)) else backend.ops.convert_to_tensor(x)
+        for x in choicelist
+    ]
+    if not isinstance(default, (int, float)):
+        default = backend.ops.convert_to_tensor(default)
+    dtype = dtypes.result_type(
+        *[getattr(x, "dtype", type(x)) for x in choicelist],
+        getattr(default, "dtype", type(default)),
+    )
+    output = backend.ops.cast(default, dtype)
+    for condition, x in reversed(list(zip(condlist, choicelist))):
+        output = backend.ops.numpy.where(
+            condition, backend.ops.cast(x, dtype), output
+        )
+    return output
 
 
 class Slogdet(Operation):
@@ -10210,8 +10294,8 @@ class Slogdet(Operation):
         return backend.ops.numpy.slogdet(x)
 
     def compute_output_spec(self, x):
-        sign = KerasTensor(x.shape[:-2], dtype=x.dtype)
-        logabsdet = KerasTensor(x.shape[:-2], dtype=x.dtype)
+        sign = KerasTensor(x.shape[:-2], dtype=canonicalize_dtype(x.dtype))
+        logabsdet = KerasTensor(x.shape[:-2], dtype=canonicalize_dtype(x.dtype))
         return (sign, logabsdet)
 
 
@@ -10332,12 +10416,14 @@ class Histogram(Operation):
         x = backend.ops.convert_to_tensor(x)
         if len(x.shape) > 1:
             raise ValueError("Input tensor must be 1-dimensional")
-        return backend.ops.numpy.histogram(x, bins=self.bins, range=self.range)
+        return _histogram(x, bins=self.bins, range=self.range)
 
     def compute_output_spec(self, x):
         return (
-            KerasTensor(shape=(self.bins,), dtype=x.dtype),
-            KerasTensor(shape=(self.bins + 1,), dtype=x.dtype),
+            KerasTensor(shape=(self.bins,), dtype=canonicalize_dtype(x.dtype)),
+            KerasTensor(
+                shape=(self.bins + 1,), dtype=canonicalize_dtype(x.dtype)
+            ),
         )
 
 
@@ -10397,7 +10483,43 @@ def histogram(x, bins=10, range=None):
             "Input tensor must be 1-dimensional. "
             f"Received: input.shape={x.shape}"
         )
-    return backend.ops.numpy.histogram(x, bins=bins, range=range)
+    return _histogram(x, bins=bins, range=range)
+
+
+def _histogram(x, bins=10, range=None):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "histogram"
+    ):
+        return backend.ops.numpy.histogram(x, bins=bins, range=range)
+    x = backend.ops.convert_to_tensor(x)
+    dtype = dtypes.promote_to_float_dtype(x.dtype)
+    x = backend.ops.cast(x, dtype)
+    if range is None:
+        min_val = backend.ops.numpy.min(x)
+        max_val = backend.ops.numpy.max(x)
+    else:
+        min_val = backend.ops.convert_to_tensor(range[0], dtype=dtype)
+        max_val = backend.ops.convert_to_tensor(range[1], dtype=dtype)
+    is_constant = backend.ops.numpy.equal(min_val, max_val)
+    min_val = backend.ops.numpy.where(
+        is_constant, backend.ops.numpy.subtract(min_val, 0.5), min_val
+    )
+    max_val = backend.ops.numpy.where(
+        is_constant, backend.ops.numpy.add(max_val, 0.5), max_val
+    )
+    bin_edges = backend.ops.numpy.linspace(
+        min_val, max_val, bins + 1, dtype=dtype
+    )
+    bin_indices = _searchsorted(bin_edges, x, side="right")
+    bin_indices = backend.ops.numpy.where(
+        backend.ops.numpy.equal(x, bin_edges[-1]), bins, bin_indices
+    )
+    bin_counts = backend.ops.scatter(
+        backend.ops.numpy.expand_dims(bin_indices, -1),
+        backend.ops.numpy.ones_like(x),
+        (bins + 2,),
+    )
+    return bin_counts[1:-1], bin_edges
 
 
 class ArraySplit(Operation):
@@ -10429,7 +10551,10 @@ class ArraySplit(Operation):
             base_shape[axis] = None
             for _ in range(num_splits):
                 output_specs.append(
-                    KerasTensor(shape=tuple(base_shape), dtype=x.dtype)
+                    KerasTensor(
+                        shape=tuple(base_shape),
+                        dtype=canonicalize_dtype(x.dtype),
+                    )
                 )
             return tuple(output_specs)
 
@@ -10442,7 +10567,11 @@ class ArraySplit(Operation):
             size = split_size + (1 if i < remainder else 0)
             shape = base_shape.copy()
             shape[axis] = size
-            output_specs.append(KerasTensor(shape=tuple(shape), dtype=x.dtype))
+            output_specs.append(
+                KerasTensor(
+                    shape=tuple(shape), dtype=canonicalize_dtype(x.dtype)
+                )
+            )
 
         return list(output_specs)
 
@@ -10566,12 +10695,15 @@ class Unique(Operation):
             values_shape = list(input_shape)
             values_shape[axis] = u_dim
 
-        outputs = [KerasTensor(tuple(values_shape), dtype=x.dtype)]
+        outputs = [
+            KerasTensor(tuple(values_shape), dtype=canonicalize_dtype(x.dtype))
+        ]
+        index_dtype = config.intx()
 
         # Indices of first occurrences shape is 1D
         # with length matching the unique values
         if self.return_index:
-            outputs.append(KerasTensor((u_dim,), dtype="int32"))
+            outputs.append(KerasTensor((u_dim,), dtype=index_dtype))
 
         # Inverse indices shape matches the original input size along axis
         if self.return_inverse:
@@ -10580,11 +10712,11 @@ class Unique(Operation):
             else:
                 axis = canonicalize_axis(self.axis, len(input_shape))
                 inv_shape = (input_shape[axis],)
-            outputs.append(KerasTensor(tuple(inv_shape), dtype="int32"))
+            outputs.append(KerasTensor(tuple(inv_shape), dtype=index_dtype))
 
         # Counts shape is 1D with length matching the unique values
         if self.return_counts:
-            outputs.append(KerasTensor((u_dim,), dtype="int32"))
+            outputs.append(KerasTensor((u_dim,), dtype=index_dtype))
 
         if len(outputs) == 1:
             return outputs[0]
@@ -10844,11 +10976,7 @@ class Cov(Operation):
         return _cov(x)
 
     def compute_output_spec(self, x):
-        dtype = standardize_dtype(getattr(x, "dtype", config.floatx()))
-        if dtype == "int64":
-            dtype = "float64"
-        else:
-            dtype = dtypes.result_type(dtype, float)
+        dtype = dtypes.promote_to_float_dtype(x.dtype)
         if len(x.shape) > 2:
             raise ValueError(
                 "Input tensor must have at most 2 dimensions. "
@@ -10893,11 +11021,7 @@ def _cov(x):
             "Input tensor must have at most 2 dimensions. "
             f"Received: x.shape={x.shape}"
         )
-    dtype = standardize_dtype(x.dtype)
-    if dtype == "int64":
-        dtype = "float64"
-    else:
-        dtype = dtypes.result_type(dtype, float)
+    dtype = dtypes.promote_to_float_dtype(x.dtype)
     x = backend.ops.cast(x, dtype)
     # A 0D input has no observations to vary over, as in `np.cov`.
     if len(x.shape) == 0:

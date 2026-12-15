@@ -5,12 +5,12 @@ import warnings
 from keras.src import backend
 from keras.src.api_export import keras_export
 from keras.src.backend import config
-from keras.src.backend import standardize_data_format
 from keras.src.backend.common import KerasTensor
 from keras.src.backend.common import any_symbolic_tensors
 from keras.src.backend.common import dtypes
 from keras.src.backend.common import is_float_dtype
 from keras.src.backend.common import result_type
+from keras.src.backend.common import standardize_data_format
 from keras.src.backend.common import standardize_dtype
 from keras.src.backend.common.backend_utils import canonicalize_axes
 from keras.src.backend.common.backend_utils import canonicalize_axis
@@ -21,6 +21,7 @@ from keras.src.backend.common.backend_utils import (
 from keras.src.backend.common.backend_utils import (
     compute_conv_transpose_output_shape,
 )
+from keras.src.backend.common.dtypes import canonicalize_dtype
 from keras.src.ops import operation_utils
 from keras.src.ops.operation import ElementwiseUnaryOperation
 from keras.src.ops.operation import Operation
@@ -84,6 +85,7 @@ def relu6(x):
 
 class Sigmoid(ElementwiseUnaryOperation):
     call_fn = backend.ops.nn.sigmoid
+    promote_to_float = True
 
 
 @keras_export(["keras.ops.sigmoid", "keras.ops.nn.sigmoid"])
@@ -691,7 +693,7 @@ class Glu(Operation):
                     f"Received: x.shape={x.shape} with axis={self.axis}"
                 )
             output_shape[self.axis] = output_shape[self.axis] // 2
-        return KerasTensor(output_shape, dtype=x.dtype)
+        return KerasTensor(output_shape, dtype=canonicalize_dtype(x.dtype))
 
 
 @keras_export(["keras.ops.glu", "keras.ops.nn.glu"])
@@ -869,18 +871,41 @@ def threshold(x, threshold, default_value):
     return backend.ops.nn.threshold(x, threshold, default_value)
 
 
+def _apply_over_axes(fn, x, axis):
+    """Applies `fn(x, axis=...)` over one axis, or a tuple or list of axes.
+
+    Several axes move last and merge into one, so `fn` only reduces a single
+    axis. The merge reads the dynamic shape, for unknown dimensions on
+    TensorFlow.
+    """
+    if not isinstance(axis, (tuple, list)):
+        return fn(x, axis=axis)
+    x = backend.ops.convert_to_tensor(x)
+    axis = canonicalize_axes(axis, len(x.shape))
+    axis_to_keep = [v for v in range(len(x.shape)) if v not in axis]
+    x = backend.ops.numpy.transpose(x, axes=(*axis_to_keep, *axis))
+    shape = backend.ops.shape(x)
+    x = backend.ops.numpy.reshape(x, (*shape[: len(axis_to_keep)], -1))
+    x = backend.ops.numpy.reshape(fn(x, axis=-1), shape)
+    combined = [*axis_to_keep, *axis]
+    return backend.ops.numpy.transpose(
+        x, axes=sorted(range(len(combined)), key=combined.__getitem__)
+    )
+
+
 class Softmax(Operation):
     def __init__(self, axis=-1, *, name=None):
         super().__init__(name=name)
         self.axis = axis
 
     def call(self, x):
-        return backend.ops.nn.softmax(x, axis=self.axis)
+        return _apply_over_axes(backend.ops.nn.softmax, x, self.axis)
 
     def compute_output_spec(self, x):
         if self.axis is not None:
             canonicalize_axes(self.axis, len(x.shape))
-        return KerasTensor(x.shape, dtype=x.dtype)
+        dtype = dtypes.promote_to_float_dtype(x.dtype)
+        return KerasTensor(x.shape, dtype=dtype)
 
 
 @keras_export(["keras.ops.softmax", "keras.ops.nn.softmax"])
@@ -911,6 +936,8 @@ def softmax(x, axis=-1):
     array([0.09003057, 0.24472847, 0.66524096], shape=(3,), dtype=float64)
 
     """
+    if not any_symbolic_tensors((x,)):
+        x = backend.ops.convert_to_tensor(x)
     # Don't use `backend.ops.shape` since TensorFlow returns
     # symbolic tensors for unknown shape which can trigger
     # an error in TensorFlow graph execution.
@@ -921,34 +948,14 @@ def softmax(x, axis=-1):
     ):
         warnings.warn(
             f"You are using a softmax over axis {axis} "
-            f"of a tensor of shape {x.shape}. This axis "
+            f"of a tensor of shape {tuple(x.shape)}. This axis "
             "has size 1. The softmax operation will always return "
             "the value 1, which is likely not what you intended. "
             "Did you mean to use a sigmoid instead?"
         )
     if any_symbolic_tensors((x,)):
         return Softmax(axis).symbolic_call(x)
-    if isinstance(axis, tuple):
-        axis_to_keep = [v for v in range(len(x.shape)) if v not in axis]
-
-        x_transposed = backend.ops.numpy.transpose(
-            x, axes=(*axis_to_keep, *axis)
-        )
-        x_reshaped = backend.ops.numpy.reshape(
-            x_transposed, (*[x.shape[v] for v in axis_to_keep], -1)
-        )
-
-        x = backend.ops.nn.softmax(x_reshaped, axis=-1)
-
-        x = backend.ops.numpy.reshape(x, x_transposed.shape)
-        combined = [*axis_to_keep, *axis]
-        x = backend.ops.numpy.transpose(
-            x,
-            axes=sorted(range(len(combined)), key=combined.__getitem__),
-        )
-        return x
-    else:
-        return backend.ops.nn.softmax(x, axis=axis)
+    return _apply_over_axes(backend.ops.nn.softmax, x, axis)
 
 
 class LogSoftmax(Operation):
@@ -957,12 +964,13 @@ class LogSoftmax(Operation):
         self.axis = axis
 
     def call(self, x):
-        return backend.ops.nn.log_softmax(x, axis=self.axis)
+        return _apply_over_axes(backend.ops.nn.log_softmax, x, self.axis)
 
     def compute_output_spec(self, x):
         if self.axis is not None:
             canonicalize_axes(self.axis, len(x.shape))
-        return KerasTensor(x.shape, dtype=x.dtype)
+        dtype = dtypes.promote_to_float_dtype(x.dtype)
+        return KerasTensor(x.shape, dtype=dtype)
 
 
 @keras_export(
@@ -995,27 +1003,7 @@ def log_softmax(x, axis=-1):
     """
     if any_symbolic_tensors((x,)):
         return LogSoftmax(axis).symbolic_call(x)
-    if isinstance(axis, tuple):
-        axis_to_keep = [v for v in range(len(x.shape)) if v not in axis]
-
-        x_transposed = backend.ops.numpy.transpose(
-            x, axes=(*axis_to_keep, *axis)
-        )
-        x_reshaped = backend.ops.numpy.reshape(
-            x_transposed, (*[x.shape[v] for v in axis_to_keep], -1)
-        )
-
-        x = backend.ops.nn.log_softmax(x_reshaped, axis=-1)
-
-        x = backend.ops.numpy.reshape(x, x_transposed.shape)
-        combined = [*axis_to_keep, *axis]
-        x = backend.ops.numpy.transpose(
-            x,
-            axes=sorted(range(len(combined)), key=combined.__getitem__),
-        )
-        return x
-    else:
-        return backend.ops.nn.log_softmax(x, axis=axis)
+    return _apply_over_axes(backend.ops.nn.log_softmax, x, axis)
 
 
 class Sparsemax(Operation):
@@ -1028,7 +1016,7 @@ class Sparsemax(Operation):
 
     def compute_output_spec(self, x):
         canonicalize_axis(self.axis, len(x.shape))
-        return KerasTensor(x.shape, dtype=x.dtype)
+        return KerasTensor(x.shape, dtype=canonicalize_dtype(x.dtype))
 
 
 @keras_export(["keras.ops.sparsemax", "keras.ops.nn.sparsemax"])
@@ -1094,7 +1082,7 @@ class MaxPool(Operation):
             self.padding,
             self.data_format,
         )
-        return KerasTensor(output_shape, dtype=inputs.dtype)
+        return KerasTensor(output_shape, dtype=canonicalize_dtype(inputs.dtype))
 
 
 @keras_export(["keras.ops.max_pool", "keras.ops.nn.max_pool"])
@@ -1175,7 +1163,7 @@ class AdaptiveMaxPool(Operation):
             )
         else:
             output_shape = (inputs.shape[0], inputs.shape[1]) + spatial_dims
-        return KerasTensor(output_shape, dtype=inputs.dtype)
+        return KerasTensor(output_shape, dtype=canonicalize_dtype(inputs.dtype))
 
 
 @keras_export(["keras.ops.adaptive_max_pool", "keras.ops.nn.adaptive_max_pool"])
@@ -1264,7 +1252,7 @@ class AveragePool(Operation):
             self.padding,
             self.data_format,
         )
-        return KerasTensor(output_shape, dtype=inputs.dtype)
+        return KerasTensor(output_shape, dtype=canonicalize_dtype(inputs.dtype))
 
 
 @keras_export(
@@ -1350,7 +1338,7 @@ class AdaptiveAveragePool(Operation):
             )
         else:
             output_shape = (inputs.shape[0], inputs.shape[1]) + spatial_dims
-        return KerasTensor(output_shape, dtype=inputs.dtype)
+        return KerasTensor(output_shape, dtype=canonicalize_dtype(inputs.dtype))
 
 
 @keras_export(
@@ -1449,7 +1437,7 @@ class Conv(Operation):
             data_format,
             self.dilation_rate,
         )
-        return KerasTensor(output_shape, dtype=inputs.dtype)
+        return KerasTensor(output_shape, dtype=canonicalize_dtype(inputs.dtype))
 
 
 @keras_export(["keras.ops.conv", "keras.ops.nn.conv"])
@@ -1546,7 +1534,7 @@ class DepthwiseConv(Operation):
             data_format,
             self.dilation_rate,
         )
-        return KerasTensor(output_shape, dtype=inputs.dtype)
+        return KerasTensor(output_shape, dtype=canonicalize_dtype(inputs.dtype))
 
 
 @keras_export(
@@ -1659,7 +1647,7 @@ class SeparableConv(Operation):
             output_shape[-1] = pointwise_kernel.shape[-1]
         else:
             output_shape[1] = pointwise_kernel.shape[-1]
-        return KerasTensor(output_shape, dtype=inputs.dtype)
+        return KerasTensor(output_shape, dtype=canonicalize_dtype(inputs.dtype))
 
 
 @keras_export(
@@ -1785,7 +1773,7 @@ class ConvTranspose(Operation):
             data_format,
             self.dilation_rate,
         )
-        return KerasTensor(output_shape, dtype=inputs.dtype)
+        return KerasTensor(output_shape, dtype=canonicalize_dtype(inputs.dtype))
 
 
 @keras_export(
@@ -1955,7 +1943,7 @@ class BinaryCrossentropy(Operation):
                 "Received: "
                 f"target.shape={target.shape}, output.shape={output.shape}"
             )
-        dtype = standardize_dtype(output.dtype)
+        dtype = canonicalize_dtype(output.dtype)
         if not is_float_dtype(dtype):
             dtype = config.floatx()
         return KerasTensor(output.shape, dtype=dtype)
@@ -2034,7 +2022,8 @@ class CategoricalCrossentropy(Operation):
             )
         axis = canonicalize_axis(self.axis, len(output.shape))
         return KerasTensor(
-            output.shape[:axis] + output.shape[axis + 1 :], dtype=output.dtype
+            output.shape[:axis] + output.shape[axis + 1 :],
+            dtype=canonicalize_dtype(output.dtype),
         )
 
 
@@ -2126,7 +2115,9 @@ class SparseCategoricalCrossentropy(Operation):
                 "up until the last dimension: "
                 f"target.shape={target.shape}, output.shape={output.shape}"
             )
-        return KerasTensor(output_shape_without_class, dtype=output.dtype)
+        return KerasTensor(
+            output_shape_without_class, dtype=canonicalize_dtype(output.dtype)
+        )
 
 
 @keras_export(
@@ -2290,11 +2281,11 @@ class Moments(Operation):
         return (
             KerasTensor(
                 reduce_shape(x.shape, axis=self.axes, keepdims=self.keepdims),
-                dtype=x.dtype,
+                dtype=canonicalize_dtype(x.dtype),
             ),
             KerasTensor(
                 reduce_shape(x.shape, axis=self.axes, keepdims=self.keepdims),
-                dtype=x.dtype,
+                dtype=canonicalize_dtype(x.dtype),
             ),
         )
 
@@ -2374,7 +2365,7 @@ class BatchNorm(Operation):
             self._check_shape("offset", tuple(offset.shape), shape)
         if scale is not None:
             self._check_shape("scale", tuple(scale.shape), shape)
-        return KerasTensor(x.shape, dtype=x.dtype)
+        return KerasTensor(x.shape, dtype=canonicalize_dtype(x.dtype))
 
 
 @keras_export(
@@ -2620,7 +2611,9 @@ class Normalize(Operation):
     def compute_output_spec(self, x):
         if self.axis is not None:
             canonicalize_axes(self.axis, len(x.shape))
-        return KerasTensor(shape=x.shape)
+        return KerasTensor(
+            shape=x.shape, dtype=dtypes.promote_to_float_dtype(x.dtype)
+        )
 
     def call(self, x):
         return _normalize(
@@ -2673,6 +2666,7 @@ def _normalize(x, axis=-1, order=2, epsilon=None):
             f"Argument `order` must be an int >= 1. Received: order={order}"
         )
     x = backend.ops.convert_to_tensor(x)
+    x = backend.ops.cast(x, dtypes.promote_to_float_dtype(x.dtype))
     if len(x.shape) == 0:
         x = backend.ops.numpy.expand_dims(x, axis=0)
     if epsilon is None:
@@ -2886,7 +2880,7 @@ def dot_product_attention(
     (2, 4, 8, 16)
     """
     if attn_logits_soft_cap is not None:
-        if backend.backend() == "jax":
+        if config.backend() == "jax":
             import jax
 
             if jax.devices()[0].platform != "tpu":
@@ -2933,7 +2927,7 @@ class RMSNorm(Operation):
         self.epsilon = epsilon
 
     def compute_output_spec(self, x, scale):
-        return KerasTensor(shape=x.shape, dtype=x.dtype)
+        return KerasTensor(shape=x.shape, dtype=canonicalize_dtype(x.dtype))
 
     def call(self, x, scale=None):
         return _rms_normalization(
@@ -3024,7 +3018,7 @@ class LayerNorm(Operation):
         self.rms_scaling = rms_scaling
 
     def compute_output_spec(self, x, gamma, beta):
-        return KerasTensor(shape=x.shape, dtype=x.dtype)
+        return KerasTensor(shape=x.shape, dtype=canonicalize_dtype(x.dtype))
 
     def call(self, x, gamma=None, beta=None):
         return _layer_normalization(
@@ -3044,7 +3038,7 @@ class LayerNorm(Operation):
     ]
 )
 def layer_normalization(
-    x, gamma=None, beta=None, axis=-1, epsilon=None, **kwargs
+    x, gamma=None, beta=None, axis=-1, epsilon=None, *, rms_scaling=False
 ):
     """Layer normalization layer (Ba et al., 2016).
 
@@ -3061,6 +3055,8 @@ def layer_normalization(
             `-1`.
         epsilon: A lower bound value for the norm.
             Defaults to `config.epsilon()`.
+        rms_scaling: Deprecated. Please use `keras.ops.rms_normalization` /
+            `keras.ops.nn.rms_normalization` instead. Defaults to `False`.
 
     Returns:
         The normalized array.
@@ -3071,7 +3067,6 @@ def layer_normalization(
     >>> keras.ops.layer_normalization(x)
     array([-1.4142135, -0.70710677, 0.0, 0.7071067, 1.4142135])
     """
-    rms_scaling = kwargs.pop("rms_scaling", False)
     if rms_scaling:
         warnings.warn(
             "You passed `rms_scaling=True`, which is deprecated. This argument "
@@ -3265,7 +3260,10 @@ class Unfold(Operation):
 
         outH = out_size(H, kH, dH, pH, sH)
         outW = out_size(W, kW, dW, pW, sW)
-        return KerasTensor(shape=(N, C * kH * kW, outH * outW), dtype=x.dtype)
+        return KerasTensor(
+            shape=(N, C * kH * kW, outH * outW),
+            dtype=canonicalize_dtype(x.dtype),
+        )
 
     def call(self, x):
         return _unfold(
@@ -3363,7 +3361,9 @@ class Fold(Operation):
             )
 
         C = CKK // (kH * kW) if CKK is not None else None
-        return KerasTensor(shape=(N, C, oH, oW), dtype=x.dtype)
+        return KerasTensor(
+            shape=(N, C, oH, oW), dtype=canonicalize_dtype(x.dtype)
+        )
 
     def call(self, x):
         return backend.ops.nn.fold(
@@ -3467,7 +3467,7 @@ class DepthToSpace(Operation):
         else:
             output_shape = (b, new_c, new_h, new_w)
 
-        return KerasTensor(output_shape, dtype=x.dtype)
+        return KerasTensor(output_shape, dtype=canonicalize_dtype(x.dtype))
 
     def call(self, x):
         return backend.ops.nn.depth_to_space(
@@ -3571,7 +3571,7 @@ class SpaceToDepth(Operation):
         else:
             output_shape = (b, new_c, new_h, new_w)
 
-        return KerasTensor(output_shape, dtype=x.dtype)
+        return KerasTensor(output_shape, dtype=canonicalize_dtype(x.dtype))
 
     def call(self, x):
         return backend.ops.nn.space_to_depth(

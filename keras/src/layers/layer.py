@@ -31,6 +31,7 @@ from keras.src import regularizers
 from keras.src import tree
 from keras.src import utils
 from keras.src.api_export import keras_export
+from keras.src.backend import config
 from keras.src.backend.common import AutocastScope
 from keras.src.backend.common import KerasTensor
 from keras.src.backend.common import StatelessScope
@@ -63,13 +64,13 @@ from keras.src.utils import traceback_utils
 from keras.src.utils import tracking
 from keras.src.utils.module_utils import get_pluggable_backend_module
 
-if backend.backend() == "tensorflow":
+if config.backend() == "tensorflow":
     from keras.src.backend.tensorflow.layer import TFLayer as BackendLayer
-elif backend.backend() == "jax":
+elif config.backend() == "jax":
     from keras.src.backend.jax.layer import JaxLayer as BackendLayer
-elif backend.backend() == "torch":
+elif config.backend() == "torch":
     from keras.src.backend.torch.layer import TorchLayer as BackendLayer
-elif backend.backend() == "numpy":
+elif config.backend() == "numpy":
     from keras.src.backend.numpy.layer import NumpyLayer as BackendLayer
 else:
     backend_layer_module = get_pluggable_backend_module(
@@ -390,7 +391,7 @@ class Layer(BackendLayer, Operation):
             },
             exclusions={"non_trainable_variables": ["trainable_variables"]},
         )
-        if backend.backend() == "tensorflow":
+        if config.backend() == "tensorflow":
             # Remove attribute tracking for lists (TF-specific attribute)
             _self_setattr_tracking = getattr(
                 self, "_self_setattr_tracking", True
@@ -403,7 +404,7 @@ class Layer(BackendLayer, Operation):
         self._metrics = metrics
         self._seed_generators = seed_generators
 
-        if backend.backend() == "tensorflow":
+        if config.backend() == "tensorflow":
             # Reset attribute tracking (TF-specific)
             self._self_setattr_tracking = _self_setattr_tracking
 
@@ -1623,8 +1624,8 @@ class Layer(BackendLayer, Operation):
         Without a `QuantizedWeight` view this is the float property `name`
         (which merges any LoRA update itself) with no scale or zero point.
         Otherwise it is the stored codes, scale and zero point, or, with
-        LoRA enabled, the mode's `encode` of the dequantized weight plus
-        the LoRA update `lora_{name}_a @ lora_{name}_b`.
+        LoRA enabled, the mode's `merge_lora_delta` of the LoRA update
+        `lora_{name}_a @ lora_{name}_b`.
         """
         quantized_weight = self._quantized_weight()
         if quantized_weight is None:
@@ -1638,11 +1639,8 @@ class Layer(BackendLayer, Operation):
         lora_delta = (self.lora_alpha / self.lora_rank) * ops.matmul(
             getattr(self, f"lora_{name}_a"), getattr(self, f"lora_{name}_b")
         )
-        merged = ops.add(
-            quantized_weight.dequantize(self.variable_dtype), lora_delta
-        )
         strategy = strategy_registry.get_strategy(self.quantization_mode)
-        return strategy.encode(self, merged, self.quantization_config)
+        return strategy.merge_lora_delta(self, lora_delta)
 
     def _serialized_attribute(self, entry, attribute):
         """Returns the attribute that holds an entry of the spec."""
@@ -1663,8 +1661,9 @@ class Layer(BackendLayer, Operation):
         """Saves the variables `variable_serialization_spec` lists.
 
         `name` is the spec entry of the layer's weight (`"kernel"` or
-        `"embeddings"`), held at `_<name>`. The weight and its scale and
-        zero point come from `_get_weight_with_merged_lora`. Each variable
+        `"embeddings"`), held at `_<name>` (or `quantized_<name>` for
+        calibration modes). The weight and its scale and zero point come
+        from `_get_weight_with_merged_lora`. Each variable
         is stored under its position in the spec ("0", "1", ...). Every
         entry of the spec is an attribute of the layer, and an entry whose
         variable is `None` for this configuration is skipped.
@@ -1675,7 +1674,8 @@ class Layer(BackendLayer, Operation):
         if mode not in self.variable_serialization_spec:
             raise self._quantization_mode_error(mode)
         value, scale, zero_point = self._get_weight_with_merged_lora(name)
-        merged = {name: value}
+        # The calibration modes store the codes as `quantized_<name>`.
+        merged = {name: value, f"quantized_{name}": value}
         if scale is not None:
             merged[f"{name}_scale"] = scale
         if zero_point is not None:
@@ -2023,7 +2023,7 @@ class Layer(BackendLayer, Operation):
         # `_compiled_trainable_state` is a dict keyed by layer objects,
         # which flax's attribute scanning cannot process.
         if (
-            backend.backend() == "jax"
+            config.backend() == "jax"
             and is_nnx_enabled()
             and name
             in (
@@ -2067,7 +2067,7 @@ class Layer(BackendLayer, Operation):
                     self.input_spec, arg_0, layer_name=self.name
                 )
             except SystemError:
-                if backend.backend() == "torch":
+                if config.backend() == "torch":
                     # TODO: The torch backend failed the ONNX CI with the error:
                     # SystemError: <method '__int__' of 'torch._C.TensorBase'
                     # objects> returned a result with an exception set

@@ -5,10 +5,12 @@ from absl.testing import parameterized
 from keras.src import backend
 from keras.src import ops
 from keras.src import testing
+from keras.src.backend import config
 from keras.src.backend.common import KerasTensor
 from keras.src.backend.common import standardize_dtype
 from keras.src.ops import linalg
 from keras.src.testing.test_utils import named_product
+from keras.src.testing.test_utils import x64_mode_scope
 
 
 class LinalgOpsDynamicShapeTest(testing.TestCase):
@@ -531,7 +533,7 @@ class LinalgOpsCorrectnessTest(testing.TestCase):
 
             # pivots are defined differently in tensorflow
             # compared to the other backends
-            if backend.backend() == "tensorflow":
+            if config.backend() == "tensorflow":
                 p_matrix = np.eye(m)[pivots]
             else:
                 p_matrix = _pivot_matrix(pivots, m)
@@ -552,7 +554,7 @@ class LinalgOpsCorrectnessTest(testing.TestCase):
 
         m, n = 4, 3
         x = np.random.rand(m, n)
-        if backend.backend() == "tensorflow":
+        if config.backend() == "tensorflow":
             with self.assertRaises(ValueError):
                 linalg.lu_factor(x)
         else:
@@ -563,7 +565,7 @@ class LinalgOpsCorrectnessTest(testing.TestCase):
         # batched case
         m, n = 3, 4
         x = np.random.rand(2, m, n)
-        if backend.backend() == "tensorflow":
+        if config.backend() == "tensorflow":
             with self.assertRaises(ValueError):
                 linalg.lu_factor(x)
         else:
@@ -612,7 +614,7 @@ class LinalgOpsCorrectnessTest(testing.TestCase):
         if expected_error is not None:
             # Non-torch backends always throw a ValueError
             expected_error = (
-                expected_error if backend.backend() == "torch" else ValueError
+                expected_error if config.backend() == "torch" else ValueError
             )
             with self.assertRaises(expected_error):
                 linalg.norm(x, ord=ord, axis=axis, keepdims=keepdims)
@@ -762,6 +764,22 @@ class LinalgOpsCorrectnessTest(testing.TestCase):
         # Symbolic shape propagation.
         a_symb = KerasTensor((4, 3, 5), dtype="float32")
         self.assertEqual(linalg.matrix_rank(a_symb).shape, (4,))
+
+    @pytest.mark.skipif(
+        config.backend() not in config._X64_BACKENDS,
+        reason="Needs `explicit_x64`.",
+    )
+    def test_matrix_rank_intx(self):
+        # TODO: give `matrix_rank` an `OpTest` class with `IntxOpTest` instead.
+        self.addCleanup(config.set_intx, config.intx())
+        config.set_intx("int64")
+        x = np.eye(2, dtype="float32")
+        # JAX computes in 32 bits in `off`.
+        with x64_mode_scope("explicit_x64"):
+            eager = linalg.matrix_rank(x)
+            symbolic = linalg.matrix_rank(KerasTensor(x.shape, x.dtype))
+        self.assertEqual(standardize_dtype(eager.dtype), "int64")
+        self.assertEqual(symbolic.dtype, "int64")
 
     def test_matrix_power(self):
         # Seeded: the negative-power case inverts the input, so its accuracy

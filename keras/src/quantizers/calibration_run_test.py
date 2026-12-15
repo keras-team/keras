@@ -8,12 +8,12 @@ import pytest
 from absl.testing import parameterized
 
 from keras.src import activations
-from keras.src import backend
 from keras.src import layers
 from keras.src import models
 from keras.src import ops
 from keras.src import saving
 from keras.src import testing
+from keras.src.backend import config
 from keras.src.quantizers import strategy_registry
 from keras.src.quantizers.calibration_run import CalibrationRun
 from keras.src.quantizers.calibration_run import _execution_stages
@@ -293,21 +293,24 @@ class RecipeOnlyProjection(layers.Layer):
         self._load_serialized_variables(store, "kernel")
 
 
-class KernelPropertyProjection(RecipeOnlyProjection):
-    """`RecipeOnlyProjection` with a `kernel` property.
+class MissingFloatKernelProjection(RecipeOnlyProjection):
+    """A projection layer with `kernel` instead of `_kernel`."""
 
-    The calibrator reads the float weight through the property.
-    """
+    def build(self, input_shape):
+        self.kernel_shape = (input_shape[-1], self.units)
+        if not self._strategy_owns_weight_storage():
+            self.kernel = self.add_weight(
+                name="kernel", shape=self.kernel_shape
+            )
+        self.bias = self.add_weight(
+            name="bias", shape=(self.units,), initializer="zeros"
+        )
 
-    @property
-    def kernel(self):
-        quantized_weight = self._quantized_weight()
-        if quantized_weight is None:
-            return self._kernel
-        return quantized_weight.unpack()
+    def call(self, inputs):
+        outputs = ops.add(ops.matmul(inputs, self.kernel), self.bias)
+        return self.activation(outputs)
 
     def _quantization_geometry(self):
-        # A subclass is quantizable only by its own declaration.
         return ProjectionGeometry(self)
 
 
@@ -649,6 +652,23 @@ class CalibrationRunTest(testing.TestCase):
                 calibrate_layer(layer, calibration_config(mode), solve=False)
 
     @parameterized.named_parameters(("gptq", "gptq"), ("awq", "awq"))
+    def test_equation_without_a_view_is_refused_before_the_layer_changes(
+        self, mode
+    ):
+        layer = layers.EinsumDense("abc,cd->ad", output_shape=(5,))
+        layer.build((None, 3, 8))
+        weights = [ops.convert_to_numpy(w) for w in layer.weights]
+        with self.assertRaisesRegex(
+            NotImplementedError, "Cannot derive a contraction view"
+        ):
+            layer.quantize(mode, config=calibration_config(mode, group_size=-1))
+        self.assertIsNone(layer.quantization_mode)
+        self.assertIsNone(layer.quantization_config)
+        self.assertEqual(len(layer.weights), len(weights))
+        for variable, value in zip(layer.weights, weights):
+            self.assertAllEqual(variable, value)
+
+    @parameterized.named_parameters(("gptq", "gptq"), ("awq", "awq"))
     def test_run_calibrates_every_block_in_order(self, mode):
         blocks = [
             models.Sequential(
@@ -860,14 +880,31 @@ class CalibrationRunModelTest(testing.TestCase):
         self.assertIn("pathless", [path for path, *_ in report.quantized])
 
     @parameterized.named_parameters(("gptq", "gptq"), ("awq", "awq"))
+    def test_equation_without_a_view_is_skipped_and_reported(self, mode):
+        dense = layers.Dense(8)
+        einsum = layers.EinsumDense("abc,bc->abc", output_shape=(16, 8))
+        model, config = _tiny_model(mode, block_layers=[dense, einsum])
+        kernel = ops.convert_to_numpy(einsum.kernel)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            report = model.quantize(mode, config=config)
+        self.assertIn(
+            (einsum.path, QuantizationReport.SKIP_NO_SUPPORT), report.skipped
+        )
+        self.assertIsNone(einsum.quantization_mode)
+        self.assertIsNone(einsum.quantization_config)
+        self.assertAllEqual(einsum.kernel, kernel)
+        assert_calibrated(self, dense, mode)
+
+    @parameterized.named_parameters(("gptq", "gptq"), ("awq", "awq"))
     def test_calibration_runs_without_grad_tracking(self, mode):
         """On torch, graphs of the calibration forwards would keep every
         activation of the run alive and exhaust GPU memory."""
-        if backend.backend() != "torch":
+        if config.backend() != "torch":
             self.skipTest("gradient tracking is specific to torch")
-        model, config = _tiny_model(mode)
+        model, quant_config = _tiny_model(mode)
         with _spy_on_observe(mode) as observe:
-            model.quantize(mode, config=config)
+            model.quantize(mode, config=quant_config)
         self.assertTrue(observe.called)
         for call in observe.call_args_list:
             self.assertIsNone(getattr(call.args[1], "grad_fn", None))
@@ -1013,21 +1050,37 @@ class CalibrationRunModelTest(testing.TestCase):
     @parameterized.named_parameters(("gptq", "gptq"), ("awq", "awq"))
     def test_third_party_projection_in_a_block_is_calibrated(self, mode):
         # A layer that lists the mode in its `variable_serialization_spec`
-        # is calibrated like the `Dense` next to it, and a model built
-        # under the calibrated policies loads its weights.
-        custom = KernelPropertyProjection(16, activation="relu")
+        # is calibrated like the `Dense` it replaces, without a `kernel`
+        # property, and a model built under the calibrated policies loads
+        # its weights.
+        reference, reference_config = _tiny_model(mode)
+        custom = RecipeOnlyProjection(16, activation="relu")
         dense = layers.Dense(8)
         model, config = _tiny_model(mode, block_layers=[custom, dense])
+        model.set_weights(reference.get_weights())
         report = model.quantize(mode, config=config)
+        reference.quantize(mode, config=reference_config)
         self.assertIn(custom.path, [path for path, *_ in report.quantized])
         assert_calibrated(self, custom, mode)
+        # The same weights and data, so the run stores the same values.
+        reference_block = reference_config.quantization_layer_structure[
+            "sequential_blocks"
+        ][0]
+        for layer, reference_layer in zip(
+            [custom, dense], reference_block.layers
+        ):
+            self.assertEqual(len(layer.weights), len(reference_layer.weights))
+            for variable, expected in zip(
+                layer.weights, reference_layer.weights
+            ):
+                self.assertAllEqual(variable, expected)
 
         filepath = os.path.join(self.get_temp_dir(), "custom.weights.h5")
         model.save_weights(filepath)
         twin, _ = _tiny_model(
             mode,
             block_layers=[
-                KernelPropertyProjection(
+                RecipeOnlyProjection(
                     16, activation="relu", dtype=custom.dtype_policy.name
                 ),
                 layers.Dense(8, dtype=dense.dtype_policy.name),
@@ -1038,17 +1091,19 @@ class CalibrationRunModelTest(testing.TestCase):
         self.assertAllClose(twin(x), model(x))
 
     @parameterized.named_parameters(("gptq", "gptq"), ("awq", "awq"))
-    def test_a_layer_without_a_kernel_property_is_skipped(self, mode):
-        # The calibrator reads the float weight through `kernel`, so the
-        # walk skips a layer without one, and the run calibrates the rest.
-        custom = RecipeOnlyProjection(16)
+    def test_a_layer_without_a_float_kernel_is_skipped(self, mode):
+        # The calibrators read the float weight from `_kernel`, so a layer
+        # without `_kernel` is refused upfront and skipped by `model.quantize`.
+        custom = MissingFloatKernelProjection(16)
         dense = layers.Dense(8)
         model, config = _tiny_model(mode, block_layers=[custom, dense])
         report = model.quantize(mode, config=config)
         self.assertIn(
             (custom.path, QuantizationReport.SKIP_NO_SUPPORT), report.skipped
         )
-        assert_float(self, custom)
+        self.assertIsNone(custom.quantization_mode)
+        self.assertFalse(custom._is_quantized)
+        self.assertIsNone(custom.quantization_config)
         assert_calibrated(self, dense, mode)
 
     @parameterized.named_parameters(("gptq", "gptq"), ("awq", "awq"))

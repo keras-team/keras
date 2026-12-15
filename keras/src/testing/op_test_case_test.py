@@ -12,6 +12,7 @@ from keras.src import testing
 from keras.src.backend import config
 from keras.src.backend.common import KerasTensor
 from keras.src.backend.common import standardize_dtype
+from keras.src.ops import numpy as knp
 from keras.src.ops.operation import Operation
 from keras.src.testing import op_test_case
 from keras.src.testing.op_test_case import X
@@ -37,6 +38,11 @@ class WrongDtype(Square):
 
 
 class NeedsStaticShape(Square):
+    def call(self, x):
+        if None in x.shape:
+            raise ValueError("Needs a static shape")
+        return super().call(x)
+
     def compute_output_spec(self, x):
         if None in x.shape:
             raise ValueError("Needs a static shape")
@@ -134,6 +140,13 @@ class IgnoresFloatx(Square):
         return KerasTensor(x.shape, dtype="float32")
 
 
+class Float32Arange(knp.Arange):
+    """Claims a float32 output, while `arange(3)` returns int32."""
+
+    def compute_output_spec(self, start, stop=None, step=None):
+        return KerasTensor((start,), dtype="float32")
+
+
 def methods_of(cls):
     return sorted(n for n in dir(cls) if n.startswith("test"))
 
@@ -175,6 +188,7 @@ class OpTestTest(testing.TestCase):
                 "test_serialization",
                 "test_symbolic_dynamic",
                 "test_symbolic_static",
+                "test_tf_graph",
             ],
         )
         self.assertLen([n for n in names if "input_dtypes" in n], 13)
@@ -206,6 +220,7 @@ class OpTestTest(testing.TestCase):
             op_test_case.UnaryOpTest,
             op_test_case.BinaryOpTest,
             op_test_case.ReductionOpTest,
+            op_test_case.CreationOpTest,
         ):
             self.assertFalse(cls.__test__)
         self.assertTrue(SquareTest.__test__)
@@ -240,7 +255,7 @@ class OpTestTest(testing.TestCase):
             op, reference_fn = ops.ones, np.ones
             inputs = ((2, 3),)
 
-        no_jit = backend.backend() not in ("jax", "torch", "tensorflow")
+        no_jit = config.backend() not in ("jax", "torch", "tensorflow")
         self.assertEqual(
             outcomes(Ones),
             {
@@ -253,7 +268,7 @@ class OpTestTest(testing.TestCase):
                     "skipped: No array inputs, so no symbolic path"
                 ),
                 "test_jit": (
-                    f"skipped: No JIT compiler on the {backend.backend()} "
+                    f"skipped: No JIT compiler on the {config.backend()} "
                     "backend"
                     if no_jit
                     else "passed"
@@ -270,10 +285,15 @@ class OpTestTest(testing.TestCase):
                 "test_gradients": (
                     "skipped: No array inputs, so no gradients"
                     if backend.SUPPORTS_GRADIENT
-                    else f"skipped: No gradients on the {backend.backend()} "
+                    else f"skipped: No gradients on the {config.backend()} "
                     "backend"
                 ),
                 "test_dtype_argument": "passed",
+                "test_tf_graph": (
+                    "skipped: No array inputs, so no unknown dimensions"
+                    if config.backend() == "tensorflow"
+                    else "skipped: TensorFlow only"
+                ),
                 "test_floatx_bfloat16": "passed",
                 "test_floatx_float16": "passed",
             },
@@ -285,7 +305,7 @@ class OpTestTest(testing.TestCase):
 
         out = outcomes(Case)
         self.assertEqual(out["test_eager"], "passed")
-        if backend.backend() not in ("jax", "torch", "tensorflow"):
+        if config.backend() not in ("jax", "torch", "tensorflow"):
             self.assertRegex(out["test_jit"], "^skipped: No JIT compiler")
         else:
             self.assertRegex(out["test_jit"], "^failed: ")
@@ -344,6 +364,21 @@ class OpTestTest(testing.TestCase):
         ):
             Case("test_eager").check_dtype_argument((X,), {})
 
+    def test_static_shape_required_fails_tf_graph(self):
+        class Case(op_test_case.OpTest):
+            op, reference_fn, inputs = NeedsStaticShape(), np.square, (X,)
+
+        out = outcomes(Case)
+        self.assertEqual(out["test_eager"], "passed")
+        if config.backend() == "tensorflow":
+            self.assertEqual(out["test_jit"], "passed")
+            self.assertRegex(
+                out["test_tf_graph"],
+                "ValueError: Needs a static shape",
+            )
+        else:
+            self.assertEqual(out["test_tf_graph"], "skipped: TensorFlow only")
+
     def test_floatx_ignored_fails(self):
         class Case(op_test_case.OpTest):
             op, reference_fn, inputs = IgnoresFloatx(), np.square, (X,)
@@ -358,6 +393,41 @@ class OpTestTest(testing.TestCase):
         ):
             Case("test_eager").check_floatx("bfloat16", (X,), {})
         self.assertEqual(config.floatx(), "float32")
+
+    @pytest.mark.skipif(
+        config.backend() == "jax" and config.x64_mode() == "off",
+        reason="JAX computes in 32 bits in `off`",
+    )
+    def test_intx_ignored_fails(self):
+        class Case(op_test_case.OpTest, op_test_case.IntxOpTest):
+            op, reference_fn, inputs = CastsToInt32(), np.square, (X,)
+
+        case = Case("test_intx")
+        self.addCleanup(case.doCleanups)  # Restores `intx`.
+        with self.assertRaisesRegex(AssertionError, "int64"):
+            case.test_intx()
+
+    def test_backend_agnostic_variants(self):
+        class Case(SquareTest):
+            has_backend_agnostic = True
+
+            def test_flag(self):
+                self.assertFalse(config._use_backend_agnostic_ops())
+
+            def test_eager_backend_agnostic(self):
+                self.assertTrue(config._use_backend_agnostic_ops())
+                self.skipTest("overridden")
+
+        out = outcomes(Case)
+        self.assertEqual(out["test_flag"], "passed")
+        self.assertRegex(out["test_flag_backend_agnostic"], "^failed: ")
+        self.assertEqual(out["test_eager"], "passed")
+        self.assertEqual(
+            out["test_eager_backend_agnostic"], "skipped: overridden"
+        )
+        self.assertIn("test_input_dtypes_int8_backend_agnostic", out)
+        self.assertNotIn("test_serialization_backend_agnostic", out)
+        self.assertFalse(config._use_backend_agnostic_ops())
 
     def test_op_model(self):
         model = op_test_case._op_model(ops.add, (X, X[:1]), {})
@@ -445,7 +515,7 @@ class CheckInputDtypesTest(testing.TestCase):
         )
 
     @pytest.mark.skipif(
-        backend.backend() == "tensorflow",
+        config.backend() == "tensorflow",
         reason="TensorFlow has no `x64_mode='off'`",
     )
     def test_capped_op_fails_only_in_explicit_x64(self):
@@ -456,7 +526,7 @@ class CheckInputDtypesTest(testing.TestCase):
             off = outcomes(Case)["test_input_dtypes_int64"]
         with x64_mode_scope("explicit_x64"):
             explicit = outcomes(Case)["test_input_dtypes_int64"]
-        self.assertNotIn("failed", off)  # Passed on JAX, skipped elsewhere.
+        self.assertNotIn("failed", off)  # JAX also computes in 32 bits.
         self.assertRegex(
             explicit, r"Output dtype differs from JAX for inputs int64\[2, 3\]"
         )
@@ -480,7 +550,7 @@ class CheckInputDtypesTest(testing.TestCase):
             case.check_input_dtypes(("float16",), (np.array([1e5]),), {})
 
     def test_skipped_dtype_has_reason(self):
-        skipped = {backend.backend(): {"int8": "no int8 here"}}
+        skipped = {config.backend(): {"int8": "no int8 here"}}
         with mock.patch.dict(op_test_case._SKIPPED_DTYPES, skipped):
             self.assertEqual(
                 outcomes(SquareTest)["test_input_dtypes_int8"],
@@ -499,6 +569,21 @@ class CheckInputDtypesTest(testing.TestCase):
         out = outcomes(Add)
         self.assertEqual(out["test_python_scalar_types_int8_left"], "passed")
         self.assertEqual(out["test_python_scalar_types_int8_right"], "passed")
+
+    def test_creation_op_input_dtypes(self):
+        class ArangeTest(op_test_case.CreationOpTest):
+            op, op_class = knp.arange, knp.Arange
+            reference_fn, jax_fn = np.arange, jnp.arange
+            inputs = (3,)
+
+        class WrongSpecTest(ArangeTest):
+            op_class = Float32Arange
+
+        self.assertEqual(outcomes(ArangeTest)["test_input_dtypes"], "passed")
+        self.assertRegex(
+            outcomes(WrongSpecTest)["test_input_dtypes"],
+            r"Output differs: symbolic=float32\[3\], eager=int32\[3\]",
+        )
 
 
 class NamedDtypeCombinationsTest(testing.TestCase):

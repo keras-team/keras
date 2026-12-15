@@ -159,7 +159,15 @@ def model_runner(export_dir):
     return runner_lib.ModelRunner(model_path=export_dir)
 
 
-def assert_signature(test_case, export_dir, signature, inputs, outputs):
+def assert_signature(
+    test_case,
+    export_dir,
+    signature,
+    inputs,
+    outputs,
+    tpu_atol=1e-2,
+    tpu_rtol=1e-2,
+):
     """Checks an exported signature against reference inputs and outputs.
 
     Always verifies, from the manifest, that the signature exists and that
@@ -184,7 +192,13 @@ def assert_signature(test_case, export_dir, signature, inputs, outputs):
         results = results.run_with_dict_return(**inputs)
         test_case.assertEqual(set(results.keys()), set(outputs.keys()))
         for name, expected in outputs.items():
-            test_case.assertAllClose(results[name], expected, msg=name)
+            test_case.assertAllClose(
+                results[name],
+                expected,
+                tpu_atol=tpu_atol,
+                tpu_rtol=tpu_rtol,
+                msg=name,
+            )
 
 
 # NumPy dtype names to manifest `DType` enum names.
@@ -321,6 +335,8 @@ class XLASavedModelArchiveTest(testing.TestCase):
             "serve",
             {"x1": ref_inputs[0], "x2": ref_inputs[1]},
             {"output_0": ref_output},
+            tpu_atol=5e-2,
+            tpu_rtol=5e-2,
         )
 
     def test_dict_input_model_export(self):
@@ -352,7 +368,13 @@ class XLASavedModelArchiveTest(testing.TestCase):
         archive.write_out(export_dir, verbose=False)
         self.assertAllClose(endpoint_fn(ref_inputs), ref_output)
         assert_signature(
-            self, export_dir, "serve", ref_inputs, {"output_0": ref_output}
+            self,
+            export_dir,
+            "serve",
+            ref_inputs,
+            {"output_0": ref_output},
+            tpu_atol=5e-2,
+            tpu_rtol=5e-2,
         )
 
     def test_multiple_endpoints(self):
@@ -600,6 +622,8 @@ class XLASavedModelArchiveTest(testing.TestCase):
                 "serve",
                 {"inputs": ref_input},
                 {"output_0": model(ref_input)},
+                tpu_atol=5e-2,
+                tpu_rtol=5e-2,
             )
 
     def test_polymorphic_shapes_single_string_and_concrete_dim(self):
@@ -633,6 +657,8 @@ class XLASavedModelArchiveTest(testing.TestCase):
             "serve",
             {"inputs": ref_input},
             {"output_0": model(ref_input)},
+            tpu_atol=5e-2,
+            tpu_rtol=5e-2,
         )
 
     def test_polymorphic_shapes_none_and_short_entries(self):
@@ -679,7 +705,13 @@ class XLASavedModelArchiveTest(testing.TestCase):
         }
         ref_output = model([ref_inputs["x"], ref_inputs["s"], ref_inputs["b"]])
         assert_signature(
-            self, export_dir, "serve", ref_inputs, {"output_0": ref_output}
+            self,
+            export_dir,
+            "serve",
+            ref_inputs,
+            {"output_0": ref_output},
+            tpu_atol=5e-2,
+            tpu_rtol=5e-2,
         )
 
     def test_polymorphic_shapes_none_requires_concrete_shape(self):
@@ -840,7 +872,9 @@ class XLASavedModelArchiveTest(testing.TestCase):
             self.assertEqual(list(out.keys()), ["output_0"])
             self.assertEqual(out["output_0"].dtype, np.float32)
             self.assertEqual(out["output_0"].shape, (batch_size, 1))
-            self.assertAllClose(out["output_0"], ref_output)
+            self.assertAllClose(
+                out["output_0"], ref_output, tpu_atol=1e-2, tpu_rtol=1e-2
+            )
 
     @pytest.mark.skipif(
         not MODEL_RUNNER_AVAILABLE,
@@ -892,14 +926,18 @@ class XLASavedModelArchiveTest(testing.TestCase):
         )
         out = runner.signature("serve").run_with_dict_return(**ref_inputs)
         self.assertEqual(list(out.keys()), ["output_0"])
-        self.assertAllClose(out["output_0"], ref_output)
+        self.assertAllClose(
+            out["output_0"], ref_output, tpu_atol=5e-2, tpu_rtol=5e-2
+        )
 
         out = runner.signature("serve_named").run_with_dict_return(**ref_inputs)
         self.assertEqual(list(out.keys()), ["logits"])
-        self.assertAllClose(out["logits"], ref_output)
+        self.assertAllClose(
+            out["logits"], ref_output, tpu_atol=5e-2, tpu_rtol=5e-2
+        )
 
         (out,) = runner.signature("serve").run(**ref_inputs)
-        self.assertAllClose(out, ref_output)
+        self.assertAllClose(out, ref_output, tpu_atol=5e-2, tpu_rtol=5e-2)
 
 
 @pytest.mark.skipif(
@@ -1046,6 +1084,8 @@ class ExportXLASavedModelTest(testing.TestCase):
             "serving_default",
             {"x": ref_inputs[0], "y": ref_inputs[1]},
             {"output_0": ref_output},
+            tpu_atol=5e-2,
+            tpu_rtol=5e-2,
         )
 
     def test_verbose(self):

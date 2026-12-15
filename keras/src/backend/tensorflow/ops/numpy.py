@@ -181,11 +181,9 @@ def heaviside(x1, x2):
     x1 = convert_to_tensor(x1)
     x2 = convert_to_tensor(x2)
 
-    dtype = dtypes.result_type(x1.dtype, x2.dtype)
-    if dtype in ["int8", "int16", "int32", "uint8", "uint16", "uint32"]:
-        dtype = config.floatx()
-    elif dtype in ["int64"]:
-        dtype = "float64"
+    dtype = dtypes.promote_to_float_dtype(
+        dtypes.result_type(x1.dtype, x2.dtype)
+    )
 
     x1 = tf.cast(x1, dtype)
     x2 = tf.cast(x2, dtype)
@@ -226,7 +224,7 @@ def bincount(x, weights=None, minlength=0, sparse=False):
             else:
                 weights = tf.cast(weights, tf.float32)
     else:
-        dtype = "int32"
+        dtype = config.intx()
     if sparse or isinstance(x, tf.SparseTensor):
         output = tf.sparse.bincount(
             x,
@@ -746,8 +744,7 @@ def mean(x, axis=None, keepdims=False):
             return tf.reduce_mean(t, axis=axis, keepdims=keepdims)
 
         return xla_reduce_mean(x)
-    if "int" in dtype or dtype == "bool":
-        x = tf.cast(x, config.floatx())
+    x = tf.cast(x, dtypes.promote_to_float_dtype(dtype))
     return tf.reduce_mean(x, axis=axis, keepdims=keepdims)
 
 
@@ -907,7 +904,9 @@ def arctan(x):
 def arctan2(x1, x2):
     x1 = convert_to_tensor(x1)
     x2 = convert_to_tensor(x2)
-    dtype = dtypes.result_type(x1.dtype, x2.dtype, float)
+    dtype = dtypes.promote_to_float_dtype(
+        dtypes.result_type(x1.dtype, x2.dtype)
+    )
     x1 = tf.cast(x1, dtype)
     x2 = tf.cast(x2, dtype)
     return tf.math.atan2(x1, x2)
@@ -939,7 +938,7 @@ def argmax(x, axis=None, keepdims=False):
         _x = x
         if axis is None:
             x = tf.reshape(x, [-1])
-        y = tf.argmax(x, axis=axis, output_type="int32")
+        y = tf.argmax(x, axis=axis, output_type=config.intx())
         if keepdims:
             y = _keepdims(_x, y, axis)
         return y
@@ -955,7 +954,7 @@ def argmax(x, axis=None, keepdims=False):
     _x = x
     if axis is None:
         x = tf.reshape(x, [-1])
-    y = tf.argmax(x, axis=axis, output_type="int32")
+    y = tf.argmax(x, axis=axis, output_type=config.intx())
     if keepdims:
         y = _keepdims(_x, y, axis)
     return y
@@ -968,7 +967,7 @@ def argmin(x, axis=None, keepdims=False):
         _x = x
         if axis is None:
             x = tf.reshape(x, [-1])
-        y = tf.argmin(x, axis=axis, output_type="int32")
+        y = tf.argmin(x, axis=axis, output_type=config.intx())
         if keepdims:
             y = _keepdims(_x, y, axis)
         return y
@@ -984,7 +983,7 @@ def argmin(x, axis=None, keepdims=False):
     _x = x
     if axis is None:
         x = tf.reshape(x, [-1])
-    y = tf.argmin(x, axis=axis, output_type="int32")
+    y = tf.argmin(x, axis=axis, output_type=config.intx())
     if keepdims:
         y = _keepdims(_x, y, axis)
     return y
@@ -997,12 +996,12 @@ def argsort(x, axis=-1):
 
     x_shape = x.shape
     if x_shape.rank == 0:
-        return tf.cast([0], "int32")
+        return tf.cast([0], config.intx())
 
     if axis is None:
         x = tf.reshape(x, [-1])
         axis = 0
-    return tf.argsort(x, axis=axis)
+    return tf.cast(tf.argsort(x, axis=axis), config.intx())
 
 
 def array(x, dtype=None):
@@ -1054,7 +1053,7 @@ def average(x, axis=None, weights=None):
     x = convert_to_tensor(x)
 
     if weights is None:  # Treat all weights as 1
-        dtype = dtypes.result_type(x.dtype, float)
+        dtype = dtypes.promote_to_float_dtype(x.dtype)
         x = tf.cast(x, dtype)
         avg = tf.reduce_mean(x, axis=axis)
     else:
@@ -1084,7 +1083,9 @@ def average(x, axis=None, weights=None):
                 "Shape of weights must be consistent with shape of a "
                 "along specified axis."
             )
-        dtype = dtypes.result_type(x.dtype, weights.dtype, float)
+        dtype = dtypes.promote_to_float_dtype(
+            dtypes.result_type(x.dtype, weights.dtype)
+        )
         x = tf.cast(x, dtype)
         weights = tf.cast(weights, dtype)
 
@@ -1154,10 +1155,6 @@ def bitwise_left_shift(x, y):
     return tf.bitwise.left_shift(x, y)
 
 
-def left_shift(x, y):
-    return bitwise_left_shift(x, y)
-
-
 def bitwise_right_shift(x, y):
     x = convert_to_tensor(x)
     if not isinstance(y, int):
@@ -1166,10 +1163,6 @@ def bitwise_right_shift(x, y):
         x = tf.cast(x, dtype)
         y = tf.cast(y, dtype)
     return tf.bitwise.right_shift(x, y)
-
-
-def right_shift(x, y):
-    return bitwise_right_shift(x, y)
 
 
 def blackman(x):
@@ -1252,7 +1245,9 @@ def copy(x):
 def copysign(x1, x2):
     x1 = convert_to_tensor(x1)
     x2 = convert_to_tensor(x2)
-    dtype = dtypes.result_type(x1.dtype, x2.dtype, float)
+    dtype = dtypes.promote_to_float_dtype(
+        dtypes.result_type(x1.dtype, x2.dtype)
+    )
     x1 = tf.cast(x1, dtype)
     x2 = tf.cast(x2, dtype)
     magnitude = tf.abs(x1)
@@ -1276,7 +1271,7 @@ def cosh(x):
 
 
 def count_nonzero(x, axis=None):
-    return tf.math.count_nonzero(x, axis=axis, dtype="int32")
+    return tf.math.count_nonzero(x, axis=axis, dtype=config.intx())
 
 
 def cross(x1, x2, axisa=-1, axisb=-1, axisc=-1, axis=None):
@@ -1346,7 +1341,7 @@ def cumprod(x, axis=None, dtype=None):
     x = convert_to_tensor(x, dtype=dtype)
     # tf.math.cumprod doesn't support bool
     if standardize_dtype(x.dtype) == "bool":
-        x = tf.cast(x, "int32")
+        x = tf.cast(x, config.intx())
     if axis is None:
         x = tf.reshape(x, [-1])
         axis = 0
@@ -1357,7 +1352,7 @@ def cumsum(x, axis=None, dtype=None):
     x = convert_to_tensor(x, dtype=dtype)
     # tf.math.cumprod doesn't support bool
     if standardize_dtype(x.dtype) == "bool":
-        x = tf.cast(x, "int32")
+        x = tf.cast(x, config.intx())
     if axis is None:
         x = tf.reshape(x, [-1])
         axis = 0
@@ -1555,13 +1550,6 @@ def exp(x):
     return tf.exp(x)
 
 
-@sparse.densifying_unary(1)
-def exp2(x):
-    x = convert_to_tensor(x)
-    x = tf.cast(x, dtypes.promote_to_float_dtype(x.dtype))
-    return tf.math.pow(2.0, x)
-
-
 def expand_dims(x, axis):
     x = convert_to_tensor(x)
     axis = to_tuple_or_list(axis)
@@ -1737,11 +1725,9 @@ def hypot(x1, x2):
     x1 = convert_to_tensor(x1)
     x2 = convert_to_tensor(x2)
 
-    dtype = dtypes.result_type(x1.dtype, x2.dtype)
-    if dtype in ["int8", "int16", "int32", "uint8", "uint16", "uint32"]:
-        dtype = config.floatx()
-    elif dtype in ["int64"]:
-        dtype = "float64"
+    dtype = dtypes.promote_to_float_dtype(
+        dtypes.result_type(x1.dtype, x2.dtype)
+    )
 
     x1 = tf.cast(x1, dtype)
     x2 = tf.cast(x2, dtype)
@@ -1778,8 +1764,10 @@ def imag(x):
 
 def i0(x):
     x = convert_to_tensor(x)
-    x = tf.cast(x, dtypes.promote_to_float_dtype(x.dtype))
-    return tf.math.bessel_i0(x)
+    dtype = dtypes.promote_to_float_dtype(x.dtype)
+    if dtype == "bfloat16":
+        return tf.cast(tf.math.bessel_i0(tf.cast(x, "float32")), dtype)
+    return tf.math.bessel_i0(tf.cast(x, dtype))
 
 
 def isclose(x1, x2, rtol=1e-5, atol=1e-8, equal_nan=False):
@@ -1895,31 +1883,21 @@ def isreal(x):
 
 
 def kron(x1, x2):
-    x1 = convert_to_tensor(x1)
-    x2 = convert_to_tensor(x2)
-
-    dtype = dtypes.result_type(x1.dtype, x2.dtype)
-    x1 = tf.cast(x1, dtype)
-    x2 = tf.cast(x2, dtype)
-
-    ndim_x1 = tf.rank(x1)
-    ndim_x2 = tf.rank(x2)
-
-    def expand_front(x, num):
-        for _ in range(num):
-            x = tf.expand_dims(x, axis=0)
-        return x
-
-    x1 = tf.cond(
-        ndim_x1 < ndim_x2,
-        lambda: expand_front(x1, ndim_x2 - ndim_x1),
-        lambda: x1,
+    if not isinstance(x1, (int, float)):
+        x1 = convert_to_tensor(x1)
+    if not isinstance(x2, (int, float)):
+        x2 = convert_to_tensor(x2)
+    dtype = dtypes.result_type(
+        getattr(x1, "dtype", type(x1)),
+        getattr(x2, "dtype", type(x2)),
     )
-    x2 = tf.cond(
-        ndim_x2 < ndim_x1,
-        lambda: expand_front(x2, ndim_x1 - ndim_x2),
-        lambda: x2,
-    )
+    x1 = convert_to_tensor(x1, dtype)
+    x2 = convert_to_tensor(x2, dtype)
+    # The input of lower rank gets leading dimensions of 1.
+    for _ in range(len(x2.shape) - len(x1.shape)):
+        x1 = tf.expand_dims(x1, axis=0)
+    for _ in range(len(x1.shape) - len(x2.shape)):
+        x2 = tf.expand_dims(x2, axis=0)
 
     x1_reshaped = tf.reshape(
         x1,
@@ -1972,7 +1950,7 @@ def lcm(x1, x2):
 def ldexp(x1, x2):
     x1 = convert_to_tensor(x1)
     x2 = convert_to_tensor(x2)
-    dtype = dtypes.result_type(x1.dtype, x2.dtype, float)
+    dtype = dtypes.promote_to_float_dtype(x1.dtype)
 
     if standardize_dtype(x2.dtype) not in dtypes.INT_TYPES:
         raise TypeError(
@@ -2083,7 +2061,9 @@ def log2(x):
 def logaddexp(x1, x2):
     x1 = convert_to_tensor(x1)
     x2 = convert_to_tensor(x2)
-    dtype = dtypes.result_type(x1.dtype, x2.dtype, float)
+    dtype = dtypes.promote_to_float_dtype(
+        dtypes.result_type(x1.dtype, x2.dtype)
+    )
     x1 = tf.cast(x1, dtype)
     x2 = tf.cast(x2, dtype)
     amax = tf.maximum(x1, x2)
@@ -2109,7 +2089,9 @@ def logaddexp(x1, x2):
 def logaddexp2(x1, x2):
     x1 = convert_to_tensor(x1)
     x2 = convert_to_tensor(x2)
-    dtype = dtypes.result_type(x1.dtype, x2.dtype, float)
+    dtype = dtypes.promote_to_float_dtype(
+        dtypes.result_type(x1.dtype, x2.dtype)
+    )
     x1 = tf.cast(x1, dtype)
     x2 = tf.cast(x2, dtype)
     amax = tf.maximum(x1, x2)
@@ -2342,7 +2324,7 @@ def nanargmax(x, axis=None, keepdims=False):
 
     return tf.where(
         tf.reduce_all(nan_mask, axis=axis, keepdims=keepdims),
-        tf.constant(-1, dtype=tf.int32),
+        tf.constant(-1, dtype=config.intx()),
         argmax(
             tf.where(nan_mask, tf.constant(float("-inf"), dtype=x.dtype), x),
             axis=axis,
@@ -2361,7 +2343,7 @@ def nanargmin(x, axis=None, keepdims=False):
 
     return tf.where(
         tf.reduce_all(nan_mask, axis=axis, keepdims=keepdims),
-        tf.constant(-1, dtype=tf.int32),
+        tf.constant(-1, dtype=config.intx()),
         argmin(
             tf.where(nan_mask, tf.constant(float("inf"), dtype=x.dtype), x),
             axis=axis,
@@ -2403,15 +2385,13 @@ def nanmax(x, axis=None, keepdims=False):
 def nanmean(x, axis=None, keepdims=False):
     x = convert_to_tensor(x)
 
+    dtype = dtypes.promote_to_float_dtype(x.dtype)
     if axis == () or axis == []:
-        return x
+        return tf.cast(x, dtype)
 
     if not x.dtype.is_floating:
-        return tf.reduce_mean(
-            tf.cast(x, "float32"), axis=axis, keepdims=keepdims
-        )
+        return tf.reduce_mean(tf.cast(x, dtype), axis=axis, keepdims=keepdims)
 
-    dtype = dtypes.result_type(standardize_dtype(x.dtype), float)
     total_sum = cast(nansum(x, axis=axis, keepdims=keepdims), dtype)
     normalizer = tf.reduce_sum(
         cast(~tf.math.is_nan(x), dtype),
@@ -2419,15 +2399,6 @@ def nanmean(x, axis=None, keepdims=False):
         keepdims=keepdims,
     )
     return tf.divide(total_sum, normalizer)
-
-
-def nanmedian(x, axis=None, keepdims=False):
-    x = convert_to_tensor(x)
-
-    if axis == () or axis == []:
-        return x
-
-    return nanquantile(x, q=0.5, axis=axis, keepdims=keepdims)
 
 
 def nanmin(x, axis=None, keepdims=False):
@@ -2450,12 +2421,6 @@ def nanmin(x, axis=None, keepdims=False):
     )
 
 
-def nanpercentile(x, q, axis=None, method="linear", keepdims=False):
-    x = convert_to_tensor(x)
-    q = convert_to_tensor(q, dtype=config.floatx()) / 100.0
-    return nanquantile(x, q, axis=axis, method=method, keepdims=keepdims)
-
-
 def nanprod(x, axis=None, keepdims=False):
     x = convert_to_tensor(x)
 
@@ -2464,72 +2429,6 @@ def nanprod(x, axis=None, keepdims=False):
 
     x_safe = tf.where(tf.math.is_nan(x), tf.ones((), dtype=x.dtype), x)
     return prod(x_safe, axis=axis, keepdims=keepdims)
-
-
-def nanquantile(x, q, axis=None, method="linear", keepdims=False):
-    x = convert_to_tensor(x)
-    q = convert_to_tensor(q, dtype=config.floatx())
-
-    def _nanquantile_1d(v):
-        valid = tf.boolean_mask(v, ~tf.math.is_nan(cast(v, config.floatx())))
-        return tf.cond(
-            tf.size(valid) > 0,
-            lambda: quantile(valid, q, method=method, keepdims=False),
-            lambda: tf.constant(float("nan"), dtype=x.dtype),
-        )
-
-    if axis is None:
-        x_flat = tf.reshape(x, [-1])
-        result = _nanquantile_1d(x_flat)
-
-        if keepdims:
-            new_shape = tf.concat(
-                [tf.shape(result), tf.ones(tf.rank(x), dtype=tf.int32)], axis=0
-            )
-            result = tf.reshape(result, new_shape)
-
-        return result
-
-    if isinstance(axis, int):
-        axis = [axis]
-    elif isinstance(axis, tuple):
-        axis = list(axis)
-
-    ndims = x.shape.rank
-    axis = [a if a >= 0 else a + ndims for a in axis]
-    other_axes = [i for i in range(ndims) if i not in axis]
-
-    perm = other_axes + axis
-    x_t = tf.transpose(x, perm)
-
-    shape = tf.shape(x_t)
-    other_rank = len(other_axes)
-    other_shape = shape[:other_rank]
-    reduce_shape = shape[other_rank:]
-
-    batch_size = tf.reduce_prod(other_shape)
-    reduction_size = tf.reduce_prod(reduce_shape)
-    x_flat = tf.reshape(x_t, [batch_size, reduction_size])
-
-    q_shape = tf.shape(q)
-
-    results = tf.map_fn(
-        _nanquantile_1d,
-        x_flat,
-        fn_output_signature=tf.TensorSpec(shape=q_shape, dtype=x.dtype),
-    )
-
-    if tf.rank(q) > 0:
-        results = tf.transpose(results)
-        results = tf.reshape(results, tf.concat([q_shape, other_shape], axis=0))
-    else:
-        results = tf.reshape(results, other_shape)
-
-    if keepdims:
-        for ax in sorted(axis):
-            results = tf.expand_dims(results, axis=ax + tf.rank(q))
-
-    return results
 
 
 def nanstd(x, axis=None, keepdims=False):
@@ -2544,10 +2443,7 @@ def nansum(x, axis=None, keepdims=False):
         tf.math.is_nan(cast(x, config.floatx())), tf.zeros((), dtype=dtype), x
     )
 
-    if dtype in ("bool", "int8", "int16"):
-        dtype = "int32"
-    elif dtype in ("uint8", "uint16"):
-        dtype = "uint32"
+    dtype = dtypes.accumulator_dtype(dtype)
     x_clean = cast(x_clean, dtype)
 
     return tf.reduce_sum(x_clean, axis=axis, keepdims=keepdims)
@@ -2555,7 +2451,7 @@ def nansum(x, axis=None, keepdims=False):
 
 def nanvar(x, axis=None, keepdims=False):
     x = convert_to_tensor(x)
-    result_dtype = dtypes.result_type(x.dtype, float)
+    result_dtype = dtypes.promote_to_float_dtype(x.dtype)
     x = tf.cast(x, result_dtype)
 
     mean = nanmean(x, axis=axis, keepdims=True)
@@ -2610,7 +2506,9 @@ def ndim(x):
 def nonzero(x):
     x = convert_to_tensor(x)
     result = tf.unstack(tf.where(tf.cast(x, "bool")), x.shape.rank, axis=1)
-    return tree.map_structure(lambda indices: tf.cast(indices, "int32"), result)
+    return tree.map_structure(
+        lambda indices: tf.cast(indices, config.intx()), result
+    )
 
 
 def not_equal(x1, x2):
@@ -2668,14 +2566,8 @@ def percentile(x, q, axis=None, method="linear", keepdims=False):
 def prod(x, axis=None, keepdims=False, dtype=None):
     x = convert_to_tensor(x)
     if dtype is None:
-        dtype = dtypes.result_type(x.dtype)
-        if dtype == "bool":
-            dtype = "int32"
-        elif dtype in ("int8", "int16"):
-            dtype = "int32"
-        elif dtype in ("uint8", "uint16"):
-            dtype = "uint32"
-        x = tf.cast(x, dtype)
+        dtype = dtypes.accumulator_dtype(dtypes.result_type(x.dtype))
+    x = tf.cast(x, dtype)
     return tf.reduce_prod(x, axis=axis, keepdims=keepdims)
 
 
@@ -2798,7 +2690,7 @@ def quantile(x, q, axis=None, method="linear", keepdims=False):
     x = convert_to_tensor(x)
     q = convert_to_tensor(q)
     axis = to_tuple_or_list(axis)
-    compute_dtype = dtypes.result_type(x.dtype, float)
+    compute_dtype = dtypes.promote_to_float_dtype(x.dtype)
     x = tf.cast(x, compute_dtype)
     return _quantile(x, q, axis=axis, method=method, keepdims=keepdims)
 
@@ -3018,9 +2910,7 @@ def stack(x, axis=0):
 
 def std(x, axis=None, keepdims=False):
     x = convert_to_tensor(x)
-    ori_dtype = standardize_dtype(x.dtype)
-    if "int" in ori_dtype or ori_dtype == "bool":
-        x = tf.cast(x, config.floatx())
+    x = tf.cast(x, dtypes.promote_to_float_dtype(x.dtype))
     return tf.math.reduce_std(x, axis=axis, keepdims=keepdims)
 
 
@@ -3276,11 +3166,7 @@ def tile(x, repeats):
 
 def trace(x, offset=0, axis1=0, axis2=1):
     x = convert_to_tensor(x)
-    dtype = standardize_dtype(x.dtype)
-    if dtype in ("bool", "int8", "int16"):
-        dtype = "int32"
-    elif dtype in ("uint8", "uint16"):
-        dtype = "uint32"
+    dtype = dtypes.accumulator_dtype(x.dtype)
     x = tf.cast(x, dtype)
     x_shape = tf.shape(x)
     x = moveaxis(x, (axis1, axis2), (-2, -1))
@@ -3431,10 +3317,11 @@ def divide(x1, x2):
         x1 = convert_to_tensor(x1)
     if not isinstance(x2, (int, float)):
         x2 = convert_to_tensor(x2)
-    dtype = dtypes.result_type(
-        getattr(x1, "dtype", type(x1)),
-        getattr(x2, "dtype", type(x2)),
-        float,
+    dtype = dtypes.promote_to_float_dtype(
+        dtypes.result_type(
+            getattr(x1, "dtype", type(x1)),
+            getattr(x2, "dtype", type(x2)),
+        )
     )
     x1 = convert_to_tensor(x1, dtype)
     x2 = convert_to_tensor(x2, dtype)
@@ -3446,10 +3333,11 @@ def divide_no_nan(x1, x2):
         x1 = convert_to_tensor(x1)
     if not isinstance(x2, (int, float)):
         x2 = convert_to_tensor(x2)
-    dtype = dtypes.result_type(
-        getattr(x1, "dtype", type(x1)),
-        getattr(x2, "dtype", type(x2)),
-        float,
+    dtype = dtypes.promote_to_float_dtype(
+        dtypes.result_type(
+            getattr(x1, "dtype", type(x1)),
+            getattr(x2, "dtype", type(x2)),
+        )
     )
     x1 = convert_to_tensor(x1, dtype)
     x2 = convert_to_tensor(x2, dtype)
@@ -3482,7 +3370,9 @@ def power(x1, x2):
 def float_power(x1, x2):
     x1 = convert_to_tensor(x1)
     x2 = convert_to_tensor(x2)
-    dtype = dtypes.result_type(x1.dtype, x2.dtype, float)
+    dtype = dtypes.promote_to_float_dtype(
+        dtypes.result_type(x1.dtype, x2.dtype)
+    )
     x1 = tf.cast(x1, dtype)
     x2 = tf.cast(x2, dtype)
     return tf.pow(x1, x2)
@@ -3532,7 +3422,9 @@ def nextafter(x1, x2):
     x1 = convert_to_tensor(x1)
     x2 = convert_to_tensor(x2)
 
-    dtype = dtypes.result_type(x1.dtype, x2.dtype, float)
+    dtype = dtypes.promote_to_float_dtype(
+        dtypes.result_type(x1.dtype, x2.dtype)
+    )
     x1 = tf.cast(x1, dtype)
     x2 = tf.cast(x2, dtype)
     # tf.math.nextafter supports only float32 and float64.
@@ -3563,7 +3455,7 @@ def squeeze(x, axis=None):
     static_shape = x.shape.as_list()
     if axis is not None:
         for a in axis:
-            if static_shape[a] != 1:
+            if static_shape[a] not in (1, None):
                 raise ValueError(
                     f"Cannot squeeze axis={a}, because the dimension is not 1."
                 )
@@ -3621,7 +3513,7 @@ def trapezoid(y, x=None, dx=1.0, axis=-1):
         return tf.transpose(tensor, perm=perm)
 
     y = convert_to_tensor(y)
-    dtype = dtypes.result_type(y.dtype, float)
+    dtype = dtypes.promote_to_float_dtype(y.dtype)
     y = tf.cast(y, dtype)
 
     if x is None:
@@ -3662,8 +3554,8 @@ def vander(x, N=None, increasing=False):
 
 def var(x, axis=None, keepdims=False):
     x = convert_to_tensor(x)
-    compute_dtype = dtypes.result_type(x.dtype, "float32")
-    result_dtype = dtypes.result_type(x.dtype, float)
+    result_dtype = dtypes.promote_to_float_dtype(x.dtype)
+    compute_dtype = dtypes.result_type(result_dtype, "float32")
     x = tf.cast(x, compute_dtype)
     return tf.cast(
         tf.math.reduce_variance(x, axis=axis, keepdims=keepdims),
@@ -3673,12 +3565,7 @@ def var(x, axis=None, keepdims=False):
 
 def sum(x, axis=None, keepdims=False):
     x = convert_to_tensor(x)
-    dtype = standardize_dtype(x.dtype)
-    # follow jax's rule
-    if dtype in ("bool", "int8", "int16"):
-        dtype = "int32"
-    elif dtype in ("uint8", "uint16"):
-        dtype = "uint32"
+    dtype = dtypes.accumulator_dtype(x.dtype)
     x = cast(x, dtype)
     if isinstance(x, tf.SparseTensor):
         return tf.sparse.reduce_sum(
@@ -3743,13 +3630,11 @@ def logical_xor(x1, x2):
 
 
 def corrcoef(x):
-    dtype = x.dtype
-    if dtype in ["bool", "int8", "int16", "int32", "uint8", "uint16", "uint32"]:
-        dtype = config.floatx()
-    x = convert_to_tensor(x, dtype)
+    x = convert_to_tensor(x)
+    x = tf.cast(x, dtypes.promote_to_float_dtype(x.dtype))
 
-    if tf.rank(x) == 0:
-        return tf.constant(float("nan"), dtype=config.floatx())
+    if x.shape.rank == 0:
+        return tf.constant(float("nan"), dtype=x.dtype)
     if x.shape.rank == 1:
         return tf.reshape(corrcoef(x[tf.newaxis, :]), [])
 
@@ -3780,14 +3665,11 @@ def correlate(x1, x2, mode="valid"):
     x1 = convert_to_tensor(x1)
     x2 = convert_to_tensor(x2)
 
-    dtype = dtypes.result_type(
-        getattr(x1, "dtype", type(x1)),
-        getattr(x2, "dtype", type(x2)),
+    dtype = dtypes.promote_to_float_dtype(
+        dtypes.result_type(x1.dtype, x2.dtype)
     )
-    if dtype == tf.int64:
-        dtype = tf.float64
-    elif dtype not in [tf.bfloat16, tf.float16, tf.float64]:
-        dtype = tf.float32
+    if "complex" in dtype:  # Unsupported: the imaginary part is discarded.
+        dtype = "float32"
 
     x1 = tf.cast(x1, dtype)
     x2 = tf.cast(x2, dtype)
@@ -3850,70 +3732,6 @@ def select(condlist, choicelist, default=0):
 def slogdet(x):
     x = convert_to_tensor(x)
     return tuple(tf.linalg.slogdet(x))
-
-
-def argpartition(x, kth, axis=-1):
-    x = convert_to_tensor(x, tf.int32)
-
-    if axis is None:
-        x = tf.reshape(x, [-1])
-        axis = 0
-        original_axis = None
-    else:
-        original_axis = axis
-
-    x = swapaxes(x, axis, -1)
-
-    n = tf.shape(x)[-1]
-    kth = tf.clip_by_value(tf.cast(kth, tf.int32), 0, n - 1)
-
-    bottom_ind = tf.math.top_k(-x, kth + 1).indices
-
-    mask = tf.reduce_sum(tf.one_hot(bottom_ind, n, dtype=tf.int32), axis=0)
-    indices = tf.where(mask)
-    updates = tf.zeros(tf.shape(indices)[0], dtype=tf.int32)
-    final_mask = tf.tensor_scatter_nd_update(x, indices, updates)
-
-    top_ind = tf.math.top_k(final_mask, n - kth - 1).indices
-
-    out = tf.concat([bottom_ind, top_ind], axis=-1)
-
-    if original_axis is None:
-        return out
-
-    return swapaxes(out, -1, axis)
-
-
-def histogram(x, bins=10, range=None):
-    """Computes a histogram of the data tensor `x`.
-
-    Note: the `tf.histogram_fixed_width()` and
-    `tf.histogram_fixed_width_bins()` functions
-    yield slight numerical differences for some edge cases.
-    """
-
-    x = tf.convert_to_tensor(x, dtype=x.dtype)
-
-    # Handle the range argument
-    if range is None:
-        min_val = tf.reduce_min(x)
-        max_val = tf.reduce_max(x)
-    else:
-        min_val, max_val = range
-
-    x = tf.boolean_mask(x, (x >= min_val) & (x <= max_val))
-    bin_edges = tf.linspace(min_val, max_val, bins + 1)
-    bin_edges = tf.cast(bin_edges, x.dtype)
-    bin_indices = tf.searchsorted(bin_edges[1:-1], x, side="right")
-
-    # tf.math.bincount does not work with XLA in this case. So, we use
-    # `scatter_nd`.
-    bin_counts = tf.scatter_nd(
-        indices=tf.expand_dims(bin_indices, axis=-1),
-        updates=tf.ones_like(bin_indices, dtype=x.dtype),
-        shape=(bins,),
-    )
-    return bin_counts, bin_edges
 
 
 def unique(
@@ -4038,6 +3856,7 @@ def unique(
         results.append(inverse)
     if return_counts:
         results.append(counts)
+    results[1:] = [tf.cast(r, config.intx()) for r in results[1:]]
 
     return tuple(results) if len(results) > 1 else results[0]
 
@@ -4064,12 +3883,7 @@ def cov(x):
             f"Received: x.shape={x.shape}"
         )
 
-    dtype = standardize_dtype(x.dtype)
-    if dtype in ["bool", "int8", "int16", "int32", "uint8", "uint16", "uint32"]:
-        dtype = config.floatx()
-    elif dtype == "int64":
-        dtype = "float64"
-    x = cast(x, dtype)
+    x = cast(x, dtypes.promote_to_float_dtype(x.dtype))
 
     # A 0D input has no observations to vary over, as in `np.cov`.
     if len(x.shape) == 0:

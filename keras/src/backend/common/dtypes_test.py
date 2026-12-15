@@ -12,7 +12,7 @@ from keras.src.testing import test_case
 from keras.src.testing.test_utils import named_product
 from keras.src.testing.test_utils import x64_mode_scope
 
-X64_SUPPORTED = backend.backend() in config._X64_BACKENDS
+X64_SUPPORTED = config.backend() in config._X64_BACKENDS
 
 
 class DtypesTest(test_case.TestCase):
@@ -31,14 +31,14 @@ class DtypesTest(test_case.TestCase):
         )
         + dtypes.FLOAT8_TYPES  # Remove float8 dtypes for the following tests
     ] + [None]
-    if backend.backend() == "torch":
+    if config.backend() == "torch":
         ALL_DTYPES = [x for x in ALL_DTYPES if x not in ("uint16", "uint32")]
     if not backend.SUPPORTS_COMPLEX_DTYPES:
         ALL_DTYPES = [x for x in ALL_DTYPES if x not in ("complex64",)]
 
     # The 64-bit dtypes, kept under `x64_mode="explicit_x64"`.
     X64_DTYPES = ["int64", "float64"]
-    if backend.backend() != "torch":  # No uint64 kernels in torch.
+    if config.backend() != "torch":  # No uint64 kernels in torch.
         X64_DTYPES += ["uint64"]
     if backend.SUPPORTS_COMPLEX_DTYPES:
         X64_DTYPES += ["complex128"]
@@ -267,9 +267,26 @@ class DtypesTest(test_case.TestCase):
         ):
             result_type("float8_e5m2", "bfloat16")
 
-    def test_standardize_int(self):
+    @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
+    def test_standardize_dtype(self, dtype):
+        x = backend.ops.convert_to_tensor(0.0, dtype)
+        actual = dtypes.standardize_dtype(x.dtype)
+        if dtype is None:
+            self.assertEqual(actual, config.floatx())
+        else:
+            self.assertEqual(actual, dtype)
+
+    @parameterized.named_parameters(named_product(dtype=X64_DTYPES))
+    @pytest.mark.skipif(not X64_SUPPORTED, reason="Needs `explicit_x64`.")
+    def test_standardize_dtype_x64(self, dtype):
+        with x64_mode_scope("explicit_x64"):
+            x = backend.ops.convert_to_tensor(0.0, dtype)
+            actual = dtypes.standardize_dtype(x.dtype)
+            self.assertEqual(actual, dtype)
+
+    def test_standardize_dtype_int(self):
         # TensorFlow keeps int32 variables on the CPU.
-        expected = "int64" if backend.backend() == "tensorflow" else "int32"
+        expected = "int64" if config.backend() == "tensorflow" else "int32"
         self.assertEqual(dtypes.standardize_dtype(int), expected)
         self.assertEqual(dtypes.standardize_dtype("int"), expected)
 
@@ -291,7 +308,7 @@ class DtypesTest(test_case.TestCase):
         ("float64", "float64", "float32", "float64"),
     )
     @pytest.mark.skipif(
-        not X64_SUPPORTED or backend.backend() == "tensorflow",
+        not X64_SUPPORTED or config.backend() == "tensorflow",
         reason="Needs `off` and `explicit_x64`.",
     )
     def test_promote_to_float_dtype(self, dtype, off, explicit_x64):
@@ -299,3 +316,52 @@ class DtypesTest(test_case.TestCase):
             self.assertEqual(dtypes.promote_to_float_dtype(dtype), off)
         with x64_mode_scope("explicit_x64"):
             self.assertEqual(dtypes.promote_to_float_dtype(dtype), explicit_x64)
+
+    @parameterized.named_parameters(
+        ("bool", "bool", "int32", "int64"),
+        ("int8", "int8", "int32", "int64"),
+        ("int16", "int16", "int32", "int64"),
+        ("int32", "int32", "int32", "int64"),
+        ("uint8", "uint8", "uint32", "uint64"),
+        ("uint16", "uint16", "uint32", "uint64"),
+        ("uint32", "uint32", "uint32", "uint64"),
+        ("int64", "int64", "int64", "int64"),
+        ("uint64", "uint64", "uint64", "uint64"),
+        ("float32", "float32", "float32", "float32"),
+    )
+    def test_accumulator_dtype(self, dtype, expected, expected_int64):
+        if config.backend() == "torch" and expected == "uint32":
+            # PyTorch accumulates unsigned integers in the signed intx.
+            expected, expected_int64 = "int32", "int64"
+        self.assertEqual(dtypes.accumulator_dtype(dtype), expected)
+        with patch.object(config, "_INTX", "int64"):
+            self.assertEqual(dtypes.accumulator_dtype(dtype), expected_int64)
+
+    @parameterized.named_parameters(
+        ("int8", "int8", "int8"),
+        ("int64", "int64", "int32"),
+        ("uint64", "uint64", "uint32"),
+        ("float64", "float64", "float32"),
+        ("complex128", "complex128", "complex64"),
+    )
+    @pytest.mark.skipif(
+        not X64_SUPPORTED or config.backend() == "tensorflow",
+        reason="Needs `off` and `explicit_x64`.",
+    )
+    def test_canonicalize_dtype(self, dtype, off):
+        with x64_mode_scope("off"):
+            self.assertEqual(dtypes.canonicalize_dtype(dtype), off)
+        with x64_mode_scope("explicit_x64"):
+            self.assertEqual(dtypes.canonicalize_dtype(dtype), dtype)
+
+    @pytest.mark.skipif(
+        not X64_SUPPORTED or config.backend() == "tensorflow",
+        reason="Needs `off`.",
+    )
+    def test_result_type_with_mixed_widths_in_off(self):
+        # As in JAX, a 64-bit input acts as its 32-bit counterpart before the
+        # promotion, so `uint64` with `int32` gives `int32`, not `float32`.
+        with x64_mode_scope("off"):
+            self.assertEqual(result_type("int32", "uint64"), "int32")
+            self.assertEqual(result_type("int8", "uint64"), "int32")
+            self.assertEqual(result_type("int64", "float32"), "float32")
