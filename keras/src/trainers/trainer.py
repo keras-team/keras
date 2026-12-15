@@ -1215,7 +1215,3 @@ class BaseTrainer:
             # Build optimizer
             self.optimizer.build(self.trainable_variables)
         self._post_build()
-
-
-def model_supports_jit(model):
-    return model._model_supports_jit()
