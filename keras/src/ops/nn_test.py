@@ -3177,7 +3177,7 @@ class NNOpsCorrectnessTest(testing.TestCase):
         )
         self.assertAllClose(outputs, expected, atol=1e-5)
 
-    @pytest.mark.skipif(backend.backend() != "jax", reason="JAX only")
+    @pytest.mark.skipif(config.backend() != "jax", reason="JAX only")
     def test_dot_product_attention_value_depth_flash_attention(self):
         rng = np.random.RandomState(0)
         query = rng.uniform(size=(2, 3, 4, 8)).astype("float16")
