@@ -1,4 +1,5 @@
 import warnings
+from unittest import mock
 
 import pytest
 from absl.testing import parameterized
@@ -13,6 +14,11 @@ ENABLE_X64_SUPPORTED = X64_SUPPORTED and config.backend() != "tensorflow"
 
 
 class X64ModeTest(testing.TestCase):
+    def setUp(self):
+        super().setUp()
+        # keras.json may set floatx, which `enable_x64` rejects.
+        self.enterContext(mock.patch.multiple(config, _FLOATX=None, _INTX=None))
+
     def test_default_mode(self):
         is_tf = config.backend() == "tensorflow"
         self.assertEqual(config.x64_mode(), "explicit_x64" if is_tf else "off")

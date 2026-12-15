@@ -174,7 +174,8 @@ def x64_mode_scope(mode):
 
     JAX is the reference for the dtype tests, so when it is installed it is
     put in the matching mode on every backend. Both settings are restored
-    afterwards, and so are `floatx` and `intx`.
+    afterwards. The block uses the mode's default `floatx` and `intx`, and
+    the previous ones are restored too.
 
     Args:
         mode: `"off"`, `"explicit_x64"` or `"enable_x64"`.
@@ -184,6 +185,9 @@ def x64_mode_scope(mode):
     previous_mode = config.x64_mode()
     previous_dtypes = config._FLOATX, config._INTX
     try:
+        # The mode's defaults, whatever keras.json sets. CI's sets floatx,
+        # which `enable_x64` rejects.
+        config._FLOATX = config._INTX = None
         with jax_x64_scope(mode):
             config.set_x64_mode(mode)
             yield
