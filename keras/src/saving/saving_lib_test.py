@@ -17,9 +17,9 @@ import keras
 from keras.src import backend
 from keras.src import ops
 from keras.src import testing
+from keras.src.backend import config
 from keras.src.saving import saving_lib
 from keras.src.utils import file_utils
-from keras.src.utils.module_utils import LazyModule
 
 
 @keras.saving.register_keras_serializable(package="my_custom_package")
@@ -61,6 +61,28 @@ class MyDense(keras.layers.Layer):
         return 2
 
 
+@keras.saving.register_keras_serializable(package="my_custom_package")
+class DenseWithFailingFromConfig(keras.layers.Dense):
+    @classmethod
+    def from_config(cls, config):
+        raise ValueError("DenseWithFailingFromConfig.from_config raises")
+
+
+@keras.saving.register_keras_serializable(package="my_custom_package")
+class AddWeightInInitLayer(keras.layers.Layer):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.w = self.add_weight(
+            shape=(),
+            initializer="ones",
+            trainable=True,
+            name="weight",
+        )
+
+    def call(self, inputs):
+        return inputs + self.w
+
+
 ASSETS_DATA = "These are my assets"
 VARIABLES_DATA = np.random.random((10,))
 
@@ -89,6 +111,31 @@ class LayerWithCustomSaving(MyDense):
 
 
 @keras.saving.register_keras_serializable(package="my_custom_package")
+class LayerWithNestedLayers(keras.layers.Layer):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.dense = keras.layers.Dense(1, name="dense")
+
+    def build(self, input_shape):
+        self.dense.build(input_shape)
+
+    def call(self, inputs):
+        return self.dense(inputs)
+
+
+@keras.saving.register_keras_serializable(package="my_custom_package")
+class ModelWithNestedLayers(keras.Model):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.dense1 = LayerWithNestedLayers(name="dense1")
+        self.dense2 = LayerWithNestedLayers(name="dense2")
+
+    def call(self, inputs):
+        x = self.dense1(inputs)
+        return self.dense2(x)
+
+
+@keras.saving.register_keras_serializable(package="my_custom_package")
 class CustomModelX(keras.Model):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -101,6 +148,50 @@ class CustomModelX(keras.Model):
 
     def one(self):
         return 1
+
+
+@keras.saving.register_keras_serializable(package="my_custom_package")
+class ModelWithSerializedLayer(keras.Model):
+    def __init__(self, layer, **kwargs):
+        super().__init__(**kwargs)
+        self.nested_layer = layer
+
+    def build(self, input_shape):
+        self.nested_layer.build(input_shape)
+
+    def call(self, inputs):
+        return self.nested_layer(inputs)
+
+    def get_config(self):
+        config = super().get_config()
+        config["layer"] = saving_lib.serialize_keras_object(self.nested_layer)
+        return config
+
+    @classmethod
+    def from_config(cls, config):
+        try:
+            config["layer"] = saving_lib.deserialize_keras_object(
+                config["layer"]
+            )
+        except:
+            config["layer"] = DenseWithFailingFromConfig(1, name="dense")
+        return super().from_config(config)
+
+
+@keras.saving.register_keras_serializable(package="my_custom_package")
+class ModelWithKwargsCall(keras.Model):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.dense_a = keras.layers.Dense(1, name="dense_a")
+        self.dense_b = keras.layers.Dense(1, name="dense_b")
+
+    def build(self, a_shape, b_shape):
+        self.dense_a.build(a_shape)
+        self.dense_b.build(b_shape)
+        super().build(a_shape)
+
+    def call(self, a, b):
+        return self.dense_a(a) + self.dense_b(b)
 
 
 @keras.saving.register_keras_serializable(package="my_custom_package")
@@ -133,11 +224,34 @@ class CompileOverridingSequential(keras.Sequential):
 
 
 @keras.saving.register_keras_serializable(package="my_custom_package")
+class CompileOverridingFunctional(keras.Model):
+    def compile(self, *args, **kwargs):
+        super().compile(*args, **kwargs)
+
+
+@keras.saving.register_keras_serializable(package="my_custom_package")
+class CompileAndConfigOverridingModel(keras.Model):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.dense1 = MyDense(1)
+
+    def compile(self, *args, **kwargs):
+        super().compile(*args, **kwargs)
+
+    def compile_from_config(self, config):
+        config = keras.saving.deserialize_keras_object(config)
+        self.compile(**config)
+
+    def call(self, inputs):
+        return self.dense1(inputs)
+
+
+@keras.saving.register_keras_serializable(package="my_custom_package")
 class SubclassFunctional(keras.Model):
     """Subclassed functional identical to `_get_basic_functional_model`."""
 
     def __init__(self, **kwargs):
-        inputs = keras.Input(shape=(4,), batch_size=2)
+        inputs = keras.Input(shape=(4,), batch_size=2, name="input")
         dense = keras.layers.Dense(1, name="first_dense")
         x = dense(inputs)
         outputs = keras.layers.Dense(1, name="second_dense")(x)
@@ -149,13 +263,6 @@ class SubclassFunctional(keras.Model):
     def layer_property(self):
         # Properties for layers in the functional graph should not affect saving
         return self.layer_attr
-
-    def get_config(self):
-        return {}
-
-    @classmethod
-    def from_config(cls, config):
-        return cls(**config)
 
 
 @keras.saving.register_keras_serializable(package="my_custom_package")
@@ -173,6 +280,55 @@ def _get_subclassed_model(compile=True):
             metrics=[keras.metrics.Hinge(), "mse"],
         )
     return subclassed_model
+
+
+def _get_subclassed_model_with_kwargs(compile=True):
+    subclassed_model = ModelWithKwargsCall(name="model_with_kwargs_call")
+    if compile:
+        subclassed_model.compile(
+            optimizer="adam",
+            loss=my_mean_squared_error,
+            metrics=[keras.metrics.Hinge(), "mse"],
+        )
+    return subclassed_model
+
+
+def _get_subclassed_model_with_nested(compile=True):
+    model = ModelWithNestedLayers(name="model_with_nested_layers")
+    if compile:
+        model.compile(
+            optimizer="adam",
+            loss=my_mean_squared_error,
+            metrics=[keras.metrics.Hinge(), "mse"],
+        )
+    return model
+
+
+def _get_subclassed_model_with_serialized_nested(compile=True):
+    model = ModelWithSerializedLayer(
+        keras.layers.Dense(1, name="dense"), name="model_with_serialized"
+    )
+    if compile:
+        model.compile(
+            optimizer="adam",
+            loss=my_mean_squared_error,
+            metrics=[keras.metrics.Hinge(), "mse"],
+        )
+    return model
+
+
+def _get_subclassed_model_with_nested_raising_from_config(compile=True):
+    model = ModelWithSerializedLayer(
+        DenseWithFailingFromConfig(1, name="dense"),
+        name="model_with_serialized_from_config_raises",
+    )
+    if compile:
+        model.compile(
+            optimizer="adam",
+            loss=my_mean_squared_error,
+            metrics=[keras.metrics.Hinge(), "mse"],
+        )
+    return model
 
 
 def _get_custom_sequential_model(compile=True):
@@ -233,6 +389,42 @@ def _get_basic_functional_model(compile=True):
     return functional_model
 
 
+def _get_functional_model_with_add_weight_in_init_layer(compile=True):
+    inputs = keras.Input(shape=(4,), batch_size=2)
+    x = AddWeightInInitLayer(name="add_weight_in_init")(inputs)
+    outputs = keras.layers.Dense(1, name="dense")(x)
+    functional_model = keras.Model(inputs, outputs)
+    if compile:
+        functional_model.compile(
+            optimizer="adam",
+            loss=my_mean_squared_error,
+            metrics=[keras.metrics.Hinge(), "mse"],
+        )
+    return functional_model
+
+
+def _get_nested_functional_model(compile=True):
+    inputs1 = keras.Input(shape=(4,), batch_size=2)
+    outputs1 = keras.layers.Dense(1, name="dense")(inputs1)
+    functional_model_1 = keras.Model(inputs1, outputs1)
+
+    inputs2 = keras.Input(shape=(1,), batch_size=2)
+    outputs2 = keras.layers.Dense(1, name="dense")(inputs2)
+    functional_model_2 = keras.Model(inputs2, outputs2)
+
+    inputs = keras.Input(shape=(4,), batch_size=2)
+    x = functional_model_1(inputs)
+    x = functional_model_2(x)
+    functional_model = keras.Model(inputs, x)
+    if compile:
+        functional_model.compile(
+            optimizer="adam",
+            loss=my_mean_squared_error,
+            metrics=[keras.metrics.Hinge(), "mse"],
+        )
+    return functional_model
+
+
 def _get_subclassed_functional_model(compile=True):
     functional_model = SubclassFunctional()
     if compile:
@@ -261,23 +453,59 @@ class SavingTest(testing.TestCase):
         saving_lib._MEMORY_UPPER_BOUND = self.original_value
 
     def _test_inference_after_instantiation(self, model):
-        x_ref = np.random.random((2, 4))
-        y_ref = model(x_ref)
+        if isinstance(model, ModelWithKwargsCall):
+            args = ()
+            kwargs = {
+                "a": np.random.random((2, 4)),
+                "b": np.random.random((2, 4)),
+            }
+        else:
+            args = (np.random.random((2, 4)),)
+            kwargs = {}
+        y_ref = model(*args, **kwargs)
         temp_filepath = os.path.join(self.get_temp_dir(), "my_model.keras")
         model.save(temp_filepath)
 
         loaded_model = saving_lib.load_model(temp_filepath)
         self.assertFalse(model.compiled)
+
+        self.assertLen(loaded_model.variables, len(model.variables))
         for w_ref, w in zip(model.variables, loaded_model.variables):
+            self.assertEqual(w.name, w_ref.name)
+            self.assertEqual(w.path, w_ref.path)
             self.assertAllClose(w, w_ref)
-        self.assertAllClose(loaded_model(x_ref), y_ref)
+
+        layers = model._flatten_layers(include_self=True)
+        loaded_layers = loaded_model._flatten_layers(include_self=True)
+        self.assertLen(loaded_layers, len(layers))
+        for l, loaded_l in zip(layers, loaded_layers):
+            self.assertIs(loaded_l.__class__, l.__class__)
+            self.assertEqual(loaded_l.name, l.name)
+            self.assertEqual(loaded_l.path, l.path)
+
+        self.assertAllClose(loaded_model(*args, **kwargs), y_ref)
 
     @parameterized.named_parameters(
         ("subclassed", _get_subclassed_model),
+        ("subclassed_with_nested", _get_subclassed_model_with_nested),
+        ("subclassed_with_kwargs", _get_subclassed_model_with_kwargs),
+        (
+            "subclassed_with_serialized",
+            _get_subclassed_model_with_serialized_nested,
+        ),
+        (
+            "subclassed_model_with_nested_raising_from_config",
+            _get_subclassed_model_with_nested_raising_from_config,
+        ),
         ("basic_sequential", _get_basic_sequential_model),
         ("basic_functional", _get_basic_functional_model),
+        (
+            "functional_with_add_weight_in_init_layer",
+            _get_functional_model_with_add_weight_in_init_layer,
+        ),
         ("custom_sequential", _get_custom_sequential_model),
         ("custom_functional", _get_custom_functional_model),
+        ("nested_functional", _get_nested_functional_model),
         ("subclassed_functional", _get_subclassed_functional_model),
     )
     def test_inference_after_instantiation(self, model_fn):
@@ -403,31 +631,72 @@ class SavingTest(testing.TestCase):
 
     def _test_compile_overridden_warnings(self, model_type):
         temp_filepath = os.path.join(self.get_temp_dir(), "my_model.keras")
-        model = (
-            CompileOverridingModel()
-            if model_type == "subclassed"
-            else CompileOverridingSequential(
+        if model_type == "subclassed":
+            model = CompileOverridingModel()
+        elif model_type == "functional":
+            inputs = keras.Input((4,))
+            model = CompileOverridingFunctional(inputs, MyDense(1)(inputs))
+        else:
+            model = CompileOverridingSequential(
                 [keras.layers.Embedding(4, 1), MyDense(1), MyDense(1)]
             )
-        )
         model.compile("sgd", "mse")
         model.save(temp_filepath)
 
-        with mock.patch.object(warnings, "warn") as mock_warn:
-            saving_lib.load_model(temp_filepath)
-        if not mock_warn.call_args_list:
-            raise AssertionError("Did not warn.")
-        self.assertIn(
-            "`compile()` was not called as part of model loading "
-            "because the model's `compile()` method is custom. ",
-            mock_warn.call_args_list[0][0][0],
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            loaded_model = saving_lib.load_model(temp_filepath)
+        self.assertTrue(
+            any(
+                "`compile()` was not called as part of model loading "
+                "because the model's `compile()` method is custom. "
+                in str(w.message)
+                for w in caught
+            )
         )
+        self.assertFalse(loaded_model.compiled)
+
+        if backend.SUPPORTS_GRADIENT:
+            if model_type in ("subclassed", "functional"):
+                x = np.ones((4, 4), dtype="float32")
+                y = np.ones((4, 1), dtype="float32")
+            else:
+                x = np.ones((4, 2), dtype="int32")
+                y = np.ones((4, 2, 1), dtype="float32")
+
+            with self.assertRaisesRegex(
+                ValueError,
+                r"You must call `compile\(\)` before using the model",
+            ):
+                loaded_model.fit(x, y, verbose=0)
+
+            loaded_model.compile("sgd", "mse")
+            self.assertTrue(loaded_model.compiled)
+            loaded_model.fit(x, y, epochs=1, verbose=0)
 
     def test_compile_overridden_warnings_sequential(self):
         self._test_compile_overridden_warnings("sequential")
 
     def test_compile_overridden_warnings_subclassed(self):
         self._test_compile_overridden_warnings("subclassed")
+
+    def test_compile_overridden_warnings_functional(self):
+        self._test_compile_overridden_warnings("functional")
+
+    def test_compile_overridden_with_compile_from_config(self):
+        temp_filepath = os.path.join(self.get_temp_dir(), "my_model.keras")
+        model = CompileAndConfigOverridingModel()
+        model.compile(optimizer="sgd", loss="mse")
+        model.save(temp_filepath)
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            loaded_model = saving_lib.load_model(temp_filepath)
+
+        self.assertFalse(
+            any("`compile()` was not called" in str(w.message) for w in caught)
+        )
+        self.assertTrue(loaded_model.compiled)
 
     def test_metadata(self):
         temp_filepath = Path(
@@ -756,7 +1025,7 @@ class SavingTest(testing.TestCase):
         self.assertIn("model.keras", os.listdir(Path(filepath).parent))
 
     @pytest.mark.skipif(
-        backend.backend() == "jax",
+        config.backend() == "jax",
         reason="JAX backend doesn't support Python's multiprocessing",
     )
     @pytest.mark.skipif(
@@ -798,7 +1067,7 @@ class SavingTest(testing.TestCase):
     def test_weights_sharding(self, model_name, max_shard_size):
         from keras.src.applications import efficientnet
 
-        if backend.image_data_format() == "channels_last":
+        if config.image_data_format() == "channels_last":
             shape = (224, 224, 3)
         else:
             shape = (3, 224, 224)
@@ -1451,24 +1720,17 @@ class SavingBattleTest(testing.TestCase):
             model.save_weights(temp_filepath)
             model.load_weights(temp_filepath)
 
-    def test_remote_path_saving_and_loading_with_epath(self):
-        # A local directory stands in for the remote location, and TensorFlow
-        # is hidden so that etils.epath is used.
+    def test_remote_path_saving_and_loading(self):
         remote_dir = os.path.join(self.get_temp_dir(), "remote")
         os.makedirs(remote_dir)
         filepath = os.path.join(remote_dir, "model.keras")
         model = _get_basic_functional_model()
         x = np.random.random((2, 4))
 
-        with (
-            mock.patch.object(
-                file_utils,
-                "is_remote_path",
-                lambda path: str(path).startswith(remote_dir),
-            ),
-            mock.patch.object(
-                file_utils, "gfile", LazyModule("keras_test_unavailable_module")
-            ),
+        with mock.patch.object(
+            file_utils,
+            "is_remote_path",
+            lambda path: str(path).startswith(remote_dir),
         ):
             saving_lib.save_model(model, filepath)
             new_model = saving_lib.load_model(filepath)

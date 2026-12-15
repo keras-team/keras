@@ -16,6 +16,10 @@ from keras.src import backend
 from keras.src import layers
 from keras.src import ops
 from keras.src import testing
+from keras.src.backend import config
+from keras.src.backend.common import AutocastScope
+from keras.src.backend.common import StatelessScope
+from keras.src.backend.common import standardize_dtype
 from keras.src.backend.common.global_state import clear_session
 from keras.src.backend.torch import distribution_lib
 from keras.src.backend.torch.distributed_test_utils import (
@@ -27,11 +31,15 @@ from keras.src.backend.torch.ops.core import Variable
 from keras.src.backend.torch.ops.core import convert_to_tensor
 from keras.src.backend.torch.ops.core import get_device
 from keras.src.backend.torch.ops.core import slice as torch_slice
+from keras.src.backend.torch.ops.core import to_torch_dtype
+from keras.src.backend.torch.test_utils import capture_cuda_graph
+from keras.src.backend.torch.test_utils import skip_unless_cuda
 from keras.src.distribution.distribution_lib import DataParallel
 from keras.src.distribution.distribution_lib import DeviceMesh
 from keras.src.distribution.distribution_lib import LayoutMap
 from keras.src.distribution.distribution_lib import ModelParallel
 from keras.src.distribution.distribution_lib import set_distribution
+from keras.src.testing.test_utils import named_product
 
 
 def _get_backed_symint(hint=2):
@@ -58,7 +66,7 @@ def _get_backed_symfloat(hint=2):
 
 
 @pytest.mark.skipif(
-    backend.backend() != "torch", reason="Requires torch backend"
+    config.backend() != "torch", reason="Requires torch backend"
 )
 class TorchCoreTest(testing.TestCase):
     def _assert_sym_convert(
@@ -119,6 +127,54 @@ class TorchCoreTest(testing.TestCase):
             _get_backed_symint(5),
             torch.float32,
             dtype="float32",
+        )
+
+    @parameterized.named_parameters(
+        ("convert_to_tensor", lambda x: convert_to_tensor(1.5)),
+        ("convert_to_tensor_int8", lambda x: convert_to_tensor(3, "int8")),
+        ("convert_to_tensor_bool", lambda x: convert_to_tensor(True)),
+        ("cast", lambda x: ops.cast(2.0, "bfloat16")),
+        ("full", lambda x: ops.full((2, 3), 1.5)),
+        ("full_like", lambda x: ops.full_like(x, 7)),
+        ("add", lambda x: ops.add(x, 1.0)),
+        ("clip", lambda x: ops.clip(x, -1, 1)),
+    )
+    def test_python_number_ops_capture_in_cuda_graph(self, fn):
+        # A Python number is filled on the device. A copy from the host
+        # would make the capture fail.
+        skip_unless_cuda(self)
+        x = convert_to_tensor(np.arange(6, dtype="float32").reshape(2, 3))
+        eager, replayed = capture_cuda_graph(lambda: fn(x))
+        self.assertAllEqual(replayed, eager)
+
+    @parameterized.named_parameters(
+        named_product(
+            value=(0, -1, 127, 255, 2**31, 1e-7, -0.0, 1.7, 448.0, 7e4)
+            + (1e39, -1e39, float("inf"), float("nan"), True, False),
+            dtype=("float32", "bfloat16", "float16", "int8", "uint8")
+            + ("int32", "int64", "bool"),
+        )
+    )
+    def test_python_number_converts_as_torch_as_tensor_does(self, value, dtype):
+        # The fill on the device gives the values of `torch.as_tensor`,
+        # which also saturates a float out of the range of the dtype.
+        def as_bytes(t):
+            t = t.cpu().reshape(-1)
+            return t if t.dtype == torch.bool else t.view(torch.uint8)
+
+        torch_dtype = to_torch_dtype(dtype)
+        try:
+            expected = torch.as_tensor(value, dtype=torch_dtype)
+        except (RuntimeError, OverflowError) as e:
+            with self.assertRaises(type(e)):
+                convert_to_tensor(value, dtype)
+            return
+        result = convert_to_tensor(value, dtype)
+        self.assertEqual(result.dtype, torch_dtype)
+        self.assertTrue(torch.equal(as_bytes(result), as_bytes(expected)))
+        filled = ops.full((2,), value, dtype)
+        self.assertTrue(
+            torch.equal(as_bytes(filled), as_bytes(expected).repeat(2))
         )
 
     def _get_other_device(self):
@@ -247,9 +303,120 @@ class TorchCoreTest(testing.TestCase):
         with self.assertRaisesRegex(ValueError, "grad_fn must be provided"):
             y.sum().backward()
 
+    @parameterized.named_parameters(
+        ("float16", "float16"),
+        ("bfloat16", "bfloat16"),
+    )
+    def test_variable_meta_device_respects_autocast(self, ac_dtype):
+        expected_dtype = to_torch_dtype(ac_dtype)
+        v_autocast = Variable(
+            np.ones((4, 4), dtype="float32"), dtype="float32", autocast=True
+        )
+        v_no_autocast = Variable(
+            np.ones((4, 4), dtype="float32"), dtype="float32", autocast=False
+        )
+        v_int = Variable(
+            np.ones((4, 4), dtype="int32"), dtype="int32", trainable=False
+        )
+
+        with AutocastScope(ac_dtype), backend.device_scope("meta"):
+            val = v_autocast.value
+            self.assertEqual(val.device.type, "meta")
+            self.assertEqual(val.dtype, expected_dtype)
+            self.assertEqual(tuple(val.shape), (4, 4))
+
+            val_no_ac = v_no_autocast.value
+            self.assertEqual(val_no_ac.device.type, "meta")
+            self.assertEqual(val_no_ac.dtype, torch.float32)
+
+            val_int = v_int.value
+            self.assertEqual(val_int.device.type, "meta")
+            self.assertEqual(val_int.dtype, torch.int32)
+
+        override = torch.ones((4, 4), dtype=torch.float32)
+        with (
+            StatelessScope(state_mapping=[(v_autocast, override)]),
+            AutocastScope(ac_dtype),
+            backend.device_scope("meta"),
+        ):
+            val_stateless = v_autocast.value
+            self.assertEqual(val_stateless.device.type, "meta")
+            self.assertEqual(val_stateless.dtype, expected_dtype)
+
+        with StatelessScope():
+            v_deferred = Variable(
+                initializer=lambda shape, dtype: torch.ones(
+                    shape, dtype=to_torch_dtype(dtype), device="cpu"
+                ),
+                shape=(4, 4),
+                dtype="float32",
+            )
+            self.assertIsNone(v_deferred._value)
+            with AutocastScope(ac_dtype), backend.device_scope("meta"):
+                val_deferred = v_deferred.value
+                self.assertEqual(val_deferred.device.type, "meta")
+                self.assertEqual(val_deferred.dtype, expected_dtype)
+
 
 @pytest.mark.skipif(
-    backend.backend() != "torch", reason="Requires torch backend"
+    config.backend() != "torch", reason="Requires torch backend"
+)
+@pytest.mark.skipif(
+    not torch.backends.mps.is_available(), reason="MPS device not available"
+)
+class TorchCoreMpsTest(testing.TestCase):
+    def test_convert_to_tensor_downcasts_ndarray_on_mps(self):
+        x = np.ones(3, dtype=np.float64)
+        with backend.device_scope("mps"):
+            out = convert_to_tensor(x)
+        self.assertEqual(standardize_dtype(out.dtype), "float32")
+
+        x = np.ones(3, dtype=np.complex128)
+        with backend.device_scope("mps"):
+            out = convert_to_tensor(x)
+        self.assertEqual(standardize_dtype(out.dtype), "complex64")
+
+    def test_convert_to_tensor_downcasts_sequence_on_mps(self):
+        x = [np.float64(1.0), np.float64(2.0)]
+        with backend.device_scope("mps"):
+            out = convert_to_tensor(x)
+        self.assertEqual(standardize_dtype(out.dtype), "float32")
+
+    def test_convert_to_tensor_downcasts_torch_tensor_on_mps(self):
+        x = torch.ones(3, dtype=torch.float64)
+        with backend.device_scope("mps"):
+            out = convert_to_tensor(x)
+        self.assertEqual(standardize_dtype(out.dtype), "float32")
+
+    def test_convert_to_tensor_meta_tensor_on_mps(self):
+        x = torch.empty(3, dtype=torch.float64, device="meta")
+        with backend.device_scope("mps"):
+            out = convert_to_tensor(x)
+            self.assertEqual(standardize_dtype(out.dtype), "float32")
+            out = convert_to_tensor(x, dtype="float32")
+            self.assertEqual(standardize_dtype(out.dtype), "float32")
+
+    def test_convert_to_tensor_explicit_float64_raises_on_mps(self):
+        x = np.ones(3, dtype=np.float64)
+        with backend.device_scope("mps"):
+            with self.assertRaises((RuntimeError, TypeError)):
+                convert_to_tensor(x, dtype="float64")
+
+    def test_convert_to_tensor_explicit_float32_no_downcast(self):
+        x = np.ones(3, dtype=np.float64)
+        with backend.device_scope("mps"):
+            out = convert_to_tensor(x, dtype="float32")
+        self.assertEqual(standardize_dtype(out.dtype), "float32")
+
+    def test_convert_to_tensor_no_downcast_on_cpu(self):
+        x = np.ones(3, dtype=np.float64)
+        with backend.device_scope("cpu"):
+            out = convert_to_tensor(x)
+        self.assertEqual(standardize_dtype(out.dtype), "float64")
+
+
+@pytest.mark.skipif(
+    config.backend() != "torch", reason="Requires torch backend"
 )
 @pytest.mark.no_pytest_xdist
 class TorchCoreDistributedTest(TorchDistributedTestMixin, testing.TestCase):

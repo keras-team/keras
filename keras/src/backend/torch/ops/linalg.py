@@ -2,7 +2,6 @@ import torch
 
 from keras.src.backend import config
 from keras.src.backend.common import dtypes
-from keras.src.backend.common import standardize_dtype
 from keras.src.backend.torch.ops.core import cast
 from keras.src.backend.torch.ops.core import convert_to_tensor
 
@@ -39,11 +38,7 @@ def lu_factor(x):
 
 def norm(x, ord=None, axis=None, keepdims=False):
     x = convert_to_tensor(x)
-    if standardize_dtype(x.dtype) == "int64":
-        dtype = config.floatx()
-    else:
-        dtype = dtypes.result_type(x.dtype, float)
-    x = cast(x, dtype)
+    x = cast(x, dtypes.promote_to_float_dtype(x.dtype))
     return torch.linalg.norm(x, ord=ord, dim=axis, keepdim=keepdims)
 
 
@@ -84,20 +79,20 @@ def lstsq(a, b, rcond=None):
     # large errors on near-rank-deficient inputs. Pin the SVD-based
     # `gelsd` driver when an explicit `rcond` is supplied so the result
     # matches numpy's `linalg.lstsq` semantics. CUDA only supports the
-    # `gels` driver, which has no rcond cutoff, so fall back to SVD via
-    # `pinv` to match numpy semantics there.
+    # `gels` driver, which assumes a full-rank input and returns NaN/inf
+    # otherwise, so always fall back to SVD via `pinv` there.
+    if a.device.type == "cuda":
+        return torch.linalg.pinv(a, rtol=rcond) @ b
     if rcond is not None:
-        if a.device.type == "cuda":
-            return torch.linalg.pinv(a, rtol=rcond) @ b
         return torch.linalg.lstsq(a, b, rcond=rcond, driver="gelsd")[0]
-    return torch.linalg.lstsq(a, b, rcond=rcond)[0]
+    return torch.linalg.lstsq(a, b)[0]
 
 
 def matrix_rank(x, tol=None):
     x = convert_to_tensor(x)
     # `torch.linalg.matrix_rank` uses `atol` for the absolute threshold
     # that numpy's `tol` also represents.
-    return torch.linalg.matrix_rank(x, atol=tol).to(torch.int32)
+    return cast(torch.linalg.matrix_rank(x, atol=tol), config.intx())
 
 
 def matrix_power(a, n):

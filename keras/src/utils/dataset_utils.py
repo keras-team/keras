@@ -9,6 +9,7 @@ import numpy as np
 from keras.src import backend
 from keras.src import tree
 from keras.src.api_export import keras_export
+from keras.src.backend import config
 from keras.src.utils import file_utils
 from keras.src.utils import io_utils
 from keras.src.utils.module_utils import grain
@@ -258,7 +259,7 @@ def _split_dataset_torch(
 def _infer_preferred_backend(dataset):
     """Infer the backend from the dataset type."""
     if isinstance(dataset, (list, tuple, np.ndarray)):
-        return backend.backend()
+        return config.backend()
     if is_tf_dataset(dataset):
         return "tensorflow"
     elif is_torch_dataset(dataset):
@@ -729,19 +730,10 @@ def index_directory(
         - class_names: names of the classes corresponding to these labels, in
         order.
     """
-    if file_utils.is_remote_path(directory):
-        from keras.src.utils.module_utils import tensorflow as tf
-
-        os_module = tf.io.gfile
-        path_module = tf.io.gfile
-    else:
-        os_module = os
-        path_module = os.path
-
     if labels == "inferred":
         subdirs = []
-        for subdir in sorted(os_module.listdir(directory)):
-            if path_module.isdir(path_module.join(directory, subdir)):
+        for subdir in sorted(file_utils.listdir(directory)):
+            if file_utils.isdir(file_utils.join(directory, subdir)):
                 if not subdir.startswith("."):
                     if subdir.endswith("/"):
                         subdir = subdir[:-1]
@@ -779,7 +771,7 @@ def index_directory(
     results = []
     filenames = []
 
-    for dirpath in (path_module.join(directory, subdir) for subdir in subdirs):
+    for dirpath in (file_utils.join(directory, subdir) for subdir in subdirs):
         results.append(
             pool.apply_async(
                 index_subdirectory,
@@ -821,7 +813,7 @@ def index_directory(
             )
     pool.close()
     pool.join()
-    file_paths = [path_module.join(directory, fname) for fname in filenames]
+    file_paths = [file_utils.join(directory, fname) for fname in filenames]
 
     if shuffle:
         # Shuffle globally to erase macro-structure
@@ -836,17 +828,7 @@ def index_directory(
 
 
 def iter_valid_files(directory, follow_links, formats):
-    if file_utils.is_remote_path(directory):
-        from keras.src.utils.module_utils import tensorflow as tf
-
-        io_module = tf.io.gfile
-    else:
-        io_module = os
-
-    if not follow_links:
-        walk = io_module.walk(directory)
-    else:
-        walk = os.walk(directory, followlinks=follow_links)
+    walk = file_utils.walk(directory, followlinks=follow_links)
     for root, _, files in sorted(walk, key=lambda x: x[0]):
         for fname in sorted(files):
             if fname.lower().endswith(formats):
@@ -868,21 +850,14 @@ def index_subdirectory(directory, class_indices, follow_links, formats):
             paths, and `labels` is a list of integer labels corresponding
             to these files.
     """
-    if file_utils.is_remote_path(directory):
-        from keras.src.utils.module_utils import tensorflow as tf
-
-        path_module = tf.io.gfile
-    else:
-        path_module = os.path
-
     dirname = os.path.basename(directory)
     valid_files = iter_valid_files(directory, follow_links, formats)
     labels = []
     filenames = []
     for root, fname in valid_files:
         labels.append(class_indices[dirname])
-        absolute_path = path_module.join(root, fname)
-        relative_path = path_module.join(
+        absolute_path = file_utils.join(root, fname)
+        relative_path = file_utils.join(
             dirname, os.path.relpath(absolute_path, directory)
         )
         filenames.append(relative_path)
@@ -974,7 +949,6 @@ def labels_to_dataset_grain(labels, label_mode, num_classes):
     Returns:
         A `grain.MapDataset` instance.
     """
-    from keras.src import backend
     from keras.src import ops
 
     if label_mode not in ("binary", "categorical", "int"):
