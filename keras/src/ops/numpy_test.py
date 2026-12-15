@@ -7957,6 +7957,11 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(out[0], 0)
         self.assertAllClose(out[0], 0)
 
+        x = np.array([[1.0, 2.0], [3.0, 4.0]])
+        out = knp.slogdet(x)
+        self.assertAllClose(out[0], -1.0)
+        self.assertAllClose(out[1], np.log(2.0))
+
         x = KerasTensor((3, 3))
         out = knp.slogdet(x)
         self.assertEqual(out[0].shape, ())
