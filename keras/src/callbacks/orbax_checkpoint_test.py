@@ -788,3 +788,29 @@ class OrbaxCheckpointTest(testing.TestCase, parameterized.TestCase):
         callback.checkpointer = FailingCheckpointer(callback.checkpointer)
         with self.assertWarnsRegex(UserWarning, "Failed to finalize"):
             callback.on_train_end()
+
+    @pytest.mark.requires_trainable_backend
+    def test_save_best_only_with_int_save_freq(self):
+        for initial_value_threshold in (None, 100.0):
+            checkpoint_dir = os.path.join(
+                self.get_temp_dir(),
+                f"test_save_best_int_freq_{initial_value_threshold}",
+            )
+            model = models.Sequential(
+                [layers.Input((4,)), layers.Dense(3, name="dense")]
+            )
+            model.compile(optimizer="sgd", loss="mse")
+            x = np.ones((8, 4), dtype="float32")
+            y = np.zeros((8, 3), dtype="float32")
+
+            callback = OrbaxCheckpoint(
+                directory=checkpoint_dir,
+                monitor="loss",
+                save_best_only=True,
+                save_freq=2,
+                initial_value_threshold=initial_value_threshold,
+            )
+            model.fit(
+                x, y, batch_size=2, epochs=1, verbose=0, callbacks=[callback]
+            )
+            self.assertIsNotNone(callback.monitor_op)

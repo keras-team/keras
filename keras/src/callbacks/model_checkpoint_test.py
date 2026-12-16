@@ -1,6 +1,7 @@
 import os
 import warnings
 
+import numpy as np
 import pytest
 
 from keras.src import callbacks
@@ -581,3 +582,28 @@ class ModelCheckpointTest(testing.TestCase):
         self.assertEqual(len(ref_weights), len(new_weights))
         for ref_w, w in zip(ref_weights, new_weights):
             self.assertAllClose(w, ref_w)
+
+    @pytest.mark.requires_trainable_backend
+    def test_model_checkpoint_save_best_only_with_int_save_freq(self):
+        for initial_value_threshold in (None, 100.0):
+            model = models.Sequential(
+                [layers.Input(shape=(2,)), layers.Dense(1)]
+            )
+            model.compile(optimizer="sgd", loss="mse")
+            x = np.ones((8, 2), dtype="float32")
+            y = np.zeros((8, 1), dtype="float32")
+            filepath = os.path.join(
+                self.get_temp_dir(),
+                f"ckpt_{initial_value_threshold}.weights.h5",
+            )
+            cb = callbacks.ModelCheckpoint(
+                filepath=filepath,
+                monitor="loss",
+                save_best_only=True,
+                save_weights_only=True,
+                save_freq=2,
+                initial_value_threshold=initial_value_threshold,
+            )
+            model.fit(x, y, batch_size=2, epochs=1, callbacks=[cb], verbose=0)
+            self.assertIsNotNone(cb.monitor_op)
+            self.assertTrue(os.path.exists(filepath))
