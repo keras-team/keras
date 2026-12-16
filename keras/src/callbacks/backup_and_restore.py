@@ -111,15 +111,6 @@ class BackupAndRestore(Callback):
             backup_dir, "latest.tmp.weights.h5"
         )
         self._tmp_training_metadata_path = f"{self._training_metadata_path}.tmp"
-        # Each backup file is written to a temporary path in `backup_dir` and
-        # then renamed into place, so an interruption during a save never
-        # leaves a partially written file at the final path.
-        self._tmp_weights_path = file_utils.join(
-            backup_dir, "latest.tmp.weights.h5"
-        )
-        self._tmp_training_metadata_path = (
-            f"{self._training_metadata_path}.tmp"
-        )
         if save_freq != "epoch" and not isinstance(save_freq, int):
             raise ValueError(
                 "Invalid value for argument `save_freq`. "
