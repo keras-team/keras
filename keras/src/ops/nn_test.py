@@ -23,6 +23,7 @@ from keras.src.backend.common import KerasTensor
 from keras.src.backend.common import dtypes
 from keras.src.backend.common import result_type
 from keras.src.backend.common import standardize_dtype
+from keras.src.backend.common.backend_utils import probability_floor
 from keras.src.backend.torch.distributed_test_utils import (
     TorchDistributedTestMixin,
 )
@@ -2744,7 +2745,9 @@ class NNOpsCorrectnessTest(testing.TestCase):
         if from_logits:
             expected = [np.log(2.0 + np.e)]
         else:
-            expected = [-np.log(config.epsilon())]
+            # The zero probability of the target class is clipped at the
+            # probability floor of the float dtype `output` is cast to.
+            expected = [-np.log(probability_floor(expected_dtype))]
 
         for fn, op, t in (
             (knn.categorical_crossentropy, knn.CategoricalCrossentropy, target),
