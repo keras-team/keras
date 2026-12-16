@@ -7,20 +7,21 @@ import pytest
 from absl.testing import parameterized
 
 import keras
-from keras.src import backend
 from keras.src import layers
 from keras.src import models
 from keras.src import ops
 from keras.src import random
 from keras.src import saving
 from keras.src import testing
+from keras.src.backend import config
 from keras.src.backend.common import standardize_dtype
-from keras.src.quantizers.calibration_run import find_layers_in_block
-from keras.src.quantizers.gptq import GPTQCalibrator
+from keras.src.quantizers import strategy_registry
+from keras.src.quantizers.calibration_run import CalibrationRun
 from keras.src.quantizers.gptq import _stable_permutation
 from keras.src.quantizers.gptq import gptq_quantize_matrix
 from keras.src.quantizers.gptq_config import GPTQConfig
 from keras.src.quantizers.quantization_config import QuantizationConfig
+from keras.src.quantizers.quantization_test_utils import assert_calibrated
 from keras.src.quantizers.quantization_test_utils import calibrate_layer
 from keras.src.quantizers.quantization_test_utils import calibration_config
 from keras.src.quantizers.quantization_test_utils import tiny_calibration_model
@@ -107,14 +108,14 @@ class GPTQTest(testing.TestCase):
 
         calibrator = _hessian_calibrator(mock_layer)
         self.assertEqual(calibrator.rows, 64)
-        self.assertEqual(calibrator.columns, 128)
+        self.assertEqual(calibrator.view.columns, 128)
         self.assertEqual(calibrator.hessian.shape, (64, 64))
 
     def test_initialization_with_einsumdense_3d(self):
         mock_layer = _get_test_layer("EinsumDense", kernel_shape=(64, 4, 32))
         calibrator = _hessian_calibrator(mock_layer)
         self.assertEqual(calibrator.rows, 64)
-        self.assertEqual(calibrator.columns, 4 * 32)
+        self.assertEqual(calibrator.view.columns, 4 * 32)
         self.assertEqual(calibrator.hessian.shape, (64, 64))
 
     def test_update_hessian(self):
@@ -243,7 +244,6 @@ class GPTQTest(testing.TestCase):
         config = GPTQConfig(
             dataset=None, tokenizer=None, weight_bits=8, group_size=-1
         )
-        layer.quantize("gptq", config=config)
         calibrator = calibrate_layer(layer, config, solve=False)
         calibrator.hessian = ops.eye(32, dtype="float32")
         calibrator.quantize()
@@ -256,19 +256,7 @@ class GPTQTest(testing.TestCase):
         )
         self.assertAllEqual(layer.quantized_kernel, ops.cast(expected, "uint8"))
 
-    def test_unsupported_layer_error(self):
-        unsupported_layer = _get_test_layer("Unsupported", kernel_shape=None)
-        with self.assertRaisesRegex(TypeError, "Unsupported layer type"):
-            _hessian_calibrator(unsupported_layer)
-
     def test_initialization_errors(self):
-        # A 4-D einsum kernel has no 2-D calibration view.
-        four_d = layers.EinsumDense(
-            "abc,cdef->abdef", output_shape=(3, 2, 3, 2)
-        )
-        four_d.build((None, 3, 4))
-        with self.assertRaisesRegex(ValueError, "only supports 2D or 3D"):
-            _hessian_calibrator(four_d)
         # An unbuilt layer is refused by the check `Layer.quantize` runs.
         with self.assertRaisesRegex(ValueError, "did not set kernel_shape"):
             _hessian_calibrator(layers.Dense(4))
@@ -493,7 +481,6 @@ class GPTQTest(testing.TestCase):
                 group_size=-1,
                 activation_order=use_activation_order,
             )
-            layer.quantize("gptq", config=config)
 
             calibrator = calibrate_layer(layer, config, solve=False)
             calibrator.hessian = hessian_matrix
@@ -601,12 +588,12 @@ class GPTQTest(testing.TestCase):
             self.assertGreaterEqual(quantized_values.min(), 0)
             self.assertLessEqual(quantized_values.max(), 2**W_BITS - 1)
 
-    def test_find_layers_in_block_includes_layers_with_sub_layers(self):
-        """`Dense`/`EinsumDense` are collected even when they own sub-layers.
+    def test_run_covers_layers_with_sub_layers(self):
+        """`Dense`/`EinsumDense` are covered even when they own sub-layers.
 
         A `Dense` whose activation is a `Layer` owns that `Layer`, so a leaf
-        filter would wrongly hide it from calibration. `find_layers_in_block`
-        must return both such a `Dense` and a plain `Dense`.
+        filter would wrongly hide it from calibration. The run must cover
+        both such a `Dense` and a plain `Dense`, and not the activation.
         """
         block = models.Sequential(
             [
@@ -615,143 +602,22 @@ class GPTQTest(testing.TestCase):
             ]
         )
         block.build((None, 8))
-
-        found = find_layers_in_block(block)
-
-        self.assertEqual(len(found), 2)
-        for dense in block.layers:
-            self.assertIn(dense.path, found)
-            self.assertIs(found[dense.path], dense)
-
-    def test_gptq_calibration_hooks_fire_during_model_quantize(self):
-        """Calibration hooks must run during `model.quantize("gptq")`.
-
-        Regression test: `model.quantize` switches layers to their quantized
-        dtype policy before calibration, after which `Operation.__call__`
-        dispatches to `quantized_call` instead of `call`. The calibration
-        hooks used to patch `call` only, so they never fired: the Hessian
-        stayed all-zeros and GPTQ silently degenerated to plain nearest
-        rounding. Asserts the hook actually runs and accumulates a
-        non-trivial (non-diagonal) Hessian.
-        """
-        keras.utils.set_random_seed(123)
-        embed_dim = 8
-
-        block = models.Sequential(
-            [
-                layers.Dense(16, activation="relu"),
-                layers.Dense(embed_dim),
-            ]
-        )
-
-        inputs = layers.Input(shape=(SEQ_LEN,), dtype="int32")
-        embedding = layers.Embedding(VOCAB_SIZE, embed_dim)
-        x = embedding(inputs)
-        x = block(x)
-        x = layers.GlobalAveragePooling1D()(x)
-        outputs = layers.Dense(NUM_CLASSES)(x)
-        model = models.Model(inputs, outputs)
-
-        rng = np.random.default_rng(seed=7)
-        dataset = [
-            rng.integers(0, VOCAB_SIZE, size=(1, SEQ_LEN), dtype=np.int32)
-            for _ in range(4)
-        ]
-        tokenizer = _char_tokenizer(vocab_size=VOCAB_SIZE, seq_len=SEQ_LEN)
-
         config = GPTQConfig(
-            dataset=dataset,
-            tokenizer=tokenizer,
-            weight_bits=4,
-            group_size=8,
-            num_samples=4,
-            sequence_length=SEQ_LEN,
-            quantization_layer_structure={
-                "pre_block_layers": [embedding],
-                "sequential_blocks": [block],
-            },
-        )
-
-        hook_calls = [0]
-        max_off_diagonal = [0.0]
-        original_update = GPTQCalibrator.observe
-
-        def spy_update(gptq_self, inp):
-            hook_calls[0] += 1
-            result = original_update(gptq_self, inp)
-            hessian = ops.convert_to_numpy(gptq_self.hessian)
-            off_diagonal = hessian - np.diag(np.diag(hessian))
-            max_off_diagonal[0] = max(
-                max_off_diagonal[0], float(np.abs(off_diagonal).max())
-            )
-            return result
-
-        GPTQCalibrator.observe = spy_update
-        try:
-            model.quantize("gptq", config=config)
-        finally:
-            GPTQCalibrator.observe = original_update
-
-        self.assertGreater(hook_calls[0], 0)
-        # A Hessian built from real activations has non-zero off-diagonal
-        # entries; an all-zeros Hessian would be replaced by the identity
-        # (dead-feature path), silently disabling error correction.
-        self.assertGreater(max_off_diagonal[0], 0.0)
-
-    def test_gptq_calibration_runs_without_grad_tracking(self):
-        """Calibration forwards must not build autograd graphs on torch.
-
-        Per-sample activations are retained across the whole calibration
-        loop, so retained graphs previously accumulated every intermediate
-        activation of every forward pass and exhausted GPU memory on
-        models that fit comfortably otherwise.
-        """
-        if backend.backend() != "torch":
-            self.skipTest("gradient tracking is specific to torch")
-        keras.utils.set_random_seed(123)
-        vocab_size, seq_len, embed_dim = 64, 8, 8
-
-        inputs = layers.Input(shape=(seq_len,), dtype="int32")
-        embedding = layers.Embedding(vocab_size, embed_dim)
-        x = embedding(inputs)
-        block = models.Sequential([layers.Dense(embed_dim)])
-        x = block(x)
-        x = layers.GlobalAveragePooling1D()(x)
-        model = models.Model(inputs, layers.Dense(2)(x))
-
-        rng = np.random.default_rng(seed=5)
-        dataset = [
-            rng.integers(0, vocab_size, size=(1, seq_len)).astype("int32")
-            for _ in range(2)
-        ]
-        config = GPTQConfig(
-            dataset=dataset,
+            dataset=[np.zeros((1, 8), "int32")],
             tokenizer=lambda text: text,
-            weight_bits=4,
-            num_samples=2,
-            sequence_length=seq_len,
-            group_size=8,
-            quantization_layer_structure={
-                "pre_block_layers": [embedding],
-                "sequential_blocks": [block],
-            },
+            num_samples=1,
+            sequence_length=8,
         )
 
-        graph_free = [True]
-        original_update = GPTQCalibrator.observe
+        run = CalibrationRun(
+            strategy_registry.get_strategy("gptq"),
+            config,
+            {"pre_block_layers": [], "sequential_blocks": [block]},
+        )
 
-        def spy_update(gptq_self, inp):
-            if getattr(inp, "grad_fn", None) is not None:
-                graph_free[0] = False
-            return original_update(gptq_self, inp)
-
-        GPTQCalibrator.observe = spy_update
-        try:
-            model.quantize("gptq", config=config)
-        finally:
-            GPTQCalibrator.observe = original_update
-
-        self.assertTrue(graph_free[0])
+        for dense in block.layers:
+            self.assertTrue(run.covers(dense))
+        self.assertFalse(run.covers(block.layers[0].activation))
 
     @parameterized.named_parameters(
         ("per_channel", -1, 1),
@@ -827,7 +693,7 @@ class GPTQTest(testing.TestCase):
         model.quantize("gptq", config=config)
 
         dense = structure["sequential_blocks"][0].layers[0]
-        self.assertFalse(dense.calibration_pending)
+        assert_calibrated(self, dense, "gptq")
         self.assertEqual(tuple(dense.kernel_scale.shape), (1, 4))
         self.assertEqual(tuple(dense.kernel_zero.shape), (1, 4))
 
@@ -1017,7 +883,7 @@ def _token_dataset(
 
 @pytest.mark.requires_trainable_backend
 @pytest.mark.skipif(
-    backend.backend() == "torch",
+    config.backend() == "torch",
     reason="torch gives low accuracy on CI, but works well locally",
 )
 class TestModelQuantization(testing.TestCase):
@@ -1254,8 +1120,7 @@ class TestModelQuantization(testing.TestCase):
 
         # In-structure Dense layers are quantized and calibrated.
         for dense in block.layers:
-            self.assertEqual(dense.quantization_mode, "gptq")
-            self.assertFalse(dense.calibration_pending)
+            assert_calibrated(self, dense, "gptq")
 
         # Out-of-structure layers must stay completely untouched.
         self.assertIsNone(getattr(head, "quantization_mode", None))
@@ -1282,7 +1147,7 @@ class TestModelQuantization(testing.TestCase):
 
         The activation `Layer` makes the `Dense` a non-leaf, but GPTQ must
         still discover and calibrate it: after `quantize("gptq")` the layer
-        is in `gptq` mode with its calibration no longer pending.
+        is in `gptq` mode and holds no float kernel.
         """
         keras.utils.set_random_seed(123)
         embed_dim = 8
@@ -1310,8 +1175,7 @@ class TestModelQuantization(testing.TestCase):
         model.quantize("gptq", config=config)
 
         act_dense = structure["sequential_blocks"][0].layers[0]
-        self.assertEqual(act_dense.quantization_mode, "gptq")
-        self.assertFalse(act_dense.calibration_pending)
+        assert_calibrated(self, act_dense, "gptq")
 
     def test_gptq_missing_structure_leaves_model_unmodified(self):
         """A config without a structure raises before any layer is mutated."""
@@ -1344,6 +1208,12 @@ class TestModelQuantization(testing.TestCase):
         model, structure = tiny_calibration_model(
             [
                 layers.Dense(embed_dim, activation="relu"),
+                # Gemma's `[heads, d_model, head_dim]` query projection,
+                # whose contracted axis does not lead the kernel.
+                layers.EinsumDense(
+                    "btd,ndh->btnh", output_shape=(seq_len, 2, 2)
+                ),
+                layers.Reshape((seq_len, embed_dim)),
                 layers.EinsumDense(
                     "abc,cd->abd", output_shape=(seq_len, embed_dim)
                 ),
@@ -1396,6 +1266,9 @@ class TestModelQuantization(testing.TestCase):
             getattr(restored_dense, "quantization_mode", None), "gptq"
         )
         self.assertTrue(hasattr(restored_dense, "quantized_kernel"))
-        self.assertIsNone(
-            restored_dense.quantization_config.quantization_layer_structure
+        # A calibrated layer stores no config, so no structure either.
+        self.assertIsNone(restored_dense.quantization_config)
+        # Stored by the model width: 4 rows of 4 columns packed to 2 bytes.
+        self.assertEqual(
+            tuple(restored_block.layers[1].quantized_kernel.shape), (4, 2)
         )

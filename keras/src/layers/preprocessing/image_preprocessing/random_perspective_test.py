@@ -1,10 +1,10 @@
 import numpy as np
 from absl.testing import parameterized
-from tensorflow import data as tf_data
 
-from keras.src import backend
 from keras.src import layers
 from keras.src import testing
+from keras.src.backend import config
+from keras.src.utils.module_utils import tensorflow as tf
 
 
 class RandomPerspectiveTest(testing.TestCase):
@@ -42,7 +42,7 @@ class RandomPerspectiveTest(testing.TestCase):
         self.assertAllClose(inputs, output)
 
     def test_random_perspective_basic(self):
-        data_format = backend.config.image_data_format()
+        data_format = config.image_data_format()
         if data_format == "channels_last":
             inputs = np.ones((4, 4, 1))
             expected_output = np.asarray(
@@ -82,14 +82,14 @@ class RandomPerspectiveTest(testing.TestCase):
         self.assertAllClose(output, expected_output, atol=1e-4, rtol=1e-4)
 
     def test_tf_data_compatibility(self):
-        data_format = backend.config.image_data_format()
+        data_format = config.image_data_format()
         if data_format == "channels_last":
             input_data = np.random.random((2, 8, 8, 3))
         else:
             input_data = np.random.random((2, 3, 8, 8))
         layer = layers.RandomPerspective(data_format=data_format)
 
-        ds = tf_data.Dataset.from_tensor_slices(input_data).batch(2).map(layer)
+        ds = tf.data.Dataset.from_tensor_slices(input_data).batch(2).map(layer)
         for output in ds.take(1):
             output.numpy()
 
@@ -132,7 +132,7 @@ class RandomPerspectiveTest(testing.TestCase):
     def test_random_perspective_bounding_boxes(
         self, end_points, expected_boxes
     ):
-        data_format = backend.config.image_data_format()
+        data_format = config.image_data_format()
         if data_format == "channels_last":
             image_shape = (10, 8, 3)
         else:
@@ -218,8 +218,8 @@ class RandomPerspectiveTest(testing.TestCase):
     def test_random_flip_tf_data_bounding_boxes(
         self, end_points, expected_boxes
     ):
-        data_format = backend.config.image_data_format()
-        if backend.config.image_data_format() == "channels_last":
+        data_format = config.image_data_format()
+        if data_format == "channels_last":
             image_shape = (1, 10, 8, 3)
         else:
             image_shape = (1, 3, 10, 8)
@@ -240,7 +240,7 @@ class RandomPerspectiveTest(testing.TestCase):
 
         input_data = {"images": input_image, "bounding_boxes": bounding_boxes}
 
-        ds = tf_data.Dataset.from_tensor_slices(input_data)
+        ds = tf.data.Dataset.from_tensor_slices(input_data)
         layer = layers.RandomPerspective(
             data_format=data_format,
             seed=42,

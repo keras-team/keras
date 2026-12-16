@@ -4,8 +4,8 @@ import os
 
 import numpy as np
 
-from keras.src import backend
 from keras.src.api_export import keras_export
+from keras.src.backend import config
 from keras.src.datasets.cifar import load_batch
 from keras.src.utils.file_utils import get_file
 
@@ -59,7 +59,10 @@ def load_data(label_mode="fine"):
         )
 
     dirname = "cifar-100-python-target"
-    origin = "https://www.cs.toronto.edu/~kriz/cifar-100-python.tar.gz"
+    origin = (
+        "https://storage.googleapis.com/tensorflow/tf-keras-datasets/"
+        "cifar-100-python.tar.gz"
+    )
     path = get_file(
         fname=dirname,
         origin=origin,
@@ -79,7 +82,7 @@ def load_data(label_mode="fine"):
     y_train = np.reshape(y_train, (len(y_train), 1))
     y_test = np.reshape(y_test, (len(y_test), 1))
 
-    if backend.image_data_format() == "channels_last":
+    if config.image_data_format() == "channels_last":
         x_train = x_train.transpose(0, 2, 3, 1)
         x_test = x_test.transpose(0, 2, 3, 1)
 
