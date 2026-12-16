@@ -4,8 +4,9 @@ import pathlib
 import numpy as np
 
 from keras.src.api_export import keras_export
-from keras.src.backend.config import standardize_data_format
+from keras.src.backend import config
 from keras.src.utils import dataset_utils
+from keras.src.utils import file_utils
 from keras.src.utils import image_utils
 from keras.src.utils.grain_utils import make_batch
 from keras.src.utils.module_utils import grain
@@ -186,6 +187,8 @@ def image_dataset_from_directory(
     - if `color_mode` is `"rgba"`,
         there are 4 channels in the image tensors.
     """
+
+    from keras.src.backend.common import standardize_data_format
 
     if labels not in ("inferred", None):
         if not isinstance(labels, (list, tuple)):
@@ -635,7 +638,9 @@ def _load_image_grain(
     elif isinstance(path, (pathlib.Path, bytes, str)):
         if isinstance(path, pathlib.Path):
             path = str(path.resolve())
-        img = pil_image.open(path)
+        with file_utils.File(path, "rb") as f:
+            img = pil_image.open(f)
+            img.load()
     else:
         raise TypeError(
             f"path should be path-like or io.BytesIO, not {type(path)}"
@@ -673,7 +678,7 @@ def _load_image_grain(
             pad_to_aspect_ratio=pad_to_aspect_ratio,
             data_format=data_format,
         )
-        if backend.backend() == "tensorflow":
+        if config.backend() == "tensorflow":
             if data_format == "channels_last":
                 img.set_shape((image_size[0], image_size[1], num_channels))
             else:

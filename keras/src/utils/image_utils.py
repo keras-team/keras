@@ -8,6 +8,7 @@ import numpy as np
 
 from keras.src import backend
 from keras.src.api_export import keras_export
+from keras.src.backend import config
 
 try:
     from PIL import Image as pil_image
@@ -53,21 +54,23 @@ def array_to_img(x, data_format=None, scale=True, dtype=None):
         x: Input data, in any form that can be converted to a NumPy array.
         data_format: Image data format, can be either `"channels_first"` or
             `"channels_last"`. Defaults to `None`, in which case the global
-            setting `keras.backend.image_data_format()` is used (unless you
+            setting `keras.config.image_data_format()` is used (unless you
             changed it, it defaults to `"channels_last"`).
         scale: Whether to rescale the image such that minimum and maximum values
             are 0 and 255 respectively. Defaults to `True`.
         dtype: Dtype to use. `None` means the global setting
-            `keras.backend.floatx()` is used (unless you changed it, it
+            `keras.config.floatx()` is used (unless you changed it, it
             defaults to `"float32"`). Defaults to `None`.
 
     Returns:
         A PIL Image instance.
     """
 
-    data_format = backend.standardize_data_format(data_format)
+    from keras.src.backend.common import standardize_data_format
+
+    data_format = standardize_data_format(data_format)
     if dtype is None:
-        dtype = backend.floatx()
+        dtype = config.floatx()
     if pil_image is None:
         raise ImportError(
             "Could not import PIL.Image. "
@@ -129,19 +132,21 @@ def img_to_array(img, data_format=None, dtype=None):
         img: Input PIL Image instance.
         data_format: Image data format, can be either `"channels_first"` or
             `"channels_last"`. Defaults to `None`, in which case the global
-            setting `keras.backend.image_data_format()` is used (unless you
+            setting `keras.config.image_data_format()` is used (unless you
             changed it, it defaults to `"channels_last"`).
         dtype: Dtype to use. `None` means the global setting
-            `keras.backend.floatx()` is used (unless you changed it, it
+            `keras.config.floatx()` is used (unless you changed it, it
             defaults to `"float32"`).
 
     Returns:
         A 3D NumPy array.
     """
 
-    data_format = backend.standardize_data_format(data_format)
+    from keras.src.backend.common import standardize_data_format
+
+    data_format = standardize_data_format(data_format)
     if dtype is None:
-        dtype = backend.floatx()
+        dtype = config.floatx()
     # NumPy array x has format (height, width, channel)
     # or (channel, height, width)
     # but original PIL image has format (width, height, channel)
@@ -174,7 +179,10 @@ def save_img(path, x, data_format=None, file_format=None, scale=True, **kwargs):
         scale: Whether to rescale image values to be within `[0, 255]`.
         **kwargs: Additional keyword arguments passed to `PIL.Image.save()`.
     """
-    data_format = backend.standardize_data_format(data_format)
+
+    from keras.src.backend.common import standardize_data_format
+
+    data_format = standardize_data_format(data_format)
 
     # Infer format from path if not explicitly provided
     if file_format is None and isinstance(path, (str, pathlib.Path)):
@@ -392,8 +400,9 @@ def smart_resize(
             f"Expected `size` to be a tuple of 2 integers, but got: {size}."
         )
     img = backend_module.ops.convert_to_tensor(x)
-    if len(img.shape) is not None:
-        if len(img.shape) < 3 or len(img.shape) > 4:
+    img_rank = backend_module.ops.numpy.ndim(img)
+    if img_rank is not None:
+        if img_rank < 3 or img_rank > 4:
             raise ValueError(
                 "Expected an image array with shape `(height, width, "
                 "channels)`, or `(batch_size, height, width, channels)`, but "
@@ -444,7 +453,7 @@ def smart_resize(
         )
 
     if data_format == "channels_last":
-        if len(img.shape) == 4:
+        if img_rank == 4:
             img = img[
                 :,
                 crop_box_hstart : crop_box_hstart + crop_height,
@@ -458,7 +467,7 @@ def smart_resize(
                 :,
             ]
     else:
-        if len(img.shape) == 4:
+        if img_rank == 4:
             img = img[
                 :,
                 :,
