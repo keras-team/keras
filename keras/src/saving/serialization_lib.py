@@ -10,6 +10,7 @@ import numpy as np
 from keras.src import api_export
 from keras.src import backend
 from keras.src.api_export import keras_export
+from keras.src.backend.common import KerasTensor
 from keras.src.backend.common import global_state
 from keras.src.backend.common import standardize_dtype
 from keras.src.saving import object_registration
@@ -159,7 +160,6 @@ class DeferredBuildScope:
                 scope.instance.built = True
             if scope.compile_config:
                 scope.instance.compile_from_config(scope.compile_config)
-                scope.instance.compiled = True
 
     def defer_build(self, instance, build_config, compile_config):
         self.instance = instance
@@ -298,7 +298,7 @@ def serialize_keras_object(obj):
     # to dynamically get the type.
     if isinstance(obj, type(Ellipsis)):
         return {"class_name": "__ellipsis__", "config": {}}
-    if isinstance(obj, backend.KerasTensor):
+    if isinstance(obj, KerasTensor):
         history = getattr(obj, "_keras_history", None)
         if history:
             history = list(history)
@@ -716,9 +716,7 @@ def deserialize_keras_object(
 
     # Special cases:
     if class_name == "__keras_tensor__":
-        obj = backend.KerasTensor(
-            inner_config["shape"], dtype=inner_config["dtype"]
-        )
+        obj = KerasTensor(inner_config["shape"], dtype=inner_config["dtype"])
         obj._pre_serialization_keras_history = inner_config["keras_history"]
         return obj
 
@@ -801,7 +799,7 @@ def deserialize_keras_object(
                 f"instead got {type(fn_name)}\n"
                 f"Full config: {config}"
             )
-        return _retrieve_class_or_fn(
+        fn = _retrieve_class_or_fn(
             fn_name,
             registered_name,
             module,
@@ -809,6 +807,21 @@ def deserialize_keras_object(
             full_config=config,
             custom_objects=custom_objects,
         )
+        # A function config must resolve to a standalone function. Returning
+        # a class here would let the caller invoke its constructor directly
+        # (e.g. `Lambda` calls `function(inputs, **arguments)`), bypassing
+        # `from_config()`, which is where objects are deserialized and where
+        # their safe mode checks live.
+        if inspect.isclass(fn):
+            raise TypeError(
+                f"Could not deserialize function '{fn_name}' because it "
+                f"resolved to the class `{fn.__module__}.{fn.__qualname__}`. "
+                "A config with `class_name='function'` must refer to a "
+                "function, not a class. Objects are deserialized from a "
+                "config with their own `class_name`, through `from_config()`. "
+                f"Full object config: {config}"
+            )
+        return fn
     # Below, handling of all classes.
     if not isinstance(inner_config, dict):
         raise TypeError(
@@ -885,7 +898,6 @@ def deserialize_keras_object(
                     instance.built = True
                 if compile_config:
                     instance.compile_from_config(compile_config)
-                    instance.compiled = True
         except TypeError as e:
             raise TypeError(
                 f"{cls} could not be deserialized properly. Please"
