@@ -67,7 +67,8 @@ class BackupAndRestore(Callback):
         double_checkpoint: Boolean. If enabled, `BackupAndRestore` callback
           will save 2 last training states (current and previous). After
           interruption if current state can't be loaded due to IO error
-          (e.g. file corrupted) it will try to restore previous one. Such
+          (e.g. file corrupted) or its training metadata can't be parsed, it
+          will try to restore previous one. Such
           behaviour will consume twice more space on disk, but increase fault
           tolerance. Defaults to `False`.
         delete_checkpoint: Boolean. This `BackupAndRestore`
@@ -103,6 +104,22 @@ class BackupAndRestore(Callback):
         self._prev_training_metadata_path = (
             f"{self._training_metadata_path}.bkp"
         )
+        # Each backup file is written to a temporary path in `backup_dir` and
+        # then renamed into place, so an interruption during a save never
+        # leaves a partially written file at the final path.
+        self._tmp_weights_path = file_utils.join(
+            backup_dir, "latest.tmp.weights.h5"
+        )
+        self._tmp_training_metadata_path = f"{self._training_metadata_path}.tmp"
+        # Each backup file is written to a temporary path in `backup_dir` and
+        # then renamed into place, so an interruption during a save never
+        # leaves a partially written file at the final path.
+        self._tmp_weights_path = file_utils.join(
+            backup_dir, "latest.tmp.weights.h5"
+        )
+        self._tmp_training_metadata_path = (
+            f"{self._training_metadata_path}.tmp"
+        )
         if save_freq != "epoch" and not isinstance(save_freq, int):
             raise ValueError(
                 "Invalid value for argument `save_freq`. "
@@ -113,8 +130,9 @@ class BackupAndRestore(Callback):
     def on_train_begin(self, logs=None):
         try:
             self._load_model()
-        except OSError as e:
-            # Weights may be corrupted. Trying to load previous one.
+        except (OSError, json.JSONDecodeError) as e:
+            # Weights or training metadata may be corrupted. Trying to load
+            # previous one.
             if not file_utils.exists(self._prev_weights_path):
                 raise e
             file_utils.copy(self._prev_weights_path, self._weights_path)
@@ -181,13 +199,17 @@ class BackupAndRestore(Callback):
             file_utils.copy(
                 self._training_metadata_path, self._prev_training_metadata_path
             )
-        self.model.save_weights(filepath=self._weights_path, overwrite=True)
-        with file_utils.File(self._training_metadata_path, "w") as f:
-            training_metadata = {
-                "epoch": self._current_epoch,
-                "batch": self._last_batch_seen,
-            }
+        self.model.save_weights(filepath=self._tmp_weights_path, overwrite=True)
+        file_utils.rename(self._tmp_weights_path, self._weights_path)
+        training_metadata = {
+            "epoch": self._current_epoch,
+            "batch": self._last_batch_seen,
+        }
+        with file_utils.File(self._tmp_training_metadata_path, "w") as f:
             f.write(json.dumps(training_metadata))
+        file_utils.rename(
+            self._tmp_training_metadata_path, self._training_metadata_path
+        )
 
     def _should_save_on_batch(self, batch):
         """Handles batch-level saving logic, supports steps_per_execution."""
