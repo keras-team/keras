@@ -18,6 +18,7 @@ from keras.src.backend.common.backend_utils import canonicalize_axes
 from keras.src.backend.common.backend_utils import canonicalize_axis
 from keras.src.backend.common.backend_utils import normalize_shift_and_axis
 from keras.src.backend.common.backend_utils import to_tuple_or_list
+from keras.src.backend.common.backend_utils import vectorize_impl
 from keras.src.backend.common.dtypes import canonicalize_dtype
 from keras.src.ops import operation_utils
 from keras.src.ops.operation import ElementwiseBinaryOperation
@@ -9114,8 +9115,35 @@ def vectorize(pyfunc, *, excluded=None, signature=None):
             "Expected argument `pyfunc` to be a callable. "
             f"Received: pyfunc={pyfunc}"
         )
-    return backend.ops.numpy.vectorize(
-        pyfunc, excluded=excluded, signature=signature
+    return _vectorize(pyfunc, excluded=excluded, signature=signature)
+
+
+def _vectorize(pyfunc, *, excluded=None, signature=None):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "vectorize"
+    ):
+        return backend.ops.numpy.vectorize(
+            pyfunc, excluded=excluded, signature=signature
+        )
+
+    def vmap_fn(fn, in_axes):
+        def wrapped(*args):
+            mapped = [i for i, axis in enumerate(in_axes) if axis is not None]
+
+            def mapped_fn(mapped_args):
+                args_ = list(args)
+                for i, arg in zip(mapped, mapped_args):
+                    args_[i] = arg
+                return fn(*args_)
+
+            return backend.ops.vectorized_map(
+                mapped_fn, tuple(args[i] for i in mapped)
+            )
+
+        return wrapped
+
+    return vectorize_impl(
+        pyfunc, vmap_fn, excluded=excluded, signature=signature
     )
 
 

@@ -8541,7 +8541,11 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
             knp.NanToNum(nan=2, posinf=3, neginf=4)(x).shape, (3, 4)
         )
 
-    def test_vectorize(self):
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_vectorize(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
+
         # Basic functionality
         def myfunc(a, b):
             return a + b
@@ -8562,6 +8566,16 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(
             out, np.vectorize(np.diag, signature="(d,d)->(d)")(np.eye(4))
         )
+
+        # Test batch dims
+        vfunc = knp.vectorize(knp.trace, signature="(d,d)->()")
+        x = np.stack([np.eye(3), 2 * np.eye(3)])
+        self.assertAllClose(vfunc(x), [3, 6])
+
+        # Test excluded arg
+        vfunc = knp.vectorize(lambda a, b: a + knp.sum(b), excluded={1})
+        out = vfunc(np.array([1.0, 2.0]), np.array([10.0, 20.0]))
+        self.assertAllClose(out, [31.0, 32.0])
 
     @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
     def test_argpartition(self, backend_agnostic_ops):

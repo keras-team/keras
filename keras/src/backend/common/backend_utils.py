@@ -605,7 +605,8 @@ def vectorize_impl(pyfunc, vmap_fn, *, excluded=None, signature=None):
 
     from keras.src import ops
 
-    excluded = None or set()
+    if excluded is None:
+        excluded = set()
 
     @functools.wraps(pyfunc)
     def wrapped(*args, **kwargs):
