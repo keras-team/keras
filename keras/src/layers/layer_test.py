@@ -2473,3 +2473,25 @@ class NonFloatInputTest(testing.TestCase):
         self.assertEqual(symbolic.dtype, layer_obj.compute_dtype)
         self.assertDType(outputs, layer_obj.compute_dtype)
         self.assertAllClose(outputs, expected, atol=1e-2, rtol=1e-2)
+
+    @parameterized.named_parameters(
+        ("unicode", np.array(["a", "b"])),
+        ("bytes", np.array([b"a", b"b"])),
+        ("object", np.array(["a", "b"], dtype=object)),
+    )
+    def test_no_convert_input_args_skips_dtype_check(self, inputs):
+        class PassthroughLayer(layers.Layer):
+            def __init__(self):
+                super().__init__()
+                self._convert_input_args = False
+
+            def call(self, x):
+                return x
+
+        layer_obj = PassthroughLayer()
+        with mock.patch(
+            "keras.src.layers.layer.is_backend_tensor_or_symbolic",
+            return_value=True,
+        ):
+            out = layer_obj(inputs)
+        self.assertIs(out, inputs)

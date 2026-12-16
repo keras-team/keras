@@ -226,11 +226,11 @@ class IntegerLookup(IndexLookup):
     >>> data = np.array([12, 36, 1138, 42, 7])  # Note OOV tokens
     >>> layer = IntegerLookup(vocabulary=vocab, output_mode='one_hot')
     >>> layer(data)
-    array([[0., 1., 0., 0., 0.],
-            [0., 0., 1., 0., 0.],
-            [0., 0., 0., 1., 0.],
-            [0., 0., 0., 0., 1.],
-            [1., 0., 0., 0., 0.]], dtype=float32)
+    array([[0, 1, 0, 0, 0],
+            [0, 0, 1, 0, 0],
+            [0, 0, 0, 1, 0],
+            [0, 0, 0, 0, 1],
+            [1, 0, 0, 0, 0]], dtype=int64)
 
     **Multi-hot output**
 
@@ -242,8 +242,8 @@ class IntegerLookup(IndexLookup):
     ...                  [42,    7, 36,  7]])  # Note OOV tokens
     >>> layer = IntegerLookup(vocabulary=vocab, output_mode='multi_hot')
     >>> layer(data)
-    array([[0., 1., 0., 1., 1.],
-           [1., 0., 1., 0., 1.]], dtype=float32)
+    array([[0, 1, 0, 1, 1],
+           [1, 0, 1, 0, 1]], dtype=int64)
 
     **Token count output**
 
@@ -255,8 +255,8 @@ class IntegerLookup(IndexLookup):
     ...                  [42,    7, 36,  7]])  # Note OOV tokens
     >>> layer = IntegerLookup(vocabulary=vocab, output_mode='count')
     >>> layer(data)
-    array([[0., 1., 0., 1., 2.],
-           [2., 0., 1., 0., 1.]], dtype=float32)
+    array([[0, 1, 0, 1, 2],
+           [2, 0, 1, 0, 1]], dtype=int64)
 
     **TF-IDF output**
 
