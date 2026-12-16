@@ -9127,9 +9127,9 @@ def _vectorize(pyfunc, *, excluded=None, signature=None):
         )
 
     def vmap_fn(fn, in_axes):
-        def wrapped(*args):
-            mapped = [i for i, axis in enumerate(in_axes) if axis is not None]
+        mapped = [i for i, axis in enumerate(in_axes) if axis is not None]
 
+        def wrapped(*args):
             def mapped_fn(mapped_args):
                 args_ = list(args)
                 for i, arg in zip(mapped, mapped_args):

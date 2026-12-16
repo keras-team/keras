@@ -3271,10 +3271,10 @@ def vsplit(x, indices_or_sections):
 
 
 def _vmap_fn(fn, in_axes):
+    mapped = [i for i, axis in enumerate(in_axes) if axis is not None]
+
     @functools.wraps(fn)
     def wrapped(*args):
-        mapped = [i for i, axis in enumerate(in_axes) if axis is not None]
-
         def mapped_fn(mapped_args):
             args_ = list(args)
             for i, arg in zip(mapped, mapped_args):

@@ -8550,7 +8550,7 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
         def myfunc(a, b):
             return a + b
 
-        vfunc = np.vectorize(myfunc)
+        vfunc = knp.vectorize(myfunc)
         y = vfunc([1, 2, 3, 4], 2)
         self.assertAllClose(y, [3, 4, 5, 6])
 
