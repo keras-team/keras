@@ -9,6 +9,7 @@ from keras.src.backend.common import standardize_data_format
 from keras.src.layers.input_spec import InputSpec
 from keras.src.layers.layer import Layer
 from keras.src.ops.operation_utils import compute_conv_output_shape
+from keras.src.utils import dtype_utils
 from keras.src.utils.argument_validation import standardize_padding
 from keras.src.utils.argument_validation import standardize_tuple
 
@@ -255,6 +256,7 @@ class BaseConv(Layer):
         )
 
     def call(self, inputs):
+        inputs = dtype_utils.cast_int_and_bool(inputs, self.compute_dtype)
         outputs = self.convolution_op(inputs, self.kernel)
         if self.use_bias:
             if self.data_format == "channels_last":

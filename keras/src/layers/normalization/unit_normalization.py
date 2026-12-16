@@ -2,6 +2,7 @@ from keras.src import ops
 from keras.src.api_export import keras_export
 from keras.src.layers.layer import Layer
 from keras.src.utils import argument_validation
+from keras.src.utils import dtype_utils
 
 
 @keras_export("keras.layers.UnitNormalization")
@@ -38,10 +39,12 @@ class UnitNormalization(Layer):
         self._build_at_init()
 
     def call(self, inputs):
+        inputs = dtype_utils.cast_int_and_bool(inputs, self.compute_dtype)
         # torch compilation cannot trace the `TrackedList` that `self.axis`
         # becomes, so pass a plain tuple to avoid a graph break
         axis = tuple(self.axis) if isinstance(self.axis, list) else self.axis
-        return ops.normalize(inputs, axis=axis, order=2, epsilon=1e-12)
+        outputs = ops.normalize(inputs, axis=axis, order=2, epsilon=1e-12)
+        return ops.cast(outputs, self.compute_dtype)
 
     def compute_output_shape(self, input_shape):
         # Ensure axis is always treated as a list

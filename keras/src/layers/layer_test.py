@@ -8,6 +8,7 @@ from absl.testing import parameterized
 from keras.src import Input
 from keras.src import backend
 from keras.src import dtype_policies
+from keras.src import initializers
 from keras.src import layers
 from keras.src import metrics
 from keras.src import models
@@ -23,6 +24,8 @@ from keras.src.backend.common.remat import RematScope
 from keras.src.models import Model
 from keras.src.quantizers.geometry import ProjectionGeometry
 from keras.src.quantizers.quantization_config import Int4QuantizationConfig
+from keras.src.testing.test_utils import named_product
+from keras.src.utils import rng_utils
 
 
 class MockRemat:
@@ -2381,3 +2384,92 @@ class LegacyInt4PolicySetterTest(testing.TestCase):
         restored, _ = _int4_setter_case(kind, dtype="int4_from_float32")
         restored.load_own_variables(store)
         self.assertAllEqual(restored(x), layer(x))
+
+
+NON_FLOAT_INPUT_LAYERS = {
+    "relu": (lambda d: layers.ReLU(dtype=d), (2, 4)),
+    "relu_max_value": (
+        lambda d: layers.ReLU(max_value=2.5, dtype=d),
+        (2, 4),
+    ),
+    "leaky_relu": (lambda d: layers.LeakyReLU(dtype=d), (2, 4)),
+    "elu": (lambda d: layers.ELU(dtype=d), (2, 4)),
+    "prelu": (
+        lambda d: layers.PReLU(
+            alpha_initializer=initializers.Constant(0.25), dtype=d
+        ),
+        (2, 4),
+    ),
+    "softmax": (lambda d: layers.Softmax(dtype=d), (2, 4)),
+    "softmax_tuple_axis": (
+        lambda d: layers.Softmax(axis=(0, 1), dtype=d),
+        (2, 4),
+    ),
+    "activation_sigmoid": (
+        lambda d: layers.Activation("sigmoid", dtype=d),
+        (2, 4),
+    ),
+    "attention": (lambda d: layers.Attention(dtype=d), "qv"),
+    "additive_attention": (
+        lambda d: layers.AdditiveAttention(dtype=d),
+        "qv",
+    ),
+    "conv1d": (lambda d: layers.Conv1D(2, 2, dtype=d), (1, 4, 3)),
+    "conv2d": (lambda d: layers.Conv2D(2, 2, dtype=d), (1, 4, 4, 3)),
+    "depthwise_conv2d": (
+        lambda d: layers.DepthwiseConv2D(2, dtype=d),
+        (1, 4, 4, 3),
+    ),
+    "separable_conv2d": (
+        lambda d: layers.SeparableConv2D(2, 2, dtype=d),
+        (1, 4, 4, 3),
+    ),
+    "conv2d_transpose": (
+        lambda d: layers.Conv2DTranspose(2, 2, dtype=d),
+        (1, 4, 4, 3),
+    ),
+    "rms_normalization": (
+        lambda d: layers.RMSNormalization(dtype=d),
+        (2, 4),
+    ),
+    "unit_normalization": (
+        lambda d: layers.UnitNormalization(dtype=d),
+        (2, 4),
+    ),
+}
+
+
+def _non_float_values(shape, dtype):
+    x = (np.arange(int(np.prod(shape))) % 5 - 2).reshape(shape)
+    if dtype in ("uint8", "bool"):
+        x = np.abs(x)
+    return x.astype(dtype)
+
+
+class NonFloatInputTest(testing.TestCase):
+    @parameterized.named_parameters(
+        named_product(
+            layer=sorted(NON_FLOAT_INPUT_LAYERS),
+            input_dtype=["int8", "uint8", "int32", "bool"],
+            policy=["float32", "mixed_float16", "mixed_bfloat16"],
+        )
+    )
+    def test_non_float_input(self, layer, input_dtype, policy):
+        rng_utils.set_random_seed(1337)
+        make_layer, shape = NON_FLOAT_INPUT_LAYERS[layer]
+        layer_obj = make_layer(policy)
+        if shape == "qv":
+            x = [_non_float_values((1, 3, 4), input_dtype)] * 2
+            x_float = [v.astype("float32") for v in x]
+            symbolic_x = [KerasTensor((1, 3, 4), input_dtype)] * 2
+        else:
+            x = _non_float_values(shape, input_dtype)
+            x_float = x.astype("float32")
+            symbolic_x = KerasTensor(shape, input_dtype)
+
+        symbolic = layer_obj(symbolic_x)
+        outputs = layer_obj(x)
+        expected = layer_obj(x_float)
+        self.assertEqual(symbolic.dtype, layer_obj.compute_dtype)
+        self.assertDType(outputs, layer_obj.compute_dtype)
+        self.assertAllClose(outputs, expected, atol=1e-2, rtol=1e-2)
