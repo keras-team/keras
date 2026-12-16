@@ -7771,7 +7771,10 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
 
         self.assertAllClose(fn(x, k), np.triu(x_np, k_np))
 
-    def test_trunc(self):
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_trunc(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = np.array([-1.7, -2.5, -0.2, 0.2, 1.5, 1.7, 2.0])
         self.assertAllClose(knp.trunc(x), np.trunc(x))
         self.assertAllClose(knp.Trunc()(x), np.trunc(x))
@@ -13235,8 +13238,12 @@ class NumpyDtypeTest(testing.TestCase):
         self.assertDType(knp.true_divide(x1, x2), expected_dtype)
         self.assertDType(knp.TrueDivide().symbolic_call(x1, x2), expected_dtype)
 
-    @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
-    def test_trunc(self, dtype):
+    @parameterized.named_parameters(
+        named_product(BACKEND_AGNOSTIC_OPS, dtype=ALL_DTYPES)
+    )
+    def test_trunc(self, backend_agnostic_ops, dtype):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = knp.ones((1, 1), dtype=dtype)
         # TODO: jax <= 0.30.0 doesn't preserve the original dtype.
         expected_dtype = dtype or config.floatx()
