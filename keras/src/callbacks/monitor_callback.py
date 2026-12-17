@@ -71,21 +71,71 @@ class MonitorCallback(Callback):
             if hasattr(self.model, "metrics"):
                 all_metrics = []
                 for m in self.model.metrics:
-                    if isinstance(
-                        m,
-                        (
-                            compile_utils.CompileMetrics,
-                            compile_utils.MetricsList,
-                        ),
-                    ):
-                        all_metrics.extend(m.metrics)
-                for m in all_metrics:
-                    if m.name == metric_name:
+                    if isinstance(m, compile_utils.CompileMetrics):
+                        if m.built:
+                            unique_name_counters = {}
+                            for mls in m._flat_metrics:
+                                if not mls:
+                                    continue
+                                for sub in mls.metrics:
+                                    name = (
+                                        f"{mls.output_name}_{sub.name}"
+                                        if mls.output_name
+                                        else sub.name
+                                    )
+                                    if name not in unique_name_counters:
+                                        unique_name_counters[name] = 1
+                                    else:
+                                        index = unique_name_counters[name]
+                                        unique_name_counters[name] += 1
+                                        name = f"{name}_{index}"
+                                    all_metrics.append((name, sub))
+                            for mls in m._flat_weighted_metrics:
+                                if not mls:
+                                    continue
+                                for sub in mls.metrics:
+                                    name = (
+                                        f"{mls.output_name}_{sub.name}"
+                                        if mls.output_name
+                                        else sub.name
+                                    )
+                                    if name not in unique_name_counters:
+                                        unique_name_counters[name] = 1
+                                    else:
+                                        name = (
+                                            f"{mls.output_name}_weighted_{sub.name}"
+                                            if mls.output_name
+                                            else f"weighted_{sub.name}"
+                                        )
+                                        if name not in unique_name_counters:
+                                            unique_name_counters[name] = 1
+                                        else:
+                                            index = unique_name_counters[name]
+                                            unique_name_counters[name] += 1
+                                            name = f"{name}_{index}"
+                                    all_metrics.append((name, sub))
+                        else:
+                            for sub in m.metrics:
+                                all_metrics.append((sub.name, sub))
+                    elif isinstance(m, compile_utils.MetricsList):
+                        for sub in m.metrics:
+                            name = (
+                                f"{m.output_name}_{sub.name}"
+                                if m.output_name
+                                else sub.name
+                            )
+                            all_metrics.append((name, sub))
+                    else:
+                        all_metrics.append((m.name, m))
+                for name, m in all_metrics:
+                    if name == metric_name:
                         if hasattr(m, "_direction"):
                             if m._direction == "up":
                                 self.monitor_op = ops.greater
                             else:
                                 self.monitor_op = ops.less
+                        elif metric_name.endswith("_loss"):
+                            self.monitor_op = ops.less
             if self.monitor_op is None:
                 raise ValueError(
                     f"{self.__class__.__name__} callback received "
