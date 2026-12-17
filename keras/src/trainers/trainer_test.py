@@ -2769,15 +2769,23 @@ class TestTrainer(testing.TestCase):
 
         self.assertAlmostEqual(partial_logs["loss"] * 3, logs["loss"])
 
-    @pytest.mark.requires_trainable_backend
     @parameterized.named_parameters(
-        ("eager", True, False),
-        ("graph", False, False),
-        ("jit", False, True),
+        ("eager", True),
+        ("graph", False),
     )
-    def test_partial_target_sgd(self, run_eagerly, jit_compile):
-        if config.backend() == "torch" and jit_compile:
-            self.skipTest("Torch compilation is tested separately.")
+    @pytest.mark.requires_trainable_backend
+    def test_partial_target_sgd(self, run_eagerly):
+        self._test_partial_target_sgd(run_eagerly, jit_compile=False)
+
+    @pytest.mark.requires_trainable_backend
+    @pytest.mark.skipif(
+        config.backend() == "torch",
+        reason="Torch compilation is tested separately.",
+    )
+    def test_partial_target_sgd_jit(self):
+        self._test_partial_target_sgd(run_eagerly=False, jit_compile=True)
+
+    def _test_partial_target_sgd(self, run_eagerly, jit_compile):
         x = np.array([[1.0], [2.0]], dtype="float32")
         y = np.array([[2.0], [1.0]], dtype="float32")
         for wrapped in (True, False):
@@ -2807,16 +2815,25 @@ class TestTrainer(testing.TestCase):
             self.assertAllClose(logs["loss"], 1.0)
             self.assertAllClose(model.get_weights()[0], [[31 / 32]])
 
-    @pytest.mark.requires_trainable_backend
     @parameterized.named_parameters(
-        ("eager", True, False),
-        ("graph", False, False),
-        ("jit", False, True),
+        ("eager", True),
+        ("graph", False),
     )
-    def test_partial_target_fit_remainder(self, run_eagerly, jit_compile):
-        if config.backend() == "torch" and jit_compile:
-            self.skipTest("Torch compilation is tested separately.")
+    @pytest.mark.requires_trainable_backend
+    def test_partial_target_fit_remainder(self, run_eagerly):
+        self._test_partial_target_fit_remainder(run_eagerly, jit_compile=False)
 
+    @pytest.mark.requires_trainable_backend
+    @pytest.mark.skipif(
+        config.backend() == "torch",
+        reason="Torch compilation is tested separately.",
+    )
+    def test_partial_target_fit_remainder_jit(self):
+        self._test_partial_target_fit_remainder(
+            run_eagerly=False, jit_compile=True
+        )
+
+    def _test_partial_target_fit_remainder(self, run_eagerly, jit_compile):
         class RecordWeights(Callback):
             def __init__(self):
                 super().__init__()
