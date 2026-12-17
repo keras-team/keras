@@ -8945,8 +8945,23 @@ def triu(x, k=0):
     return backend.ops.numpy.triu(x, k=k)
 
 
+def _trunc(x):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "trunc"
+    ):
+        return backend.ops.numpy.trunc(x)
+    x = backend.ops.convert_to_tensor(x)
+    if not is_float_dtype(x.dtype):
+        return x
+    return backend.ops.numpy.where(
+        backend.ops.numpy.less(x, 0),
+        backend.ops.numpy.ceil(x),
+        backend.ops.numpy.floor(x),
+    )
+
+
 class Trunc(ElementwiseUnaryOperation):
-    call_fn = backend.ops.numpy.trunc
+    call_fn = _trunc
 
 
 @keras_export(["keras.ops.trunc", "keras.ops.numpy.trunc"])
@@ -8970,7 +8985,7 @@ def trunc(x):
     """
     if any_symbolic_tensors((x,)):
         return Trunc().symbolic_call(x)
-    return backend.ops.numpy.trunc(x)
+    return _trunc(x)
 
 
 class Vdot(Operation):

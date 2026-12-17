@@ -232,20 +232,22 @@ def apply_mask(sample_weight, mask, dtype, reduction):
     return sample_weight
 
 
+def _num_replicas_in_sync():
+    distribute_utils = getattr(backend, "distribute_utils", None)
+    if distribute_utils is None:
+        return 1
+    return distribute_utils.num_replicas_in_sync()
+
+
 def scale_loss_for_distribution(value):
     """Scales the given value by the number of replicas in the strategy.
 
     Currently, this function is only effective when using the tensorflow backend
     and `tf.distribute`.
     """
-    if config.backend() == "tensorflow":
-        import tensorflow as tf
-
-        num_replicas = tf.distribute.get_strategy().num_replicas_in_sync
-        if num_replicas > 1:
-            value = ops.multiply(
-                value, ops.cast(1.0 / num_replicas, value.dtype)
-            )
+    num_replicas = _num_replicas_in_sync()
+    if num_replicas > 1:
+        value = ops.multiply(value, ops.cast(1.0 / num_replicas, value.dtype))
     return value
 
 
@@ -255,10 +257,7 @@ def unscale_loss_for_distribution(value):
     Currently, this function is only effective when using the tensorflow backend
     and `tf.distribute`.
     """
-    if config.backend() == "tensorflow":
-        import tensorflow as tf
-
-        num_replicas = tf.distribute.get_strategy().num_replicas_in_sync
-        if num_replicas > 1:
-            value = ops.multiply(value, ops.cast(num_replicas, value.dtype))
+    num_replicas = _num_replicas_in_sync()
+    if num_replicas > 1:
+        value = ops.multiply(value, ops.cast(num_replicas, value.dtype))
     return value

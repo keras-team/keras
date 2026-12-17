@@ -21,7 +21,7 @@ _BACKEND = "tensorflow"
 
 BUILT_IN_BACKENDS = frozenset(["jax", "numpy", "tensorflow", "torch"])
 
-PLUGGABLE_BACKENDS = frozenset(["mlx", "openvino", "paddle"])
+PLUGGABLE_BACKENDS = frozenset(["mlx", "onnxruntime", "openvino", "paddle"])
 
 
 def is_unofficial_backend_allowed():
