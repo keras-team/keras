@@ -129,6 +129,10 @@ def set_floatx(value):
     a mix of `float16` and `float32`. It can be configured by calling
     `keras.mixed_precision.set_dtype_policy('mixed_float16')`.
 
+    Layers use it for their weights and computations too, through the
+    default dtype policy, see `keras.config.dtype_policy()`. If it is not
+    set, they use `float32`, also under `x64_mode="enable_x64"`.
+
     The value must fit `keras.config.x64_mode()`: `"off"` doesn't allow
     `'float64'`, and `"enable_x64"` allows only `'float64'`.
 
@@ -259,8 +263,8 @@ def set_x64_mode(mode):
               backend. Python numbers, `dtype=int`, `dtype=float`,
               `keras.config.floatx()` and `keras.config.intx()` are 64-bit,
               e.g. `ops.ones((2,))` is `float64` and `ops.argmax(x)` is
-              `int64`. Weights stay `float32` unless the dtype policy says
-              otherwise. Not supported on TensorFlow.
+              `int64`. Weights stay `float32` unless `floatx` or the dtype
+              policy is set. Not supported on TensorFlow.
 
     The mode can also be set with the `KERAS_X64_MODE` environment variable
     or the `"x64_mode"` field of `~/.keras/keras.json`. Set it before
