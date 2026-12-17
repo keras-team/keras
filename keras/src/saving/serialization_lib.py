@@ -10,6 +10,7 @@ import numpy as np
 from keras.src import api_export
 from keras.src import backend
 from keras.src.api_export import keras_export
+from keras.src.backend.common import KerasTensor
 from keras.src.backend.common import global_state
 from keras.src.backend.common import standardize_dtype
 from keras.src.saving import object_registration
@@ -91,6 +92,93 @@ class SafeModeScope:
         global_state.set_global_attribute(
             "safe_mode_saving", self.original_value
         )
+
+
+class DeferredBuildScope:
+    """Recording of layers to build/compile with order and nesting information.
+
+    During deserialization, nested layers are instantiated and reconstructed
+    from innermost to outermost. However, when a model is constructed normally,
+    layers are built from outermost to innermost within a stack of name scopes,
+    which determines the `path` of each layer and its variables.
+
+    `DeferredBuildScope` defers `build_from_config` and `compile_from_config`
+    calls during `from_config` so that once the outermost scope exits, layers
+    can be recursively built and compiled within their parent layers' name
+    scopes, recreating the proper name scope hierarchy.
+
+    Attributes:
+        parent: Optional `DeferredBuildScope`. The enclosing parent scope, or
+            `None` if this is the outermost (root) scope.
+        children: List of `DeferredBuildScope` instances representing nested
+            scopes created for child layers during `from_config`.
+        instance: The deserialized `Layer` or `Model` instance whose build and
+            compilation are deferred by this scope.
+        build_config: Optional dict. The configuration passed to
+            `instance.build_from_config()`, or `None` if there is no build
+            config.
+        compile_config: Optional dict. The configuration passed to
+            `instance.compile_from_config()`, or `None` if there is no compile
+            config.
+    """
+
+    def __init__(self):
+        self.parent = None
+        self.children = []
+        self.instance = None
+        self.build_config = None
+        self.compile_config = None
+
+    @staticmethod
+    def get_state():
+        return global_state.get_global_attribute(
+            "serialization_deferred_build_state"
+        )
+
+    @staticmethod
+    def set_state(state):
+        global_state.set_global_attribute(
+            "serialization_deferred_build_state", state
+        )
+
+    @staticmethod
+    def recursive_build(scope):
+        # Build children first.
+        if scope.children:
+            if scope.instance is not None:
+                with scope.instance._open_name_scope():
+                    for child in scope.children:
+                        DeferredBuildScope.recursive_build(child)
+            else:
+                for child in scope.children:
+                    DeferredBuildScope.recursive_build(child)
+
+        # Then the parent.
+        if scope.instance is not None:
+            if scope.build_config and not scope.instance.built:
+                scope.instance.build_from_config(scope.build_config)
+                scope.instance.built = True
+            if scope.compile_config:
+                scope.instance.compile_from_config(scope.compile_config)
+
+    def defer_build(self, instance, build_config, compile_config):
+        self.instance = instance
+        self.build_config = build_config
+        self.compile_config = compile_config
+
+    def __enter__(self):
+        parent = self.get_state()
+        if parent is not None:
+            parent.children.append(self)
+            self.parent = parent
+        self.set_state(self)
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        self.set_state(self.parent)
+        if self.parent is None:
+            # This was the last scope in the stack, build everything now.
+            self.recursive_build(self)
 
 
 @keras_export("keras.config.enable_unsafe_deserialization")
@@ -210,7 +298,7 @@ def serialize_keras_object(obj):
     # to dynamically get the type.
     if isinstance(obj, type(Ellipsis)):
         return {"class_name": "__ellipsis__", "config": {}}
-    if isinstance(obj, backend.KerasTensor):
+    if isinstance(obj, KerasTensor):
         history = getattr(obj, "_keras_history", None)
         if history:
             history = list(history)
@@ -628,9 +716,7 @@ def deserialize_keras_object(
 
     # Special cases:
     if class_name == "__keras_tensor__":
-        obj = backend.KerasTensor(
-            inner_config["shape"], dtype=inner_config["dtype"]
-        )
+        obj = KerasTensor(inner_config["shape"], dtype=inner_config["dtype"])
         obj._pre_serialization_keras_history = inner_config["keras_history"]
         return obj
 
@@ -713,7 +799,7 @@ def deserialize_keras_object(
                 f"instead got {type(fn_name)}\n"
                 f"Full config: {config}"
             )
-        return _retrieve_class_or_fn(
+        fn = _retrieve_class_or_fn(
             fn_name,
             registered_name,
             module,
@@ -721,6 +807,21 @@ def deserialize_keras_object(
             full_config=config,
             custom_objects=custom_objects,
         )
+        # A function config must resolve to a standalone function. Returning
+        # a class here would let the caller invoke its constructor directly
+        # (e.g. `Lambda` calls `function(inputs, **arguments)`), bypassing
+        # `from_config()`, which is where objects are deserialized and where
+        # their safe mode checks live.
+        if inspect.isclass(fn):
+            raise TypeError(
+                f"Could not deserialize function '{fn_name}' because it "
+                f"resolved to the class `{fn.__module__}.{fn.__qualname__}`. "
+                "A config with `class_name='function'` must refer to a "
+                "function, not a class. Objects are deserialized from a "
+                "config with their own `class_name`, through `from_config()`. "
+                f"Full object config: {config}"
+            )
+        return fn
     # Below, handling of all classes.
     if not isinstance(inner_config, dict):
         raise TypeError(
@@ -758,7 +859,45 @@ def deserialize_keras_object(
     safe_mode_scope = SafeModeScope(safe_mode)
     with custom_obj_scope, safe_mode_scope:
         try:
-            instance = cls.from_config(inner_config)
+            from keras.src.layers.layer import Layer
+            from keras.src.models.functional import Functional
+
+            build_config = config.get("build_config", None)
+            compile_config = config.get("compile_config", None)
+
+            if (
+                inspect.isclass(cls)
+                and issubclass(cls, Layer)
+                # Note: Functional models are excluded because their layers
+                # are built right when connecting the nodes and before the
+                # model is even created. So the name of the model is not part
+                # of the name stack when the path is captured.
+                and not issubclass(cls, Functional)
+            ):
+                # The `build` method wrapper is where the `path` of layers is
+                # captured, which is then used for variable paths.
+                # When a model is constructed from code and `build` is called,
+                # layers and models are built in order from outermost to
+                # innermost, which creates a stack of name scopes for the path.
+                # However, when reconstructing from config, layers and models
+                # are built from innermost to outermost. This is because the
+                # build config was captured and `build_from_config` is called
+                # right after the object is constructed.
+                # In order to recreate the correct name stack with the correct
+                # instances to de-duplicate, we need to defer the building to
+                # after all the instances are created.
+                with DeferredBuildScope() as deferred_build_scope:
+                    instance = cls.from_config(inner_config)
+                    deferred_build_scope.defer_build(
+                        instance, build_config, compile_config
+                    )
+            else:
+                instance = cls.from_config(inner_config)
+                if build_config and not instance.built:
+                    instance.build_from_config(build_config)
+                    instance.built = True
+                if compile_config:
+                    instance.compile_from_config(compile_config)
         except TypeError as e:
             raise TypeError(
                 f"{cls} could not be deserialized properly. Please"
@@ -768,14 +907,6 @@ def deserialize_keras_object(
                 " model's `from_config()` method."
                 f"\n\nconfig={config}.\n\nException encountered: {e}"
             )
-        build_config = config.get("build_config", None)
-        if build_config and not instance.built:
-            instance.build_from_config(build_config)
-            instance.built = True
-        compile_config = config.get("compile_config", None)
-        if compile_config:
-            instance.compile_from_config(compile_config)
-            instance.compiled = True
 
     if "shared_object_id" in config:
         record_object_after_deserialization(
