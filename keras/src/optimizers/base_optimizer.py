@@ -1036,6 +1036,8 @@ class BaseOptimizer(KerasSaveable):
         for var, average_var in zip(
             self._trainable_variables, self._model_variables_moving_average
         ):
+            if average_var is None:
+                continue
             temporary_variable = backend.ops.convert_to_numpy(var)
             var.assign(average_var)
             average_var.assign(temporary_variable)
@@ -1048,6 +1050,8 @@ class BaseOptimizer(KerasSaveable):
         for var, average_var in zip(
             self._trainable_variables, self._model_variables_moving_average
         ):
+            if average_var is None:
+                continue
             average_var.assign(var)
 
     def _backend_cond_apply(

@@ -234,6 +234,8 @@ class TFOptimizer(KerasAutoTrackable, base_optimizer.BaseOptimizer):
         for var, average_var in zip(
             trainable_variables, self._model_variables_moving_average
         ):
+            if average_var is None:
+                continue
             self._distribution_strategy.extended.update(
                 var, lambda a, b: a.assign(b), args=(average_var,)
             )
@@ -242,6 +244,8 @@ class TFOptimizer(KerasAutoTrackable, base_optimizer.BaseOptimizer):
         for var, average_var in zip(
             self._trainable_variables, self._model_variables_moving_average
         ):
+            if average_var is None:
+                continue
             if isinstance(var, backend.Variable):
                 var = var.value
             if isinstance(average_var, backend.Variable):
@@ -261,6 +265,8 @@ class TFOptimizer(KerasAutoTrackable, base_optimizer.BaseOptimizer):
         for var, average_var in zip(
             self._trainable_variables, self._model_variables_moving_average
         ):
+            if average_var is None:
+                continue
             if isinstance(var, backend.Variable):
                 var = var.value
             if isinstance(average_var, backend.Variable):

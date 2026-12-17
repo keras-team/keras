@@ -118,6 +118,16 @@ class SwapEMAWeightsTest(testing.TestCase):
             self.assertAllClose(new_weight, weight)
 
     @pytest.mark.requires_trainable_backend
+    def test_swap_ema_weights_with_overwrite_with_gradient(self):
+        model = self._get_compiled_model()
+        model.build((None, 3))
+        model.layers[0].kernel.overwrite_with_gradient = True
+        model.fit(self.x_train, self.y_train, epochs=1)
+        weights = model.get_weights()
+        model.predict(self.x_train, callbacks=[callbacks.SwapEMAWeights()])
+        self.assertAllClose(model.get_weights(), weights)
+
+    @pytest.mark.requires_trainable_backend
     def test_swap_ema_weights_on_epoch(self):
         # using SwapEMAWeights together with ModelCheckpoint
         model = self._get_compiled_model()
