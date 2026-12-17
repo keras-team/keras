@@ -51,8 +51,8 @@ def create_custom_layout():
 
 
 @pytest.mark.skipif(
-    config.backend() not in ("jax", "torch"),
-    reason="Only JAX and Torch have the backend to mock at the moment",
+    config.backend() not in ("jax", "torch", "mlx"),
+    reason="Requires a backend distribution lib with `initialize`",
 )
 @mock.patch.object(
     backend_dlib,
@@ -247,8 +247,8 @@ class DistributionTest(testing.TestCase):
 
 
 @pytest.mark.skipif(
-    config.backend() not in ("jax", "torch"),
-    reason="Only JAX and Torch have the proper backend distribution lib",
+    config.backend() not in ("jax", "torch", "mlx"),
+    reason="Requires a backend distribution lib with `distribute_tensor`",
 )
 class DataParallelDistributionTest(testing.TestCase):
     def setUp(self):
@@ -386,8 +386,8 @@ class DataParallelDistributionTest(testing.TestCase):
 
 
 @pytest.mark.skipif(
-    config.backend() not in ("jax", "torch"),
-    reason="Only JAX has the proper backend distribution lib",
+    config.backend() not in ("jax", "torch", "mlx"),
+    reason="Requires a backend distribution lib with `distribute_tensor`",
 )
 class ModelParallelDistributionTest(testing.TestCase):
     def setUp(self):
