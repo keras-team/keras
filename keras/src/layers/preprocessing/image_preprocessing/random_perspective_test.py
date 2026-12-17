@@ -4,6 +4,9 @@ from absl.testing import parameterized
 from keras.src import layers
 from keras.src import testing
 from keras.src.backend import config
+from keras.src.layers.preprocessing.image_preprocessing.bounding_boxes.converters import (  # noqa: E501
+    convert_format,
+)
 from keras.src.utils.module_utils import tensorflow as tf
 
 
@@ -170,6 +173,75 @@ class RandomPerspectiveTest(testing.TestCase):
             transformation,
         )
 
+        self.assertAllClose(
+            output["boxes"],
+            expected_boxes,
+            atol=1e-3,
+            rtol=1e-3,
+            tpu_atol=1e-2,
+            tpu_rtol=1e-2,
+        )
+
+    @parameterized.named_parameters(
+        ("xywh", "xywh"),
+        ("yxyx", "yxyx"),
+        ("center_xywh", "center_xywh"),
+        ("rel_xyxy", "rel_xyxy"),
+    )
+    def test_random_perspective_bounding_box_formats(self, bounding_box_format):
+        data_format = config.image_data_format()
+        if data_format == "channels_last":
+            image_shape = (10, 8, 3)
+        else:
+            image_shape = (3, 10, 8)
+        boxes = np.array([[[2, 1, 4, 3], [6, 4, 8, 6]]], dtype="float32")
+        labels = np.array([[1, 2]])
+        transformation = {
+            "apply_perspective": np.array([True]),
+            "end_points": np.array(
+                [
+                    [
+                        [0.0, 0.0],
+                        [8.151311, 0.0],
+                        [0.0, 12.695701],
+                        [9.2712054, 10.524198],
+                    ]
+                ]
+            ),
+            "input_shape": np.array(image_shape),
+            "start_points": np.array(
+                [[[0.0, 0.0], [7.0, 0.0], [0.0, 9.0], [7.0, 9.0]]]
+            ),
+        }
+
+        output_xyxy = layers.RandomPerspective(
+            bounding_box_format="xyxy"
+        ).transform_bounding_boxes(
+            {"boxes": boxes, "labels": labels}, transformation
+        )
+        output = layers.RandomPerspective(
+            bounding_box_format=bounding_box_format
+        ).transform_bounding_boxes(
+            {
+                "boxes": convert_format(
+                    boxes,
+                    source="xyxy",
+                    target=bounding_box_format,
+                    height=10,
+                    width=8,
+                ),
+                "labels": labels,
+            },
+            transformation,
+        )
+
+        expected_boxes = convert_format(
+            output_xyxy["boxes"],
+            source="xyxy",
+            target=bounding_box_format,
+            height=10,
+            width=8,
+        )
         self.assertAllClose(
             output["boxes"],
             expected_boxes,
