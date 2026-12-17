@@ -3270,15 +3270,18 @@ def vsplit(x, indices_or_sections):
     return split(x, indices_or_sections, axis=0)
 
 
-def _vmap_fn(fn, in_axes=0):
-    if in_axes != 0:
-        raise ValueError(
-            "Not supported with `vectorize()` with the TensorFlow backend."
-        )
+def _vmap_fn(fn, in_axes):
+    mapped = [i for i, axis in enumerate(in_axes) if axis is not None]
 
     @functools.wraps(fn)
-    def wrapped(x):
-        return tf.vectorized_map(fn, x)
+    def wrapped(*args):
+        def mapped_fn(mapped_args):
+            args_ = list(args)
+            for i, arg in zip(mapped, mapped_args):
+                args_[i] = arg
+            return fn(*args_)
+
+        return tf.vectorized_map(mapped_fn, tuple(args[i] for i in mapped))
 
     return wrapped
 
