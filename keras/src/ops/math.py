@@ -1207,12 +1207,9 @@ def erf(x):
     return backend.ops.math.erf(x)
 
 
-class Erfc(Operation):
-    def compute_output_spec(self, x):
-        return KerasTensor(shape=x.shape, dtype=promote_to_float_dtype(x.dtype))
-
-    def call(self, x):
-        return backend.ops.math.erfc(x)
+class Erfc(ElementwiseUnaryOperation):
+    call_fn = backend.ops.math.erfc
+    promote_to_float = True
 
 
 @keras_export("keras.ops.erfc")
@@ -1383,37 +1380,6 @@ def view_as_real(x):
     return backend.ops.numpy.stack((real_part, imag_part), axis=-1)
 
 
-class Lgamma(Operation):
-    def compute_output_spec(self, x):
-        return KerasTensor(shape=x.shape, dtype=promote_to_float_dtype(x.dtype))
-
-    def call(self, x):
-        return _lgamma(x)
-
-
-@keras_export("keras.ops.lgamma")
-def lgamma(x):
-    """Computes the natural log of the absolute value of the Gamma function.
-
-    `lgamma(x) = log(|Gamma(x)|)`
-
-    Args:
-        x: Input tensor.
-
-    Returns:
-        A tensor with the same shape and floating-point dtype as `x`.
-
-    Example:
-
-    >>> x = np.array([1.0, 2.0, 3.0, 4.0])
-    >>> keras.ops.lgamma(x)
-    array([0.       , 0.       , 0.6931472, 1.7917595], dtype=float32)
-    """
-    if any_symbolic_tensors((x,)):
-        return Lgamma().symbolic_call(x)
-    return _lgamma(x)
-
-
 # Lanczos approximation parameters
 _LANCZOS_GAMMA = 7.0
 _BASE_LANCZOS_COEFF = 0.99999999999980993227684700473478
@@ -1504,3 +1470,31 @@ def _lgamma(x):
     if compute_dtype != target_dtype:
         result = backend.ops.cast(result, target_dtype)
     return result
+
+
+class Lgamma(ElementwiseUnaryOperation):
+    call_fn = _lgamma
+    promote_to_float = True
+
+
+@keras_export("keras.ops.lgamma")
+def lgamma(x):
+    """Computes the natural log of the absolute value of the Gamma function.
+
+    `lgamma(x) = log(|Gamma(x)|)`
+
+    Args:
+        x: Input tensor.
+
+    Returns:
+        A tensor with the same shape and floating-point dtype as `x`.
+
+    Example:
+
+    >>> x = np.array([1.0, 2.0, 3.0, 4.0])
+    >>> keras.ops.lgamma(x)
+    array([0.       , 0.       , 0.6931472, 1.7917595], dtype=float32)
+    """
+    if any_symbolic_tensors((x,)):
+        return Lgamma().symbolic_call(x)
+    return _lgamma(x)
