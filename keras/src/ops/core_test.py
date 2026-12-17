@@ -1759,13 +1759,9 @@ class ConvertToTensorFloatxTest(testing.TestCase):
     # x64 is enabled, which is unrelated to this behavior.
     PRESERVED_DTYPES = ["bool", "uint8", "int32", "float16", "float32"]
 
-    def setUp(self):
-        super().setUp()
-        self._floatx = config.floatx()
-
     def tearDown(self):
         super().tearDown()
-        config.set_floatx(self._floatx)
+        config.set_floatx(None)
 
     @parameterized.named_parameters(
         named_product(floatx=["float32", "bfloat16"])

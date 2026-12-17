@@ -628,10 +628,16 @@ def set_dtype_policy(policy):
     ]
 )
 def dtype_policy():
-    """Returns the current default dtype policy object."""
+    """Returns the current default dtype policy object.
+
+    Unless set with `keras.config.set_dtype_policy()`, it uses the `floatx`
+    set with `keras.config.set_floatx()` or in `keras.json`, else
+    `"float32"`, also under `keras.config.x64_mode()` `"enable_x64"`.
+    """
     policy = global_state.get_global_attribute("dtype_policy", None)
     if policy is None:
-        policy = DTypePolicy(config.floatx())
+        # Not `floatx()`, which is float64 in `enable_x64` even when unset.
+        policy = DTypePolicy(config._FLOATX or "float32")
         set_dtype_policy(policy)
     return policy
 

@@ -5900,7 +5900,7 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
     def test_blackman_low_precision_floatx(self, backend_agnostic_ops, floatx):
         config._set_use_backend_agnostic_ops(backend_agnostic_ops)
         self.addCleanup(config._set_use_backend_agnostic_ops, False)
-        self.addCleanup(config.set_floatx, config.floatx())
+        self.addCleanup(config.set_floatx, None)
         config.set_floatx(floatx)
         x = 4097
         out = knp.blackman(x)
@@ -13559,10 +13559,9 @@ class NumpyDtypeTest(testing.TestCase):
     )
     def test_intx(self, op, args, kwargs, expected):
         # TODO: give each op an `OpTest` class with `IntxOpTest` instead.
-        self.addCleanup(config.set_intx, config.intx())
-        config.set_intx("int64")
-        # JAX computes in 32 bits in `off`.
+        # `off` doesn't allow `intx="int64"`. The scope restores it.
         with x64_mode_scope("explicit_x64"):
+            config.set_intx("int64")
             eager = op(*args, **kwargs)
             specs = [KerasTensor(x.shape, x.dtype) for x in args]
             symbolic = op(*specs, **kwargs)
@@ -13917,6 +13916,24 @@ class PowerTest(BinaryOpTest):
                 "kernel."
             )
         self.check_input_dtypes(dtypes)
+
+    @parameterized.named_parameters(
+        named_product(dtype=DEFAULT_INPUT_DTYPES, scalar_side=["left", "right"])
+    )
+    def test_python_scalar_types(self, dtype, scalar_side):
+        (x, _), kwargs = self._first_case()
+        for scalar in (1, 1.0):
+            inputs = (scalar, x) if scalar_side == "left" else (x, scalar)
+            expected_dtypes = None
+            if (
+                config.x64_mode() == "enable_x64"
+                and (dtype, scalar_side) == ("bool", "right")
+                and isinstance(scalar, int)
+            ):
+                # Under `jax_enable_x64`, `jnp.power(bool_array, 1)` is int32
+                # though `jnp.result_type(bool, int)` is int64.
+                expected_dtypes = ["int64"]
+            self.check_input_dtypes((dtype,), inputs, kwargs, expected_dtypes)
 
     def test_incompatible_shapes(self):
         with self.assertRaises(ValueError):

@@ -395,8 +395,8 @@ class OpTestTest(testing.TestCase):
         self.assertEqual(config.floatx(), "float32")
 
     @pytest.mark.skipif(
-        config.backend() == "jax" and config.x64_mode() == "off",
-        reason="JAX computes in 32 bits in `off`",
+        config.backend() not in config._X64_BACKENDS,
+        reason="Needs `explicit_x64`.",
     )
     def test_intx_ignored_fails(self):
         class Case(op_test_case.OpTest, op_test_case.IntxOpTest):
@@ -404,8 +404,10 @@ class OpTestTest(testing.TestCase):
 
         case = Case("test_intx")
         self.addCleanup(case.doCleanups)  # Restores `intx`.
-        with self.assertRaisesRegex(AssertionError, "int64"):
-            case.test_intx()
+        # `off` doesn't allow `intx="int64"`.
+        with x64_mode_scope("explicit_x64"):
+            with self.assertRaisesRegex(AssertionError, "int64"):
+                case.test_intx()
 
     def test_backend_agnostic_variants(self):
         class Case(SquareTest):
