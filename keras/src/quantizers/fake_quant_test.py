@@ -8,6 +8,7 @@ from keras.src import models
 from keras.src import ops
 from keras.src import quantizers
 from keras.src import testing
+from keras.src.backend import config
 from keras.src.backend.common import KerasTensor
 from keras.src.quantizers.fake_quant import FakeQuantWithMinMaxVars
 
@@ -64,6 +65,24 @@ class FakeQuantTest(testing.TestCase):
             axis = kwargs.get("axis")
             self.assertEqual(op.axis, None if axis is None else axis % x.ndim)
             self.assertAllClose(m(x), expected)
+
+    @pytest.mark.skipif(
+        config.backend() != "tensorflow", reason="TensorFlow only."
+    )
+    def test_fake_quant_with_min_max_vars_uses_tf_ops(self):
+        import tensorflow as tf
+
+        @tf.function
+        def fn(x):
+            x = quantizers.fake_quant_with_min_max_vars(x, -1.0, 1.0)
+            return quantizers.fake_quant_with_min_max_vars(
+                x, [-1.0, -1.0], [1.0, 1.0], axis=0
+            )
+
+        graph = fn.get_concrete_function(tf.TensorSpec((2, 3))).graph
+        op_types = {op.type for op in graph.get_operations()}
+        self.assertIn("FakeQuantWithMinMaxVars", op_types)
+        self.assertIn("FakeQuantWithMinMaxVarsPerChannel", op_types)
 
     def test_fake_quant_with_min_max_vars_symbolic_invalid_axis(self):
         # An invalid axis is refused while the graph is built.
