@@ -5591,7 +5591,10 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
             np.trapezoid(y, x=x, axis=1),
         )
 
-    def test_vander(self):
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_vander(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = np.random.random((3,))
         N = 6
 
@@ -13288,9 +13291,14 @@ class NumpyDtypeTest(testing.TestCase):
             expected_dtype,
         )
 
-    @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
-    def test_vander(self, dtype):
+    @parameterized.named_parameters(
+        named_product(BACKEND_AGNOSTIC_OPS, dtype=ALL_DTYPES)
+    )
+    def test_vander(self, backend_agnostic_ops, dtype):
         import jax.numpy as jnp
+
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
 
         x = knp.ones((2,), dtype=dtype)
         x_jax = jnp.ones((2,), dtype=dtype)

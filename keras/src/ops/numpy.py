@@ -9807,7 +9807,7 @@ class Vander(Operation):
         self.increasing = increasing
 
     def call(self, x):
-        return backend.ops.numpy.vander(x, self.N, self.increasing)
+        return _vander(x, self.N, self.increasing)
 
     def compute_output_spec(self, x):
         if self.N is None:
@@ -9868,7 +9868,25 @@ def vander(x, N=None, increasing=False):
 
     if any_symbolic_tensors((x,)):
         return Vander(N=N, increasing=increasing).symbolic_call(x)
-    return backend.ops.numpy.vander(x, N=N, increasing=increasing)
+    return _vander(x, N=N, increasing=increasing)
+
+
+def _vander(x, N=None, increasing=False):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "vander"
+    ):
+        return backend.ops.numpy.vander(x, N=N, increasing=increasing)
+    x = backend.ops.convert_to_tensor(x)
+    if N is None:
+        N = backend.ops.shape(x)[0]
+    if increasing:
+        powers = backend.ops.numpy.arange(N)
+    else:
+        powers = backend.ops.numpy.arange(N - 1, -1, -1)
+    x_powers = backend.ops.numpy.power(
+        backend.ops.numpy.expand_dims(x, -1), powers
+    )
+    return backend.ops.cast(x_powers, canonicalize_dtype(x.dtype))
 
 
 class Var(Operation):
