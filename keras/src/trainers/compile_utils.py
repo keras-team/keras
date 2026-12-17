@@ -767,7 +767,10 @@ class CompileLoss(losses_module.Loss):
                     y_true = [y_true[name] for name in self.output_names]
 
             try:
-                y_true = tree.pack_sequence_as(y_pred, y_true)
+                y_true = tree.pack_sequence_as(
+                    y_pred,
+                    [y_true] if not tree.is_nested(y_true) else y_true,
+                )
             except:
                 # Check case where y_true has the same structure but uses
                 # different (but reconcilable) container types,
