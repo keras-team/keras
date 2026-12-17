@@ -2,8 +2,6 @@ import os.path
 import tempfile
 
 import pytest
-import tensorflow as tf
-from tensorflow.python.eager import context
 
 from keras.src import callbacks
 from keras.src import layers
@@ -16,6 +14,7 @@ from keras.src.backend import config
 from keras.src.models import Sequential
 from keras.src.testing import test_utils
 from keras.src.utils import numerical_utils
+from keras.src.utils.module_utils import tensorflow as tf
 
 
 class SwapEMAWeightsTest(testing.TestCase):
@@ -167,6 +166,8 @@ class SwapEMAWeightsTest(testing.TestCase):
         reason="The distribute test can only run with TF backend.",
     )
     def test_swap_ema_weights_with_tf_distribute(self):
+        from tensorflow.python.eager import context
+
         # Need at least 2 devices for distribution related tests.
         cpus = tf.config.list_physical_devices("CPU")
         context._reset_context()
