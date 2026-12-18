@@ -2905,6 +2905,9 @@ def stack(x, axis=0):
     if len(dtype_set) > 1:
         dtype = dtypes.result_type(*dtype_set)
         x = tree.map_structure(lambda a: convert_to_tensor(a, dtype), x)
+        return tf.stack(x, axis=axis)
+    # Converting up front keeps the trailing dimensions of zero-size arrays.
+    x = [a if tf.is_tensor(a) else convert_to_tensor(a) for a in x]
     return tf.stack(x, axis=axis)
 
 
