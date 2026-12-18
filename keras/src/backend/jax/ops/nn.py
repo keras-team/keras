@@ -278,10 +278,12 @@ def max_pool(
 ):
     data_format = standardize_data_format(data_format)
     num_spatial_dims = inputs.ndim - 2
+    # `strides` defaults to `pool_size`, so it must be resolved before
+    # `pool_size` is expanded to include the batch and channel dimensions.
+    strides = pool_size if strides is None else strides
     pool_size = _convert_to_spatial_operand(
         pool_size, num_spatial_dims, data_format
     )
-    strides = pool_size if strides is None else strides
     strides = _convert_to_spatial_operand(
         strides, num_spatial_dims, data_format
     )
@@ -297,10 +299,12 @@ def average_pool(
 ):
     data_format = standardize_data_format(data_format)
     num_spatial_dims = inputs.ndim - 2
+    # `strides` defaults to `pool_size`, so it must be resolved before
+    # `pool_size` is expanded to include the batch and channel dimensions.
+    strides = pool_size if strides is None else strides
     pool_size = _convert_to_spatial_operand(
         pool_size, num_spatial_dims, data_format
     )
-    strides = pool_size if strides is None else strides
     strides = _convert_to_spatial_operand(
         strides, num_spatial_dims, data_format
     )
