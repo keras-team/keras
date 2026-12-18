@@ -184,6 +184,19 @@ class RandomCorrectnessTest(testing.TestCase):
 
         seed_generator.global_seed_generator().state.assign(seed)
 
+    @parameterized.parameters((0,), (1,), (-1,))
+    def test_shuffle_keeps_slices_together(self, axis):
+        # Row `i` of `x` is `[4i, 4i + 1, 4i + 2, 4i + 3]`, so the pairs
+        # below stay adjacent only if whole slices are permuted together.
+        x_orig = np.arange(4000).reshape(1000, 4).astype("float32")
+        x = x_orig.T if axis != 0 else x_orig
+        y = ops.convert_to_numpy(random.shuffle(x, axis=axis, seed=9))
+        y = y if axis == 0 else y.T
+        self.assertFalse(np.all(y == x_orig))
+        self.assertAllClose(y[:, 1] - y[:, 0], np.ones(1000))
+        self.assertAllClose(y[:, 2] - y[:, 1], np.ones(1000))
+        self.assertAllClose(y[:, 3] - y[:, 2], np.ones(1000))
+
     def test_shuffle(self):
         x = np.arange(100).reshape(10, 10)
 
