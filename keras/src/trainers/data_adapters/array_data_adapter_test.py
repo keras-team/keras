@@ -486,6 +486,29 @@ class TestArrayDataAdapter(data_adapter_test_base.DataAdapterTest):
                 order3 = get_order(it_fn)
                 self.assertNotAllClose(order1, order3)
 
+    @parameterized.named_parameters(
+        ("true", True),
+        ("batch", "batch"),
+    )
+    def test_tf_dataset_reshuffles_every_epoch(self, shuffle):
+        # One dataset iterated several times, as `fit()` does, must not
+        # replay the same order each epoch when there is no sharding.
+        x = np.arange(40, dtype="float32").reshape((40, 1))
+        y = np.zeros((40, 1), dtype="float32")
+        adapter = array_data_adapter.ArrayDataAdapter(
+            x, y, batch_size=5, shuffle=shuffle
+        )
+        dataset = adapter.get_tf_dataset()
+        orders = set()
+        for _ in range(6):
+            order = []
+            for bx, _ in dataset:
+                order.extend(backend.ops.convert_to_numpy(bx)[:, 0].tolist())
+            adapter.on_epoch_end()
+            self.assertEqual(sorted(order), list(range(40)))
+            orders.add(tuple(order))
+        self.assertGreater(len(orders), 1)
+
     @pytest.mark.skipif(config.backend() != "jax", reason="JAX only")
     def test_get_jax_iterator_with_super_batch(self):
         # Even batches: 4 batches with super_batch=2 -> 2 super-batches
