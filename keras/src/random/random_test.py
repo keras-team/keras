@@ -393,6 +393,13 @@ class RandomBehaviorTest(testing.TestCase):
         ):
             random.randint((3, 4), minval=0, maxval=10, dtype="float64")
 
+    @parameterized.parameters(("float16",), ("bfloat16",), ("float32",))
+    def test_uniform_excludes_maxval(self, dtype):
+        res = random.uniform((500_000,), dtype=dtype, seed=1)
+        res = ops.convert_to_numpy(ops.cast(res, "float32"))
+        self.assertLess(res.max(), 1.0)
+        self.assertGreaterEqual(res.min(), 0.0)
+
     def test_uniform_dtype_validation(self):
         with self.assertRaisesRegex(
             ValueError,
