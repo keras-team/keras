@@ -1725,17 +1725,6 @@ class ImageOpsCorrectnessTest(testing.TestCase):
         out = kimage.HSVToRGB()(x)
         self.assertAllClose(out, ref_out.numpy())
 
-    def _skip_resize_if_unsupported(self, interpolation, antialias):
-        if config.backend() == "torch":
-            if interpolation == "bicubic" and antialias is False:
-                self.skipTest(
-                    "Resizing with Bicubic interpolation in "
-                    "PyTorch backend produces noise. Please "
-                    "turn on anti-aliasing. "
-                    f"Received: interpolation={interpolation}, "
-                    f"antialias={antialias}."
-                )
-
     @parameterized.named_parameters(
         named_product(
             interpolation=[
@@ -1750,8 +1739,6 @@ class ImageOpsCorrectnessTest(testing.TestCase):
         )
     )
     def test_resize(self, interpolation, antialias, crop_pad_mode):
-        self._skip_resize_if_unsupported(interpolation, antialias)
-
         crop_to_aspect_ratio = crop_pad_mode == "crop"
         pad_to_aspect_ratio = crop_pad_mode == "pad"
         kwargs = {
@@ -1848,8 +1835,6 @@ class ImageOpsCorrectnessTest(testing.TestCase):
         )
     )
     def test_resize_dtype(self, interpolation, antialias, dtype):
-        self._skip_resize_if_unsupported(interpolation, antialias)
-
         if dtype == "float64":
             x = np.random.random((2, 30, 30, 3)).astype("float64") * 255
             out = kimage.resize(
@@ -1932,36 +1917,41 @@ class ImageOpsCorrectnessTest(testing.TestCase):
         self.assertEqual(standardize_dtype(out.dtype), "uint8")
         self.assertAllClose(out, expected, atol=1e-4)
 
+    def test_resize_bicubic_matches_keys_kernel(self):
+        # Reference: separable cubic convolution with the Keys kernel
+        # (a=-0.5), with the weights renormalized at the borders.
+        def keys(x):
+            x = np.abs(x)
+            return np.where(
+                x < 1,
+                (1.5 * x - 2.5) * x * x + 1,
+                np.where(x < 2, ((-0.5 * x + 2.5) * x - 4) * x + 2, 0.0),
+            )
+
+        def weights(m, n):
+            sample = (np.arange(n) + 0.5) * m / n - 0.5
+            w = keys(sample[None, :] - np.arange(m)[:, None])
+            return w / w.sum(axis=0, keepdims=True)
+
+        x = np.random.RandomState(3).rand(1, 6, 7, 2).astype("float32")
+        wh, ww = weights(6, 11), weights(7, 9)
+        expected = np.einsum("bhwc,hi,wj->bijc", x, wh, ww)
+        out = kimage.resize(x, (11, 9), interpolation="bicubic")
+        # TensorFlow differs slightly at the borders, but a kernel with a
+        # different coefficient (e.g. -0.75) is off by much more.
+        self.assertAllClose(out, expected, atol=5e-3)
+
     def test_resize_uint8_round_saturate(self):
         x = np.array([0, 1, 254, 255], dtype="uint8").reshape(1, 2, 2, 1)
         expected = np.array(
-            # OpenCV as gold standard. Same for `torch` backend.
-            (
-                [
-                    [0, 0, 0, 0],
-                    [57, 58, 58, 59],
-                    [196, 197, 197, 198],
-                    [255, 255, 255, 255],
-                ]
-                if "torch" == config.backend()
-                # Resize without `round` and `saturate_cast` - differences in
-                # 16 points
-                # [
-                #     [234, 234, 235, 235],
-                #     [-5, -6, -5, -6],
-                #     [5, 4, 5, 4],
-                #     [-235, -235, -234, -234],
-                # ]
-                #
-                # Resize with `round` and `saturate_cast` - differences in
-                # 8 points
-                else [
-                    [0, 0, 0, 0],
-                    [53, 53, 53, 54],
-                    [201, 202, 202, 202],
-                    [255, 255, 255, 255],
-                ]
-            ),
+            # Resize with `round` and `saturate_cast` - differences in 8 points
+            # compared to a resize without them.
+            [
+                [0, 0, 0, 0],
+                [53, 53, 53, 54],
+                [201, 202, 202, 202],
+                [255, 255, 255, 255],
+            ],
             dtype="uint8",
         ).reshape(1, 4, 4, 1)
         out = kimage.resize(
