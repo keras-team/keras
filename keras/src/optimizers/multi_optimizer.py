@@ -1,6 +1,8 @@
 import re
 from collections.abc import MutableMapping
 
+import numpy as np
+
 from keras.src.api_export import keras_export
 from keras.src.optimizers.loss_scale_optimizer import LossScaleOptimizer
 from keras.src.optimizers.optimizer import Optimizer
@@ -392,23 +394,30 @@ class MultiOptimizer(Optimizer):
                 f"'{self.name}' with a weight list of length {len(weights)}, "
                 f"but the optimizer was expecting {len(all_variables)} weights."
             )
+        normalized_weights = []
         for variable, weight in zip(all_variables, weights):
-            if variable.shape != weight.shape:
+            if getattr(weight, "shape", None) is None:
+                weight = np.asarray(weight)
+            weight_shape = tuple(int(d) for d in weight.shape)
+            if variable.shape != weight_shape:
                 raise ValueError(
                     f"Optimizer variable {self._var_key(variable)} has shape "
-                    f"{str(variable.shape)} not compatible with provided "
-                    f"weight shape {str(weight.shape)}."
+                    f"{variable.shape} not compatible with provided "
+                    f"weight shape {weight_shape}."
                 )
+            normalized_weights.append(weight)
 
         own_var_count = len(self._variables)
-        for variable, weight in zip(self._variables, weights[:own_var_count]):
+        for variable, weight in zip(
+            self._variables, normalized_weights[:own_var_count]
+        ):
             variable.assign(weight)
 
         idx = own_var_count
         for opt in self._inner_optimizers:
             num_opt_vars = len(opt.variables)
             if num_opt_vars > 0:
-                opt_weights = weights[idx : idx + num_opt_vars]
+                opt_weights = normalized_weights[idx : idx + num_opt_vars]
                 if opt.built:
                     opt.set_weights(opt_weights)
                 else:

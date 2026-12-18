@@ -783,6 +783,18 @@ class MultiOptimizerTest(testing.TestCase):
         # Ensure failed validation did not partially mutate earlier variables.
         self.assertEqual(int(multi_opt.iterations), 0)
 
+        # Ensure nested Python lists / scalars work without AttributeError.
+        list_weights = [w.tolist() for w in weights]
+        list_weights[0] = 5
+        multi_opt.set_weights(list_weights)
+        self.assertEqual(int(multi_opt.iterations), 5)
+
+        bad_list_weights = list(list_weights)
+        bad_list_weights[-1] = [[1.0, 2.0, 3.0]]
+        with self.assertRaisesRegex(ValueError, "not compatible with provided"):
+            multi_opt.set_weights(bad_list_weights)
+        self.assertEqual(int(multi_opt.iterations), 5)
+
     def test_finalize_variable_values_before_build(self):
         multi_opt = optimizers.MultiOptimizer(
             optimizers.OptimizerMap(default_optimizer=optimizers.SGD())
