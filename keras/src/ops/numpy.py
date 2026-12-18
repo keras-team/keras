@@ -7308,7 +7308,7 @@ class Prod(ReductionOperation):
         if self.dtype is None:
             return super().compute_output_spec(x)
         dtype = self.dtype
-        # TODO: torch doesn't support uint32
+        # Torch doesn't support uint32.
         if config.backend() == "torch" and dtype == "uint32":
             dtype = "int32"
         return KerasTensor(
