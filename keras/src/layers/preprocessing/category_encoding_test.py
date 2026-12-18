@@ -4,6 +4,7 @@ from absl.testing import parameterized
 from keras.src import backend
 from keras.src import layers
 from keras.src import testing
+from keras.src.testing.test_utils import named_product
 from keras.src.utils.module_utils import tensorflow as tf
 
 TEST_CASES = [{"testcase_name": "dense", "sparse": False}]
@@ -353,3 +354,38 @@ class CategoryEncodingTest(testing.TestCase):
         expected_output = np.array([[0, 2, 1, 1], [2, 1, 0, 1]])
         output = layer(input_array)
         self.assertAllClose(output, expected_output)
+
+    @parameterized.named_parameters(
+        named_product(
+            output_mode=["one_hot", "multi_hot", "count"],
+            policy=["mixed_float16", "mixed_bfloat16", "float16", "bfloat16"],
+        )
+    )
+    def test_mixed_and_half_precision_dtypes(self, output_mode, policy):
+        input_array = np.array([[0, 1, 1], [3, 4, 2]], dtype="int32")
+        layer = layers.CategoryEncoding(
+            num_tokens=5, output_mode=output_mode, dtype=policy
+        )
+        symbolic = layer(
+            layers.Input(batch_shape=input_array.shape, dtype="int32")
+        )
+        outputs = layer(input_array)
+        self.assertEqual(symbolic.dtype, layer.compute_dtype)
+        self.assertDType(outputs, layer.compute_dtype)
+
+    @parameterized.named_parameters(
+        named_product(input_dtype=["int8", "uint8", "int32", "int64"])
+    )
+    def test_multi_hot_integer_index_dtypes(self, input_dtype):
+        input_array = np.array([[0, 1, 1], [3, 4, 2]], dtype=input_dtype)
+        layer = layers.CategoryEncoding(num_tokens=5, output_mode="multi_hot")
+        symbolic = layer(
+            layers.Input(batch_shape=input_array.shape, dtype=input_dtype)
+        )
+        outputs = layer(input_array)
+        self.assertEqual(symbolic.dtype, layer.compute_dtype)
+        self.assertDType(outputs, layer.compute_dtype)
+        self.assertAllClose(
+            outputs,
+            np.array([[1, 1, 0, 0, 0], [0, 0, 1, 1, 1]], dtype="float32"),
+        )

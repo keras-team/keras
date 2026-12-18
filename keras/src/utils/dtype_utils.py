@@ -1,4 +1,5 @@
 from keras.src import ops
+from keras.src.backend.common import is_int_dtype
 from keras.src.backend.common import standardize_dtype
 
 DTYPE_TO_SIZE = {
@@ -65,3 +66,16 @@ def cast_to_common_dtype(tensors):
         tensors = [ops.cast(x, highest_float) for x in tensors]
 
     return tensors
+
+
+def cast_int_and_bool(x, dtype):
+    """Casts an integer or bool tensor to `dtype`.
+
+    Autocast changes only floating-point inputs. A layer whose `call()` runs
+    floating-point math uses this function to give an integer or bool input
+    the compute dtype of the layer. Other tensors are returned unchanged.
+    """
+    x_dtype = standardize_dtype(x.dtype)
+    if is_int_dtype(x_dtype) or x_dtype == "bool":
+        return ops.cast(x, dtype)
+    return x

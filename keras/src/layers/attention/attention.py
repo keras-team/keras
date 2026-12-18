@@ -4,6 +4,7 @@ from keras.src.api_export import keras_export
 from keras.src.backend.common import KerasTensor
 from keras.src.backend.common import standardize_dtype
 from keras.src.layers.layer import Layer
+from keras.src.utils import dtype_utils
 
 
 @keras_export("keras.layers.Attention")
@@ -239,9 +240,13 @@ class Attention(Layer):
         use_causal_mask=False,
     ):
         self._validate_inputs(inputs=inputs, mask=mask)
-        q = inputs[0]
-        v = inputs[1]
-        k = inputs[2] if len(inputs) > 2 else v
+        q = dtype_utils.cast_int_and_bool(inputs[0], self.compute_dtype)
+        v = dtype_utils.cast_int_and_bool(inputs[1], self.compute_dtype)
+        k = (
+            dtype_utils.cast_int_and_bool(inputs[2], self.compute_dtype)
+            if len(inputs) > 2
+            else v
+        )
         q_mask = mask[0] if mask else None
         v_mask = mask[1] if mask else None
         scores = self._calculate_scores(query=q, key=k)
