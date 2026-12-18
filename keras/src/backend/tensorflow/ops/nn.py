@@ -21,6 +21,7 @@ from keras.src.backend.common.backend_utils import (
 from keras.src.backend.common.backend_utils import (
     compute_conv_transpose_output_shape,
 )
+from keras.src.backend.common.backend_utils import probability_floor
 from keras.src.backend.tensorflow.ops.core import cast
 from keras.src.backend.tensorflow.ops.core import convert_to_tensor
 
@@ -1504,7 +1505,11 @@ def categorical_crossentropy(target, output, from_logits=False, axis=-1):
     output = output / tf.reduce_sum(output, axis, keepdims=True)
 
     # Compute cross entropy from probabilities.
-    output = tf.clip_by_value(output, config.epsilon(), 1.0 - config.epsilon())
+    output = tf.clip_by_value(
+        output,
+        probability_floor(standardize_dtype(output.dtype)),
+        1.0 - config.epsilon(),
+    )
     return -tf.reduce_sum(target * tf.math.log(output), axis)
 
 
@@ -1563,7 +1568,9 @@ def sparse_categorical_crossentropy(target, output, from_logits=False, axis=-1):
 
     if not from_logits:
         output = tf.clip_by_value(
-            output, config.epsilon(), 1 - config.epsilon()
+            output,
+            probability_floor(standardize_dtype(output.dtype)),
+            1 - config.epsilon(),
         )
         output = tf.math.log(output)
 
@@ -1616,7 +1623,11 @@ def binary_crossentropy(target, output, from_logits=False):
         )
 
     # Compute cross entropy from probabilities.
-    output = tf.clip_by_value(output, config.epsilon(), 1.0 - config.epsilon())
+    output = tf.clip_by_value(
+        output,
+        probability_floor(standardize_dtype(output.dtype)),
+        1.0 - config.epsilon(),
+    )
     bce = target * tf.math.log(output)
     bce += (1 - target) * tf.math.log(1 - output)
     return -bce
