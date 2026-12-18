@@ -309,8 +309,9 @@ def in_top_k(targets, predictions, k):
     """Checks if the targets are in the top-k predictions.
 
     Args:
-        targets: A tensor of true labels.
-        predictions: A tensor of predicted labels.
+        targets: An integer tensor of true class indices.
+        predictions: A tensor of per-class scores with classes on the last
+            axis. The shape is `targets.shape + (num_classes,)`.
         k: An integer representing the number of predictions to consider.
 
     Returns:
@@ -319,13 +320,14 @@ def in_top_k(targets, predictions, k):
 
     Example:
 
-    >>> targets = keras.ops.convert_to_tensor([2, 5, 3])
+    >>> targets = keras.ops.convert_to_tensor([2, 0, 3])
     >>> predictions = keras.ops.convert_to_tensor(
     ... [[0.1, 0.4, 0.6, 0.9, 0.5],
     ...  [0.1, 0.7, 0.9, 0.8, 0.3],
     ...  [0.1, 0.6, 0.9, 0.9, 0.5]])
-    >>> in_top_k(targets, predictions, k=3)
-    array([ True False  True], shape=(3,), dtype=bool)
+    >>> result = keras.ops.in_top_k(targets, predictions, k=3)
+    >>> keras.ops.convert_to_numpy(result).tolist()
+    [True, False, True]
     """
     if any_symbolic_tensors((targets, predictions)):
         return InTopK(k).symbolic_call(targets, predictions)
