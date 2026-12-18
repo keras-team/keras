@@ -146,6 +146,80 @@ class SwapEMAWeightsTest(testing.TestCase):
         )
 
     @pytest.mark.requires_trainable_backend
+    def test_swap_ema_weights_on_epoch_with_early_stopping(self):
+        def run_fit(callbacks_fn):
+            model = self._get_compiled_model()
+            model.fit(
+                self.x_train,
+                self.y_train,
+                epochs=5,
+                callbacks=callbacks_fn(),
+            )
+            return model.get_weights()
+
+        def make_es():
+            return callbacks.EarlyStopping(
+                monitor="loss", patience=1, min_delta=100.0
+            )
+
+        baseline_weights = run_fit(
+            lambda: [callbacks.SwapEMAWeights(swap_on_epoch=False), make_es()]
+        )
+        ema_first_weights = run_fit(
+            lambda: [callbacks.SwapEMAWeights(swap_on_epoch=True), make_es()]
+        )
+        es_first_weights = run_fit(
+            lambda: [make_es(), callbacks.SwapEMAWeights(swap_on_epoch=True)]
+        )
+
+        for w_base, w_ema_first, w_es_first in zip(
+            baseline_weights, ema_first_weights, es_first_weights
+        ):
+            self.assertAllClose(w_ema_first, w_base)
+            self.assertAllClose(w_es_first, w_base)
+
+    @pytest.mark.requires_trainable_backend
+    def test_swap_ema_weights_on_epoch_with_batch_stop_training(self):
+        class StopOnBatchCallback(callbacks.Callback):
+            def on_train_batch_end(self, batch, logs=None):
+                self.model.stop_training = True
+
+        model_base = self._get_compiled_model()
+        model_base.fit(
+            self.x_train,
+            self.y_train,
+            epochs=5,
+            callbacks=[
+                callbacks.SwapEMAWeights(swap_on_epoch=False),
+                StopOnBatchCallback(),
+            ],
+        )
+
+        model_swap = self._get_compiled_model()
+        model_swap.fit(
+            self.x_train,
+            self.y_train,
+            epochs=5,
+            callbacks=[
+                callbacks.SwapEMAWeights(swap_on_epoch=True),
+                StopOnBatchCallback(),
+            ],
+        )
+
+        for w_base, w_swap in zip(
+            model_base.get_weights(), model_swap.get_weights()
+        ):
+            self.assertAllClose(w_swap, w_base)
+
+        self.assertFalse(
+            getattr(
+                model_swap.optimizer.finalize_variable_values,
+                "_is_swap_ema_wrapper",
+                False,
+            )
+        )
+
+    @pytest.mark.requires_trainable_backend
     def test_swap_ema_weights_with_loss_scale_optimizer(self):
         model = self._get_compiled_model(loss_scale=True)
         history = model.fit(
