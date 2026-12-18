@@ -2769,6 +2769,110 @@ class TestTrainer(testing.TestCase):
 
         self.assertAlmostEqual(partial_logs["loss"] * 3, logs["loss"])
 
+    @parameterized.named_parameters(
+        ("eager", True),
+        ("graph", False),
+    )
+    @pytest.mark.requires_trainable_backend
+    def test_partial_target_sgd(self, run_eagerly):
+        self._test_partial_target_sgd(run_eagerly, jit_compile=False)
+
+    @pytest.mark.requires_trainable_backend
+    @pytest.mark.skipif(
+        config.backend() == "torch",
+        reason="Torch compilation is tested separately.",
+    )
+    def test_partial_target_sgd_jit(self):
+        self._test_partial_target_sgd(run_eagerly=False, jit_compile=True)
+
+    def _test_partial_target_sgd(self, run_eagerly, jit_compile):
+        x = np.array([[1.0], [2.0]], dtype="float32")
+        y = np.array([[2.0], [1.0]], dtype="float32")
+        for wrapped in (True, False):
+            inputs = layers.Input((1,))
+            prediction = layers.Dense(
+                1, use_bias=False, kernel_initializer="ones"
+            )(inputs)
+            auxiliary = layers.Rescaling(3.0)(inputs)
+            model = models.Model(inputs, [prediction, auxiliary])
+            model.compile(
+                optimizer=optimizers.SGD(learning_rate=1 / 32),
+                loss=["mse", None],
+                run_eagerly=run_eagerly,
+                jit_compile=jit_compile,
+            )
+            target = [y] if wrapped else y
+            model._symbolic_build(data_batch=(x, target))
+            self.assertAllClose(
+                model.compute_loss(x=x, y=target, y_pred=model(x)), 1.0
+            )
+            logs = model.test_on_batch(x, target, return_dict=True)
+            self.assertAllClose(logs["loss"], 1.0)
+            self.assertAllClose(model.get_weights()[0], [[1.0]])
+            model.reset_metrics()
+            logs = model.train_on_batch(x, target, return_dict=True)
+            # J(t)=(5*t*t-8*t+5)/2, so J(1)=J'(1)=1.
+            self.assertAllClose(logs["loss"], 1.0)
+            self.assertAllClose(model.get_weights()[0], [[31 / 32]])
+
+    @parameterized.named_parameters(
+        ("eager", True),
+        ("graph", False),
+    )
+    @pytest.mark.requires_trainable_backend
+    def test_partial_target_fit_remainder(self, run_eagerly):
+        self._test_partial_target_fit_remainder(run_eagerly, jit_compile=False)
+
+    @pytest.mark.requires_trainable_backend
+    @pytest.mark.skipif(
+        config.backend() == "torch",
+        reason="Torch compilation is tested separately.",
+    )
+    def test_partial_target_fit_remainder_jit(self):
+        self._test_partial_target_fit_remainder(
+            run_eagerly=False, jit_compile=True
+        )
+
+    def _test_partial_target_fit_remainder(self, run_eagerly, jit_compile):
+        class RecordWeights(Callback):
+            def __init__(self):
+                super().__init__()
+                self.weights = []
+
+            def on_train_batch_end(self, batch, logs=None):
+                self.weights.append(self.model.get_weights()[0].copy())
+
+        x = np.array([[1.0], [1.0], [1.0], [1.0], [2.0]], dtype="float32")
+        y = np.array([[1.5], [1.5], [1.5], [2.0], [1.0]], dtype="float32")
+        for wrapped in (True, False):
+            inputs = layers.Input((1,))
+            prediction = layers.Dense(
+                1, use_bias=False, kernel_initializer="ones"
+            )(inputs)
+            model = models.Model(
+                inputs, [prediction, layers.Rescaling(3.0)(inputs)]
+            )
+            model.compile(
+                optimizer=optimizers.SGD(learning_rate=1 / 32),
+                loss=["mse", None],
+                run_eagerly=run_eagerly,
+                jit_compile=jit_compile,
+            )
+            recorder = RecordWeights()
+            model.fit(
+                x,
+                [y] if wrapped else y,
+                batch_size=3,
+                epochs=1,
+                shuffle=False,
+                callbacks=[recorder],
+                verbose=0,
+            )
+            self.assertLen(recorder.weights, 2)
+            self.assertAllClose(recorder.weights[0], [[33 / 32]])
+            self.assertAllClose(recorder.weights[1], [[1019 / 1024]])
+            self.assertAllClose(model.get_weights()[0], [[1019 / 1024]])
+
     def test_symbolic_build(self):
         class ExampleModelWithTrainingArgs(Trainer, layers.Layer):
             def __init__(self, units):
