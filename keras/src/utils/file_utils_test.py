@@ -1,4 +1,5 @@
 import hashlib
+import ntpath
 import os
 import tarfile
 import urllib
@@ -489,6 +490,45 @@ class GetFileTest(test_case.TestCase):
                 ValueError, "Can't parse the file name from the origin"
             ):
                 _ = file_utils.get_file(origin=origin, cache_dir=cache_dir)
+
+    @parameterized.named_parameters(
+        ("curdir", os.curdir, False),
+        ("pardir", os.pardir, False),
+        ("pardir_extract", os.pardir, True),
+        ("separator", os.path.join("subdir", "file.txt"), False),
+    )
+    def test_get_file_rejects_invalid_fname(self, fname, extract):
+        cache_dir = self.get_temp_dir()
+        origin = self._make_origin_file()
+        with self.assertRaisesRegex(
+            ValueError, "Paths are no longer accepted as the `fname` argument"
+        ):
+            file_utils.get_file(
+                fname=fname,
+                origin=origin,
+                extract=extract,
+                cache_dir=cache_dir,
+            )
+
+    @parameterized.named_parameters(
+        ("drive_relative_file", "Z:test.txt"),
+        ("drive_only", "C:"),
+    )
+    def test_get_file_rejects_windows_drive_fname(self, fname):
+        cache_dir = self.get_temp_dir()
+        origin = self._make_origin_file()
+        with (
+            patch.object(os.path, "splitdrive", ntpath.splitdrive),
+            self.assertRaisesRegex(
+                ValueError,
+                "Paths are no longer accepted as the `fname` argument",
+            ),
+        ):
+            file_utils.get_file(
+                fname=fname,
+                origin=origin,
+                cache_dir=cache_dir,
+            )
 
     def _make_origin_file(self, content="data"):
         """Writes a source file and returns its `file://` origin URL."""
