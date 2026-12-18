@@ -1431,6 +1431,27 @@ class CoreOpsCorrectnessTest(testing.TestCase):
         output = ops.vectorized_map(fn, [np.ones((2, 3)), np.ones((2, 3))])
         self.assertAllClose(output, 2 * np.ones((2, 3)))
 
+        # Case: nested input and output
+        def fn(elems):
+            return {"sum": elems["x"] + elems["y"][0], "x": (elems["x"],)}
+
+        x = np.random.rand(2, 3).astype("float32")
+        output = ops.vectorized_map(fn, {"x": x, "y": [x]})
+        self.assertAllClose(output["sum"], 2 * x)
+        self.assertIsInstance(output["x"], tuple)
+        self.assertAllClose(output["x"][0], x)
+
+        # Case: tuple input and output
+        output = ops.vectorized_map(lambda e: (e[1], e[0]), (x, 2 * x))
+        self.assertIsInstance(output, tuple)
+        self.assertAllClose(output[0], 2 * x)
+        self.assertAllClose(output[1], x)
+
+        # Case: output that does not depend on the input
+        c = ops.convert_to_tensor(np.ones((4,), "float32"))
+        output = ops.vectorized_map(lambda e: (e, c), x)
+        self.assertAllClose(output[1], np.ones((2, 4)))
+
     @parameterized.named_parameters(
         [
             {
