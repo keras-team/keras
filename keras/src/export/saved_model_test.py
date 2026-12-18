@@ -460,6 +460,98 @@ class ExportArchiveTest(testing.TestCase):
         # Test with a different batch size
         revived_model.call(tf.random.normal((6, 10)))
 
+    def test_no_empty_variable_collections_without_track(self):
+        temp_filepath = os.path.join(self.get_temp_dir(), "exported_model")
+        model = get_model()
+        ref_input = tf.random.normal((3, 10))
+        ref_output = model(ref_input)
+
+        # Endpoints capture their variables, so `track()` isn't needed.
+        export_archive = saved_model.ExportArchive()
+        export_archive.add_endpoint(
+            "call",
+            model.__call__,
+            input_signature=[tf.TensorSpec(shape=(None, 10), dtype=tf.float32)],
+            **self.add_endpoint_kwargs,
+        )
+        export_archive.write_out(temp_filepath)
+        revived_model = tf.saved_model.load(temp_filepath)
+        self.assertAllClose(
+            revived_model.call(ref_input),
+            ref_output,
+            tpu_atol=0.01,
+            tpu_rtol=0.01,
+        )
+        # The default collections are empty, so they aren't written out.
+        for name in (
+            "variables",
+            "trainable_variables",
+            "non_trainable_variables",
+        ):
+            self.assertFalse(hasattr(revived_model, name), msg=name)
+        # The weights are still saved, exactly once. (On JAX, without
+        # `track()` jax2tf embeds the weights as constants instead.)
+        if config.backend() != "jax":
+            reader = tf.train.load_checkpoint(
+                os.path.join(temp_filepath, "variables", "variables")
+            )
+            stored_values = sum(
+                int(np.prod(shape))
+                for key, shape in reader.get_variable_to_shape_map().items()
+                if "CHECKPOINTABLE" not in key
+            )
+            self.assertEqual(stored_values, model.count_params())
+        # The archive still exposes them and can track and save again.
+        self.assertEmpty(export_archive.variables)
+        export_archive.track(model)
+        self.assertLen(export_archive.variables, 8)
+        temp_filepath_2 = os.path.join(self.get_temp_dir(), "exported_model_2")
+        export_archive.write_out(temp_filepath_2)
+        revived_model = tf.saved_model.load(temp_filepath_2)
+        self.assertLen(revived_model.variables, 8)
+        self.assertLen(revived_model.trainable_variables, 6)
+        self.assertLen(revived_model.non_trainable_variables, 2)
+
+    def test_tracked_model_keeps_empty_variable_collection(self):
+        # If anything is tracked, all three collections are written, even
+        # one that is empty (here: no non-trainable variables).
+        temp_filepath = os.path.join(self.get_temp_dir(), "exported_model")
+        model = models.Sequential([layers.Input((10,)), layers.Dense(2)])
+        export_archive = saved_model.ExportArchive()
+        export_archive.track(model)
+        export_archive.add_endpoint(
+            "call",
+            model.__call__,
+            input_signature=[tf.TensorSpec(shape=(None, 10), dtype=tf.float32)],
+            **self.add_endpoint_kwargs,
+        )
+        export_archive.write_out(temp_filepath)
+        revived_model = tf.saved_model.load(temp_filepath)
+        self.assertLen(revived_model.variables, 2)
+        self.assertLen(revived_model.trainable_variables, 2)
+        self.assertLen(revived_model.non_trainable_variables, 0)
+
+    def test_tracked_model_without_weights_keeps_variable_collections(self):
+        # `track()` was called, so the collections are written even though
+        # the model has no variables at all.
+        temp_filepath = os.path.join(self.get_temp_dir(), "exported_model")
+        model = models.Sequential(
+            [layers.Input((10,)), layers.Activation("relu")]
+        )
+        export_archive = saved_model.ExportArchive()
+        export_archive.track(model)
+        export_archive.add_endpoint(
+            "call",
+            model.__call__,
+            input_signature=[tf.TensorSpec(shape=(None, 10), dtype=tf.float32)],
+            **self.add_endpoint_kwargs,
+        )
+        export_archive.write_out(temp_filepath)
+        revived_model = tf.saved_model.load(temp_filepath)
+        self.assertLen(revived_model.variables, 0)
+        self.assertLen(revived_model.trainable_variables, 0)
+        self.assertLen(revived_model.non_trainable_variables, 0)
+
     def test_low_level_model_export_with_alias(self):
         temp_filepath = os.path.join(self.get_temp_dir(), "exported_model")
 
