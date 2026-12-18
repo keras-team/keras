@@ -431,6 +431,11 @@ def convert_to_tensor(x, dtype=None, sparse=None, ragged=None):
         else:
             x = x.to(device=device, dtype=to_torch_dtype(dtype))
         return x
+    if isinstance(x, np.generic):
+        # NumPy scalars carry a dtype. `np.float64` is also a Python `float`
+        # (and `np.complex128` is a `complex`), so convert it as an array to
+        # keep its dtype.
+        x = np.asarray(x)
     if isinstance(x, (bool, int, float, complex)):
         if dtype is not None:
             dt = to_torch_dtype(dtype)

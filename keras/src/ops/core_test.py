@@ -1735,6 +1735,24 @@ class CoreOpsDtypeTest(testing.TestCase):
             for value in (x, np.ones((2,), dtype="int64")):
                 self.assertDType(ops.convert_to_tensor(value), "int32")
                 self.assertDType(ops.convert_to_tensor(value, "int64"), "int64")
+            self.assertDType(ops.convert_to_tensor(np.float64(2.0)), "float32")
+
+    @pytest.mark.skipif(
+        config.backend() not in config._X64_BACKENDS,
+        reason="Needs `explicit_x64` support.",
+    )
+    def test_convert_to_tensor_with_numpy_float64_scalar_explicit_x64(self):
+        if config.backend() == "torch":
+            from keras.src.backend.torch.ops.core import get_device
+
+            if "mps" in str(get_device()):
+                self.skipTest("MPS does not support float64.")
+        with x64_mode_scope("explicit_x64"):
+            self.assertDType(ops.convert_to_tensor(np.float64(2.0)), "float64")
+            if backend.SUPPORTS_COMPLEX_DTYPES:
+                self.assertDType(
+                    ops.convert_to_tensor(np.complex128(1 + 2j)), "complex128"
+                )
 
     @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
     def test_saturate_cast(self, dtype):
