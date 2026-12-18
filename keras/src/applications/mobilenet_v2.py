@@ -113,6 +113,7 @@ def MobileNetV2(
     Returns:
         A model instance.
     """
+    imagenet_utils.validate_pooling(pooling)
     if not (weights in {"imagenet", None} or file_utils.exists(weights)):
         raise ValueError(
             "The `weights` argument should be either "
