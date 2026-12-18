@@ -269,6 +269,11 @@ class BackupAndRestoreCallbackTest(testing.TestCase):
         )
         with file_utils.File(cbk._training_metadata_path, "r") as f:
             saved_metadata = f.read()
+        self.assertEqual(int(model.layers[0].counter.value), 2 * 3)
+
+        # Change the weights so that a save of the new weights would be
+        # detected after restoring.
+        model.layers[0].counter.assign(100.0)
 
         # Simulate a crash after the metadata file is opened for writing and
         # before its content is written.
@@ -288,11 +293,13 @@ class BackupAndRestoreCallbackTest(testing.TestCase):
         with file_utils.File(cbk._training_metadata_path, "r") as f:
             self.assertEqual(f.read(), saved_metadata)
 
-        # Training resumes from the last complete backup.
+        # Training resumes from the last complete backup, with the weights
+        # matching the training metadata.
         hist = model.fit(
             x_train, y_train, batch_size=4, callbacks=[cbk], epochs=4, verbose=0
         )
         self.assertEqual(hist.epoch, [2, 3])
+        self.assertEqual(int(model.layers[0].counter.value), 4 * 3)
 
     # Checking if after interruption, when model is deleted
     @pytest.mark.requires_trainable_backend

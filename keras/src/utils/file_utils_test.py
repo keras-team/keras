@@ -933,10 +933,12 @@ class RemotePathTest(test_case.TestCase):
                 ],
             )
 
+            with file_utils.File(src, "w") as f:
+                f.write("renamed")
             file_utils.rename(src, dst)  # Overwrites.
             self.assertFalse(file_utils.exists(src))
             with file_utils.File(dst, "r") as f:
-                self.assertEqual(f.read(), "new")
+                self.assertEqual(f.read(), "renamed")
 
             file_utils.remove(dst)
             self.assertFalse(file_utils.exists(dst))

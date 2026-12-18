@@ -104,9 +104,10 @@ class BackupAndRestore(Callback):
         self._prev_training_metadata_path = (
             f"{self._training_metadata_path}.bkp"
         )
-        # Each backup file is written to a temporary path in `backup_dir` and
-        # then renamed into place, so an interruption during a save never
-        # leaves a partially written file at the final path.
+        # Both backup files are first written to temporary paths in
+        # `backup_dir` and only then renamed into place, so an interruption
+        # during a save never leaves a partially written file at a final path,
+        # nor new weights paired with stale training metadata.
         self._tmp_weights_path = file_utils.join(
             backup_dir, "latest.tmp.weights.h5"
         )
@@ -190,14 +191,16 @@ class BackupAndRestore(Callback):
             file_utils.copy(
                 self._training_metadata_path, self._prev_training_metadata_path
             )
+        # Write both temporary files before renaming either of them, so the
+        # weights and training metadata at the final paths stay consistent.
         self.model.save_weights(filepath=self._tmp_weights_path, overwrite=True)
-        file_utils.rename(self._tmp_weights_path, self._weights_path)
         training_metadata = {
             "epoch": self._current_epoch,
             "batch": self._last_batch_seen,
         }
         with file_utils.File(self._tmp_training_metadata_path, "w") as f:
             f.write(json.dumps(training_metadata))
+        file_utils.rename(self._tmp_weights_path, self._weights_path)
         file_utils.rename(
             self._tmp_training_metadata_path, self._training_metadata_path
         )
