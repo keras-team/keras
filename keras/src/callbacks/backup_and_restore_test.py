@@ -300,6 +300,52 @@ class BackupAndRestoreCallbackTest(testing.TestCase):
         )
         self.assertEqual(hist.epoch, [2, 3])
         self.assertEqual(int(model.layers[0].counter.value), 4 * 3)
+        self.assertFalse(file_utils.exists(cbk._tmp_weights_path))
+        self.assertFalse(file_utils.exists(cbk._tmp_training_metadata_path))
+
+    # Checking if an interruption between renaming the weights and renaming
+    # the training metadata into place is completed on the next run, so the
+    # restored weights match the restored training metadata
+    @pytest.mark.requires_trainable_backend
+    def test_interrupted_between_renames_completes_save(self):
+        temp_dir = self.get_temp_dir()
+        backup_dir = file_utils.join(temp_dir, "subdir")
+
+        model = self.make_model()
+        cbk = callbacks.BackupAndRestore(
+            backup_dir=backup_dir, save_freq="epoch", delete_checkpoint=False
+        )
+
+        x_train = np.random.random((10, 3))
+        y_train = np.random.random((10, 1))
+        model.fit(
+            x_train, y_train, batch_size=4, callbacks=[cbk], epochs=2, verbose=0
+        )
+        self.assertEqual(int(model.layers[0].counter.value), 2 * 3)
+
+        # Save a new state (epoch 3, counter 100) and simulate a crash after
+        # the weights are renamed into place, before the training metadata.
+        cbk._current_epoch = 3
+        model.layers[0].counter.assign(100.0)
+        real_rename = file_utils.rename
+
+        def interrupted_rename(src, dst):
+            if "training_metadata" in str(dst):
+                raise RuntimeError("RenameInterruption")
+            return real_rename(src, dst)
+
+        with mock.patch.object(file_utils, "rename", interrupted_rename):
+            with self.assertRaisesRegex(RuntimeError, "RenameInterruption"):
+                cbk._save_model()
+
+        # Training resumes from the new state: epoch 3 with counter 100.
+        hist = model.fit(
+            x_train, y_train, batch_size=4, callbacks=[cbk], epochs=5, verbose=0
+        )
+        self.assertEqual(hist.epoch, [3, 4])
+        self.assertEqual(int(model.layers[0].counter.value), 100 + 2 * 3)
+        self.assertFalse(file_utils.exists(cbk._tmp_weights_path))
+        self.assertFalse(file_utils.exists(cbk._tmp_training_metadata_path))
 
     # Checking if after interruption, when model is deleted
     @pytest.mark.requires_trainable_backend

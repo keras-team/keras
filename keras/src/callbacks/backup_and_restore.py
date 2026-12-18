@@ -106,8 +106,10 @@ class BackupAndRestore(Callback):
         )
         # Both backup files are first written to temporary paths in
         # `backup_dir` and only then renamed into place, so an interruption
-        # during a save never leaves a partially written file at a final path,
-        # nor new weights paired with stale training metadata.
+        # during a save never leaves a partially written file at a final path.
+        # If a save is interrupted between the two renames, it is completed by
+        # `_recover_interrupted_save()` on the next `fit()`, so the weights
+        # and training metadata always stay consistent.
         self._tmp_weights_path = file_utils.join(
             backup_dir, "latest.tmp.weights.h5"
         )
@@ -120,6 +122,7 @@ class BackupAndRestore(Callback):
             )
 
     def on_train_begin(self, logs=None):
+        self._recover_interrupted_save()
         try:
             self._load_model()
         except (OSError, json.JSONDecodeError) as e:
@@ -136,6 +139,28 @@ class BackupAndRestore(Callback):
             elif file_utils.exists(self._training_metadata_path):
                 file_utils.remove(self._training_metadata_path)
             self._load_model()
+
+    def _recover_interrupted_save(self):
+        """Brings the backup to a consistent state after an interrupted save.
+
+        `_save_model()` writes the temporary weights, then the temporary
+        training metadata, then renames the weights and finally the training
+        metadata into place. The temporary files left behind therefore tell
+        how far an interrupted save got.
+        """
+        if file_utils.exists(self._tmp_weights_path):
+            # Interrupted before any rename: the files at the final paths are
+            # still the previous, consistent backup. Discard the partial save.
+            file_utils.remove(self._tmp_weights_path)
+            if file_utils.exists(self._tmp_training_metadata_path):
+                file_utils.remove(self._tmp_training_metadata_path)
+        elif file_utils.exists(self._tmp_training_metadata_path):
+            # Interrupted between the two renames: the new weights are already
+            # in place and the matching training metadata was fully written,
+            # so complete the save.
+            file_utils.rename(
+                self._tmp_training_metadata_path, self._training_metadata_path
+            )
 
     def _load_model(self):
         """Get training state from temporary file and restore it."""
@@ -191,6 +216,11 @@ class BackupAndRestore(Callback):
             file_utils.copy(
                 self._training_metadata_path, self._prev_training_metadata_path
             )
+        # Remove a stale temporary metadata file from an earlier interrupted
+        # save, so that an existing temporary metadata file always belongs to
+        # the weights of the current save (see `_recover_interrupted_save()`).
+        if file_utils.exists(self._tmp_training_metadata_path):
+            file_utils.remove(self._tmp_training_metadata_path)
         # Write both temporary files before renaming either of them, so the
         # weights and training metadata at the final paths stay consistent.
         self.model.save_weights(filepath=self._tmp_weights_path, overwrite=True)
