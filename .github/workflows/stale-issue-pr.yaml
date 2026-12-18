@@ -11,4 +11,4 @@ jobs:
       actions: write # actions/stale persists its state in the Actions cache.
       issues: write
       pull-requests: write
-    uses: keras-team/shared-workflows/.github/workflows/stale-issue-pr.yml@094066fe96657194003e06eba9f596224efcf94b
+    uses: keras-team/shared-workflows/.github/workflows/stale-issue-pr.yml@3694588bd26cd8d9739e283d57603f7a6707cb92

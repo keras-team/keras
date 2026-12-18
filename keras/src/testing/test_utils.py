@@ -174,36 +174,46 @@ def x64_mode_scope(mode):
 
     JAX is the reference for the dtype tests, so when it is installed it is
     put in the matching mode on every backend. Both settings are restored
-    afterwards.
+    afterwards. The block uses the mode's default `floatx` and `intx`, and
+    the previous ones are restored too.
 
     Args:
-        mode: `"off"` or `"explicit_x64"`.
+        mode: `"off"`, `"explicit_x64"` or `"enable_x64"`.
     """
     # JAX's flag is set first and restored first, so it always matches the
     # Keras mode when `set_x64_mode` reconciles the two.
     previous_mode = config.x64_mode()
+    previous_dtypes = config._FLOATX, config._INTX
     try:
+        # The mode's defaults, whatever keras.json sets. CI's sets floatx,
+        # which `enable_x64` rejects.
+        config._FLOATX = config._INTX = None
         with jax_x64_scope(mode):
             config.set_x64_mode(mode)
             yield
     finally:
+        # Written directly: a value set in the block may not fit the
+        # previous mode.
+        config._FLOATX, config._INTX = previous_dtypes
         config.set_x64_mode(previous_mode)
 
 
 @contextlib.contextmanager
 def jax_x64_scope(mode):
-    """Sets `jax_explicit_x64_dtypes` for the block, if JAX is installed.
+    """Sets JAX's 64-bit flags for the block, if JAX is installed.
 
     The op tests run their JAX reference in it, so the reference follows
     `keras.config.x64_mode()` on every backend.
 
     Args:
-        mode: `"off"` or `"explicit_x64"`.
+        mode: `"off"`, `"explicit_x64"` or `"enable_x64"`.
     """
     if not jax.available:
         yield
         return
+    previous_enable = jax.config.jax_enable_x64
     previous = jax.config.jax_explicit_x64_dtypes
+    jax.config.update("jax_enable_x64", mode == "enable_x64")
     jax.config.update(
         "jax_explicit_x64_dtypes", "allow" if mode == "explicit_x64" else "warn"
     )
@@ -211,6 +221,7 @@ def jax_x64_scope(mode):
         yield
     finally:
         jax.config.update("jax_explicit_x64_dtypes", previous)
+        jax.config.update("jax_enable_x64", previous_enable)
 
 
 def serialized_variable(layer, name):

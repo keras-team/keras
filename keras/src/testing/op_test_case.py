@@ -52,6 +52,12 @@ _SKIPPED_DTYPES = {
 # float, whose 8 (bfloat16) or 11 (float16) significant bits round early.
 _TOLERANCES = {"bfloat16": 1e-2, "float16": 1e-3}
 
+_IMPLEMENTATION_INDEPENDENT_TESTS = (
+    "test_symbolic_dynamic",
+    "test_functional_model",
+    "test_serialization",
+)
+
 # Standard op test inputs: small non-negative ints fit every dtype. `Z`
 # broadcasts against `X`.
 X = np.array([[1, 2, 3], [3, 2, 1]], dtype="int32")
@@ -117,7 +123,8 @@ class OpTest(TestCase):
     - `test_floatx_bfloat16`, `test_floatx_float16`: for every case, under a
       non-default `floatx`, the eager outputs equal `reference_fn`'s, the
       symbolic outputs match the eager ones, and without float inputs, float
-      outputs have dtype `floatx`.
+      outputs have dtype `floatx`. Skipped in `enable_x64`, where `floatx` is
+      float64.
 
     `UnaryOpTest`, `BinaryOpTest` and `ReductionOpTest` also set the standard
     inputs of their category and add one test per input dtype combination,
@@ -137,6 +144,13 @@ class OpTest(TestCase):
     on a subclass replaces the inherited one, e.g. to skip one dtype
     combination with a reason.
 
+    With `has_backend_agnostic`, every test also runs as
+    `<test>_backend_agnostic`, with the backend-agnostic implementation
+    forced, except `test_symbolic_dynamic`, `test_functional_model` and
+    `test_serialization`, which would repeat `test_symbolic_static` and
+    `test_eager_class`. A `<test>_backend_agnostic` defined on a subclass
+    replaces that variant.
+
     Attributes:
         op: Function form of the op, e.g. `knp.add`.
         op_class: `Operation` class, e.g. `knp.Add`. `None` skips its test.
@@ -148,6 +162,7 @@ class OpTest(TestCase):
         atol: Absolute tolerance of the eager tests.
         rtol: Relative tolerance of the eager tests.
         run_dynamic_shape_checks: Disable for ops that need static sizes.
+        has_backend_agnostic: Also test the backend-agnostic implementation.
     """
 
     __test__ = False  # Not collected by pytest; subclasses that set `op` are.
@@ -162,6 +177,7 @@ class OpTest(TestCase):
     atol = 1e-6
     rtol = 1e-6
     run_dynamic_shape_checks = True
+    has_backend_agnostic = False
 
     def __init_subclass__(cls, **class_kwargs):
         super().__init_subclass__(**class_kwargs)
@@ -172,6 +188,16 @@ class OpTest(TestCase):
                 # A function stored on a class binds `self` when read from
                 # an instance; `staticmethod` keeps `self.op` a plain call.
                 setattr(cls, name, staticmethod(fn))
+        if cls.has_backend_agnostic:
+            for name in dir(cls):
+                if (
+                    name.startswith("test")
+                    and not name.endswith("_backend_agnostic")
+                    and name not in _IMPLEMENTATION_INDEPENDENT_TESTS
+                ):
+                    variant = f"{name}_backend_agnostic"
+                    test = cls.__dict__.get(variant, getattr(cls, name))
+                    setattr(cls, variant, _with_backend_agnostic(test))
 
     def _cases(self):
         return self.cases or {"": (self.inputs, self.kwargs)}
@@ -400,7 +426,8 @@ class OpTest(TestCase):
         The eager outputs must equal `reference_fn`'s and the symbolic ones.
         Without float array inputs, float outputs must have dtype `floatx`.
         """
-        default = config.floatx()
+        if config.x64_mode() == "enable_x64":
+            self.skipTest("`floatx` is float64 in `enable_x64`")
         config.set_floatx(floatx)
         try:
             self.check_eager(self.op, self.reference_fn, inputs, kwargs)
@@ -418,7 +445,7 @@ class OpTest(TestCase):
                         f"{_describe(inputs, kwargs)}",
                     )
         finally:
-            config.set_floatx(default)
+            config.set_floatx(None)
 
     def check_symbolic(self, inputs, kwargs, symbolic_shapes=None):
         """Checks the symbolic outputs against the eager ones.
@@ -459,14 +486,17 @@ class OpTest(TestCase):
             if not _symbolic_matches(symbolic_output, eager_output):
                 self.fail(msg)
 
-    def check_input_dtypes(self, dtypes, inputs=None, kwargs=None):
+    def check_input_dtypes(
+        self, dtypes, inputs=None, kwargs=None, expected_dtypes=None
+    ):
         """Checks the op with the array inputs cast to `dtypes`.
 
         `inputs` and `kwargs` default to the first case. The inputs must fit
-        `dtypes`. The eager outputs must equal `reference_fn`'s, their dtypes
-        must equal `jax_fn`'s, run in the JAX mode matching
-        `keras.config.x64_mode()`, and the symbolic output dtypes must equal
-        the eager ones.
+        `dtypes`. The eager outputs must equal `reference_fn`'s, and the
+        symbolic output dtypes must equal the eager ones. The output dtypes
+        must equal `expected_dtypes`, by default those of `jax_fn` run in the
+        JAX mode matching `keras.config.x64_mode()`. Pass `expected_dtypes`
+        where JAX contradicts its own promotion rules.
         """
         if inputs is None:
             inputs, kwargs = self._first_case()
@@ -483,13 +513,15 @@ class OpTest(TestCase):
         inputs = _with_arrays(inputs, arrays)
         self.check_eager(self.op, self.reference_fn, inputs, kwargs)
         outputs = self.op(*_map_arrays(_to_tensor_with_dtype, inputs), **kwargs)
-        with jax_x64_scope(config.x64_mode()):
-            jax_outputs = self.jax_fn(
-                *_map_arrays(_to_jax_array_with_dtype, inputs), **kwargs
-            )
+        if expected_dtypes is None:
+            with jax_x64_scope(config.x64_mode()):
+                jax_outputs = self.jax_fn(
+                    *_map_arrays(_to_jax_array_with_dtype, inputs), **kwargs
+                )
+            expected_dtypes = _dtypes_of(jax_outputs)
         self.assertEqual(
             _dtypes_of(outputs),
-            _dtypes_of(jax_outputs),
+            list(expected_dtypes),
             f"Output dtype differs from JAX for {_describe(inputs, kwargs)}",
         )
         if _arrays(inputs) or self.op_class is not None:  # Else no spec.
@@ -570,14 +602,14 @@ class IntxOpTest:
 
     `test_intx`: for every case, under `keras.config.set_intx("int64")`, the
     symbolic outputs match the eager ones and the integer outputs are int64.
-    Skipped on JAX in `"off"`, which computes in 32 bits; the `explicit_x64`
-    op tests cover JAX.
+    Skipped in `"off"`, which doesn't allow `intx="int64"`; the
+    `explicit_x64` op tests cover it.
     """
 
     def test_intx(self):
-        if config.backend() == "jax" and config.x64_mode() == "off":
-            self.skipTest("JAX computes in 32 bits in `off`")
-        self.addCleanup(config.set_intx, config.intx())
+        if config.x64_mode() == "off":
+            self.skipTest("`off` doesn't allow `intx='int64'`")
+        self.addCleanup(config.set_intx, None)
         config.set_intx("int64")
         for inputs, kwargs in self._cases().values():
             self.check_symbolic(inputs, kwargs)
@@ -586,6 +618,21 @@ class IntxOpTest:
             )
             for dtype in filter(is_int_dtype, _dtypes_of(outputs)):
                 self.assertEqual(dtype, "int64", _describe(inputs, kwargs))
+
+
+def _with_backend_agnostic(test):
+    """`test` run with the backend-agnostic implementation forced."""
+
+    @functools.wraps(test)
+    def wrapper(self):
+        self.addCleanup(
+            config._set_use_backend_agnostic_ops,
+            config._use_backend_agnostic_ops(),
+        )
+        config._set_use_backend_agnostic_ops(True)
+        test(self)
+
+    return wrapper
 
 
 def _arrays(inputs):

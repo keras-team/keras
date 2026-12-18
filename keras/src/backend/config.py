@@ -4,11 +4,13 @@ import warnings
 
 from keras.src.api_export import keras_export
 
-# The type of float to use throughout a session.
-_FLOATX = "float32"
+# The float dtype set by the user, with `set_floatx()` or in keras.json.
+# `None` means not set: `floatx()` then follows `x64_mode`.
+_FLOATX = None
 
-# The type of integer that ops return when not given a dtype.
-_INTX = "int32"
+# The integer dtype set by the user, with `set_intx()` or in keras.json.
+# `None` means not set: `intx()` then follows `x64_mode`.
+_INTX = None
 
 # Epsilon fuzz factor used throughout the codebase.
 _EPSILON = 1e-7
@@ -21,7 +23,7 @@ _BACKEND = "tensorflow"
 
 BUILT_IN_BACKENDS = frozenset(["jax", "numpy", "tensorflow", "torch"])
 
-PLUGGABLE_BACKENDS = frozenset(["mlx", "openvino", "paddle"])
+PLUGGABLE_BACKENDS = frozenset(["mlx", "onnxruntime", "openvino", "paddle"])
 
 
 def is_unofficial_backend_allowed():
@@ -86,6 +88,9 @@ _USE_BACKEND_AGNOSTIC_OPS = False
 # How Keras handles 64-bit dtypes, see `set_x64_mode()`. Set at import from
 # the config, or to the backend's default.
 _X64_MODE = None
+# The dtypes of Python's types, for `standardize_dtype`. `set_x64_mode()`
+# makes the numbers 64-bit under "enable_x64", as in JAX.
+_PYTHON_DTYPES = {bool: "bool", str: "string"}
 _X64_MODES = ("off", "explicit_x64", "enable_x64")
 # TODO: Add mlx and paddle, and let pluggable backends declare support.
 _X64_BACKENDS = frozenset(["jax", "numpy", "tensorflow", "torch"])
@@ -95,7 +100,10 @@ _X64_BACKENDS = frozenset(["jax", "numpy", "tensorflow", "torch"])
 def floatx():
     """Return the default float type, as a string.
 
-    E.g. `'bfloat16'`, `'float16'`, `'float32'`, `'float64'`.
+    E.g. `'bfloat16'`, `'float16'`, `'float32'`, `'float64'`. It is the value
+    set with `keras.config.set_floatx()` or in `~/.keras/keras.json`, else
+    the default of `keras.config.x64_mode()`: `'float64'` in `"enable_x64"`,
+    as in JAX, and `'float32'` otherwise.
 
     Returns:
         String, the current default float type.
@@ -106,7 +114,9 @@ def floatx():
     'float32'
 
     """
-    return _FLOATX
+    if _FLOATX is not None:
+        return _FLOATX
+    return "float64" if _X64_MODE == "enable_x64" else "float32"
 
 
 @keras_export(["keras.config.set_floatx", "keras.backend.set_floatx"])
@@ -119,31 +129,41 @@ def set_floatx(value):
     a mix of `float16` and `float32`. It can be configured by calling
     `keras.mixed_precision.set_dtype_policy('mixed_float16')`.
 
+    Layers use it for their weights and computations too, through the
+    default dtype policy, see `keras.config.dtype_policy()`. If it is not
+    set, they use `float32`, also under `x64_mode="enable_x64"`.
+
+    The value must fit `keras.config.x64_mode()`: `"off"` doesn't allow
+    `'float64'`, and `"enable_x64"` allows only `'float64'`.
+
     Args:
-        value: String; `'bfloat16'`, `'float16'`, `'float32'`, or `'float64'`.
+        value: String; `'bfloat16'`, `'float16'`, `'float32'`, or `'float64'`,
+            or `None` for the default of `keras.config.x64_mode()`.
 
     Examples:
     >>> keras.config.floatx()
     'float32'
 
-    >>> keras.config.set_floatx('float64')
+    >>> keras.config.set_floatx('bfloat16')
     >>> keras.config.floatx()
-    'float64'
+    'bfloat16'
 
-    >>> # Set it back to float32
-    >>> keras.config.set_floatx('float32')
+    >>> # Set it back to the default
+    >>> keras.config.set_floatx(None)
 
     Raises:
-        ValueError: In case of invalid value.
+        ValueError: In case of invalid value, or of a value that doesn't fit
+            `keras.config.x64_mode()`.
     """
     global _FLOATX
     accepted_dtypes = {"bfloat16", "float16", "float32", "float64"}
-    if value not in accepted_dtypes:
+    if value is not None and value not in accepted_dtypes:
         raise ValueError(
             f"Unknown `floatx` value: {value}. "
-            f"Expected one of {accepted_dtypes}"
+            f"Expected one of {accepted_dtypes}, or None."
         )
-    _FLOATX = str(value)
+    _check_dtypes_fit_mode(_X64_MODE, floatx=value)
+    _FLOATX = None if value is None else str(value)
 
 
 @keras_export("keras.config.intx")
@@ -151,10 +171,13 @@ def intx():
     """Returns the default integer dtype, as a string.
 
     Ops that return integers without being given a dtype use it, for example
-    for the indices from `argmax` or the sum of `int8` values.
+    for the indices from `argmax` or the sum of `int8` values. It is the
+    value set with `keras.config.set_intx()` or in `~/.keras/keras.json`,
+    else the default of `keras.config.x64_mode()`: `"int64"` in
+    `"enable_x64"`, as in JAX, and `"int32"` otherwise.
 
     Returns:
-        String, `"int32"` (the default) or `"int64"`.
+        String, `"int32"` or `"int64"`.
 
     Example:
 
@@ -162,37 +185,43 @@ def intx():
     'int32'
 
     """
-    return _INTX
+    if _INTX is not None:
+        return _INTX
+    return "int64" if _X64_MODE == "enable_x64" else "int32"
 
 
 @keras_export("keras.config.set_intx")
 def set_intx(value):
     """Sets the default integer dtype.
 
-    It can also be set with the `"intx"` field of `~/.keras/keras.json`. On
-    the JAX backend, `"int64"` needs
-    `keras.config.set_x64_mode("explicit_x64")`: in `"off"`, JAX computes in
-    32 bits.
+    It can also be set with the `"intx"` field of `~/.keras/keras.json`. The
+    value must fit `keras.config.x64_mode()`: `"off"` doesn't allow
+    `"int64"`, and `"enable_x64"` allows only `"int64"`.
 
     Args:
-        value: String; `"int32"` or `"int64"`.
+        value: String; `"int32"` or `"int64"`, or `None` for the default of
+            `keras.config.x64_mode()`.
 
     Example:
 
+    >>> keras.config.set_x64_mode("explicit_x64")
     >>> keras.config.set_intx("int64")
     >>> keras.config.intx()
     'int64'
-    >>> # Set it back to int32
-    >>> keras.config.set_intx("int32")
+    >>> # Set it back to the default
+    >>> keras.config.set_intx(None)
 
     Raises:
-        ValueError: In case of invalid value.
+        ValueError: In case of invalid value, or of a value that doesn't fit
+            `keras.config.x64_mode()`.
     """
     global _INTX
-    if value not in ("int32", "int64"):
+    if value not in (None, "int32", "int64"):
         raise ValueError(
-            f"Unknown `intx` value: {value!r}. Expected 'int32' or 'int64'."
+            f"Unknown `intx` value: {value!r}. Expected 'int32', 'int64' "
+            "or None."
         )
+    _check_dtypes_fit_mode(_X64_MODE, intx=value)
     _INTX = value
 
 
@@ -229,14 +258,23 @@ def set_x64_mode(mode):
               which is `int64` on TensorFlow). This mirrors JAX's
               `jax_explicit_x64_dtypes="allow"`, which Keras turns on for you
               on the JAX backend.
-            - `"enable_x64"`: not supported yet.
+            - `"enable_x64"`: 64-bit by default, as with JAX's
+              `jax_enable_x64`, which Keras turns on for you on the JAX
+              backend. Python numbers, `dtype=int`, `dtype=float`,
+              `keras.config.floatx()` and `keras.config.intx()` are 64-bit,
+              e.g. `ops.ones((2,))` is `float64` and `ops.argmax(x)` is
+              `int64`. Weights stay `float32` unless `floatx` or the dtype
+              policy is set. Not supported on TensorFlow.
 
     The mode can also be set with the `KERAS_X64_MODE` environment variable
     or the `"x64_mode"` field of `~/.keras/keras.json`. Set it before
     creating tensors or models. Supported on the `jax`, `numpy`, `tensorflow`
     and `torch` backends. On the JAX backend, Keras turns on the matching JAX
     flag. If JAX's own 64-bit flags are already on and don't match `mode`,
-    Keras warns and keeps `mode`.
+    Keras warns and keeps `mode`. If no mode is set and one of JAX's 64-bit
+    flags is on when Keras is imported, Keras uses the matching mode and
+    warns. The `floatx` and `intx` set by the user must fit the mode, see
+    `keras.config.set_floatx()` and `keras.config.set_intx()`.
 
     Example:
 
@@ -246,25 +284,38 @@ def set_x64_mode(mode):
     'int64'
 
     Raises:
-        ValueError: If `mode` is unknown, not supported yet, or not supported
-            on the current backend.
+        ValueError: If `mode` is unknown, not supported on the current
+            backend, or doesn't allow the `floatx` or `intx` set by the user.
     """
     global _X64_MODE
     _validate_x64_mode(mode)
+    _check_dtypes_fit_mode(mode, floatx=_FLOATX, intx=_INTX)
     if backend() == "jax":
         _reconcile_jax_x64_options(mode)
     _X64_MODE = mode
+    x64 = mode == "enable_x64"
+    # TensorFlow keeps int32 variables on the CPU, so `int` is int64 there.
+    int_dtype = "int64" if x64 or backend() == "tensorflow" else "int32"
+    _PYTHON_DTYPES.update(
+        {
+            int: int_dtype,
+            "int": int_dtype,
+            float: "float64" if x64 else "float32",
+            complex: "complex128" if x64 else "complex64",
+        }
+    )
 
 
 def _validate_x64_mode(mode):
-    """Raises if `mode` is unknown or unsupported (yet, or on this backend)."""
+    """Raises if `mode` is unknown or unsupported on this backend."""
     if mode not in _X64_MODES:
         raise ValueError(
             f"Unknown `x64_mode`: {mode!r}. Expected one of {_X64_MODES}."
         )
-    if mode == "enable_x64":
+    if mode == "enable_x64" and backend() == "tensorflow":
         raise ValueError(
-            "`x64_mode='enable_x64'` is not supported yet. Use 'explicit_x64'."
+            "`x64_mode='enable_x64'` is not supported on the tensorflow "
+            "backend. Use 'explicit_x64'."
         )
     if mode == "off" and backend() == "tensorflow":
         raise ValueError(
@@ -278,25 +329,71 @@ def _validate_x64_mode(mode):
         )
 
 
-def _reconcile_jax_x64_options(mode):
-    """Puts JAX's 64-bit flags in `mode`, or warns if they disagree with it.
+def _check_dtypes_fit_mode(mode, floatx=None, intx=None):
+    """Raises if the user's `floatx` or `intx` doesn't fit the x64 `mode`.
 
-    Nothing changes if the flags already match `mode`. If they are off, the
-    flag for `mode` is turned on. Otherwise the user set them to another
-    mode, which Keras does not override.
+    `None` means not set, which fits every mode. Every value fits while
+    `mode` is `None`, before `set_x64_mode()` runs at the end of import.
+    """
+    for name, value, x64_dtype in (
+        ("floatx", floatx, "float64"),
+        ("intx", intx, "int64"),
+    ):
+        if value is None:
+            continue
+        if mode == "off" and value == x64_dtype:
+            reason = "it computes in 32 bits"
+            fix = (
+                "`x64_mode` to 'explicit_x64' or 'enable_x64', or "
+                f"`{name}` to None or a dtype other than {x64_dtype!r}"
+            )
+        elif mode == "enable_x64" and value != x64_dtype:
+            reason = "it uses 64-bit dtypes, as in JAX"
+            fix = (
+                f"`{name}` to {x64_dtype!r} or None, or `x64_mode` to "
+                "'explicit_x64'"
+            )
+        else:
+            continue
+        raise ValueError(
+            f"`x64_mode={mode!r}` doesn't allow `{name}={value!r}`: "
+            f"{reason}. Set {fix}. If `{name}` is set in `keras.json`, "
+            "change it there."
+        )
+
+
+def _reconcile_jax_x64_options(mode):
+    """Reconciles JAX's 64-bit flags with `mode`, and returns the mode to use.
+
+    `None` means no Keras mode is set: Keras uses the mode JAX's flags
+    select, and warns if one of them is on. Otherwise, if the flags are off,
+    the one matching `mode` is turned on. If they select another mode, Keras
+    warns and keeps `mode`, since it never turns JAX's flags off.
     """
     import jax
 
+    # JAX < 0.8 has no `jax_explicit_x64_dtypes`. Its value is an enum.
     explicit = getattr(jax.config, "jax_explicit_x64_dtypes", None)
-    if jax.config.jax_enable_x64:
+    if jax.config.jax_enable_x64:  # It wins over the other flag, as in JAX.
         jax_mode, flag = "enable_x64", "`jax.config.jax_enable_x64` is True"
     elif getattr(explicit, "name", None) == "ALLOW":
         jax_mode = "explicit_x64"
         flag = "`jax.config.jax_explicit_x64_dtypes` is 'allow'"
     else:
         jax_mode, flag = "off", None
+    if mode is None:
+        if flag:
+            warnings.warn(
+                f"{flag} and Keras's `x64_mode` is not set, so Keras uses "
+                f"`x64_mode={jax_mode!r}`. It is recommended to set 64-bit "
+                "behavior through Keras's `x64_mode` instead: "
+                "`keras.config.set_x64_mode()`, the `KERAS_X64_MODE` "
+                'environment variable or the `"x64_mode"` field of '
+                "`keras.json`."
+            )
+        return jax_mode
     if jax_mode == mode:
-        return
+        return mode
     if flag:
         warnings.warn(
             f"{flag}, which does not match Keras's `x64_mode={mode!r}`. "
@@ -304,14 +401,16 @@ def _reconcile_jax_x64_options(mode):
             "`x64_mode` rather than directly. Otherwise, make sure JAX and "
             "Keras have matching 64-bit behavior."
         )
-        return
-    # Only "explicit_x64" gets here until "enable_x64" is supported.
-    if explicit is None:
+    elif mode == "enable_x64":
+        jax.config.update("jax_enable_x64", True)
+    elif explicit is not None:
+        jax.config.update("jax_explicit_x64_dtypes", "allow")
+    else:
         raise ValueError(
             "`x64_mode='explicit_x64'` requires JAX 0.8.0 or newer, which "
             f"adds `jax_explicit_x64_dtypes`. Found JAX {jax.__version__}."
         )
-    jax.config.update("jax_explicit_x64_dtypes", "allow")
+    return mode
 
 
 @keras_export(["keras.config.epsilon", "keras.backend.epsilon"])
@@ -550,9 +649,10 @@ if os.path.exists(_config_path):
     # is known.
     _x64_mode_config = _config.get("x64_mode")
 
-    # Apply basic configs that don't cause circular import
-    set_floatx(_config.get("floatx", floatx()))
-    set_intx(_config.get("intx", intx()))
+    # Apply basic configs that don't cause circular import. `set_x64_mode()`
+    # at the end of this file checks floatx and intx against the mode.
+    set_floatx(_config.get("floatx"))
+    set_intx(_config.get("intx"))
     _NNX_ENABLED = _nnx_enabled_config
     set_epsilon(_epsilon)
     set_image_data_format(_image_data_format)
@@ -569,7 +669,6 @@ if not os.path.exists(_KERAS_DIR):
 
 if not os.path.exists(_config_path):
     _config = {
-        "floatx": floatx(),
         "epsilon": epsilon(),
         "backend": _BACKEND,
         "image_data_format": image_data_format(),
@@ -694,6 +793,8 @@ if "KERAS_NNX_ENABLED" in os.environ:
 set_nnx_enabled(_NNX_ENABLED)
 
 _x64_mode = os.environ.get("KERAS_X64_MODE") or _x64_mode_config
+if _x64_mode is None and backend() == "jax":
+    _x64_mode = _reconcile_jax_x64_options(None)
 if _x64_mode is None:
     _x64_mode = "explicit_x64" if backend() == "tensorflow" else "off"
 

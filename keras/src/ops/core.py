@@ -483,17 +483,17 @@ def slice(inputs, start_indices, shape):
     inputs = np.zeros((5, 5))
     start_indices = np.array([3, 3])
     shape = np.array([2, 2])
-    inputs = keras.ops.slice(inputs, start_indices, shape)
+    outputs = keras.ops.slice(inputs, start_indices, shape)
     ```
 
     Args:
-        inputs: A tensor, the tensor to be updated.
+        inputs: A tensor, the tensor to slice.
         start_indices: A list/tuple of shape `(inputs.ndim,)`, specifying
-            the starting indices for updating.
+            the starting index of the slice on each axis.
         shape: The full shape of the returned slice.
 
     Returns:
-        A tensor, has the same shape and dtype as `inputs`.
+        A tensor of shape `shape`, with the same dtype as `inputs`.
     """
     if any_symbolic_tensors((inputs, start_indices)):
         return Slice(shape=shape).symbolic_call(inputs, start_indices)

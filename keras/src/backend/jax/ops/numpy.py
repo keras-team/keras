@@ -593,19 +593,11 @@ def bitwise_left_shift(x, y):
     return jnp.left_shift(x, y)
 
 
-def left_shift(x, y):
-    return bitwise_left_shift(x, y)
-
-
 def bitwise_right_shift(x, y):
     x = convert_to_tensor(x)
     if not isinstance(y, int):
         y = convert_to_tensor(y)
     return jnp.right_shift(x, y)
-
-
-def right_shift(x, y):
-    return bitwise_right_shift(x, y)
 
 
 def blackman(x):
@@ -1037,7 +1029,7 @@ def ldexp(x1, x2):
             f"Received: x2 dtype={x2.dtype}"
         )
 
-    return jnp.ldexp(x1, x2)
+    return jnp.ldexp(cast(x1, dtypes.promote_to_float_dtype(x1.dtype)), x2)
 
 
 def less(x1, x2):

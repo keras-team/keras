@@ -2021,9 +2021,11 @@ class CategoricalCrossentropy(Operation):
                 f"target.shape={target.shape}, output.shape={output.shape}"
             )
         axis = canonicalize_axis(self.axis, len(output.shape))
+        dtype = canonicalize_dtype(output.dtype)
+        if not is_float_dtype(dtype):
+            dtype = config.floatx()
         return KerasTensor(
-            output.shape[:axis] + output.shape[axis + 1 :],
-            dtype=canonicalize_dtype(output.dtype),
+            output.shape[:axis] + output.shape[axis + 1 :], dtype=dtype
         )
 
 
@@ -2059,8 +2061,8 @@ def categorical_crossentropy(target, output, from_logits=False, axis=-1):
             the tensors.
 
     Returns:
-        Integer tensor: The computed categorical cross-entropy loss between
-        `target` and `output`.
+        Floating-point tensor: The computed categorical cross-entropy loss
+        between `target` and `output`.
 
     Example:
 
@@ -2115,9 +2117,10 @@ class SparseCategoricalCrossentropy(Operation):
                 "up until the last dimension: "
                 f"target.shape={target.shape}, output.shape={output.shape}"
             )
-        return KerasTensor(
-            output_shape_without_class, dtype=canonicalize_dtype(output.dtype)
-        )
+        dtype = canonicalize_dtype(output.dtype)
+        if not is_float_dtype(dtype):
+            dtype = config.floatx()
+        return KerasTensor(output_shape_without_class, dtype=dtype)
 
 
 @keras_export(
@@ -2153,18 +2156,19 @@ def sparse_categorical_crossentropy(target, output, from_logits=False, axis=-1):
             of the tensors.
 
     Returns:
-        Integer tensor: The computed sparse categorical cross-entropy
+        Floating-point tensor: The computed sparse categorical cross-entropy
         loss between `target` and `output`.
 
     Example:
 
-    >>> target = keras.ops.convert_to_tensor([0, 1, 2], dtype=int32)
+    >>> target = keras.ops.convert_to_tensor([0, 1, 2], dtype="int32")
     >>> output = keras.ops.convert_to_tensor(
     ... [[0.9, 0.05, 0.05],
     ...  [0.1, 0.8, 0.1],
     ...  [0.2, 0.3, 0.5]])
-    >>> sparse_categorical_crossentropy(target, output)
-    array([0.10536056 0.22314355 0.6931472 ], shape=(3,), dtype=float32)
+    >>> loss = keras.ops.sparse_categorical_crossentropy(target, output)
+    >>> print(keras.ops.convert_to_numpy(loss).round(4))
+    [0.1054 0.2231 0.6931]
     """
     if any_symbolic_tensors((target, output)):
         return SparseCategoricalCrossentropy(

@@ -771,11 +771,10 @@ class LinalgOpsCorrectnessTest(testing.TestCase):
     )
     def test_matrix_rank_intx(self):
         # TODO: give `matrix_rank` an `OpTest` class with `IntxOpTest` instead.
-        self.addCleanup(config.set_intx, config.intx())
-        config.set_intx("int64")
         x = np.eye(2, dtype="float32")
-        # JAX computes in 32 bits in `off`.
+        # `off` doesn't allow `intx="int64"`. The scope restores it.
         with x64_mode_scope("explicit_x64"):
+            config.set_intx("int64")
             eager = linalg.matrix_rank(x)
             symbolic = linalg.matrix_rank(KerasTensor(x.shape, x.dtype))
         self.assertEqual(standardize_dtype(eager.dtype), "int64")

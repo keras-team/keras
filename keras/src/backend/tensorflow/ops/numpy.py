@@ -1155,10 +1155,6 @@ def bitwise_left_shift(x, y):
     return tf.bitwise.left_shift(x, y)
 
 
-def left_shift(x, y):
-    return bitwise_left_shift(x, y)
-
-
 def bitwise_right_shift(x, y):
     x = convert_to_tensor(x)
     if not isinstance(y, int):
@@ -1167,10 +1163,6 @@ def bitwise_right_shift(x, y):
         x = tf.cast(x, dtype)
         y = tf.cast(y, dtype)
     return tf.bitwise.right_shift(x, y)
-
-
-def right_shift(x, y):
-    return bitwise_right_shift(x, y)
 
 
 def blackman(x):
@@ -3243,7 +3235,7 @@ def vdot(x1, x2):
     compute_dtype = dtypes.result_type(result_dtype, float)
     x1 = tf.cast(x1, compute_dtype)
     x2 = tf.cast(x2, compute_dtype)
-    x1 = tf.reshape(x1, [-1])
+    x1 = tf.math.conj(tf.reshape(x1, [-1]))
     x2 = tf.reshape(x2, [-1])
     return tf.cast(dot(x1, x2), result_dtype)
 
@@ -3278,15 +3270,18 @@ def vsplit(x, indices_or_sections):
     return split(x, indices_or_sections, axis=0)
 
 
-def _vmap_fn(fn, in_axes=0):
-    if in_axes != 0:
-        raise ValueError(
-            "Not supported with `vectorize()` with the TensorFlow backend."
-        )
+def _vmap_fn(fn, in_axes):
+    mapped = [i for i, axis in enumerate(in_axes) if axis is not None]
 
     @functools.wraps(fn)
-    def wrapped(x):
-        return tf.vectorized_map(fn, x)
+    def wrapped(*args):
+        def mapped_fn(mapped_args):
+            args_ = list(args)
+            for i, arg in zip(mapped, mapped_args):
+                args_[i] = arg
+            return fn(*args_)
+
+        return tf.vectorized_map(mapped_fn, tuple(args[i] for i in mapped))
 
     return wrapped
 

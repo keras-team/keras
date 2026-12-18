@@ -22,6 +22,7 @@ from keras.src.applications import vgg19
 from keras.src.applications import xception
 from keras.src.backend import config
 from keras.src.layers import Conv2D
+from keras.src.layers import Dropout
 from keras.src.layers import Input
 from keras.src.saving import serialization_lib
 from keras.src.utils import file_utils
@@ -269,3 +270,17 @@ class ApplicationsTest(testing.TestCase):
         )
         last_layer_act = model.layers[-1].activation.__name__
         self.assertEqual(last_layer_act, "softmax")
+
+    @parameterized.named_parameters(
+        ("MobileNetV3Small", mobilenet_v3.MobileNetV3Small),
+        ("MobileNetV3Large", mobilenet_v3.MobileNetV3Large),
+    )
+    def test_mobilenet_v3_dropout_rate(self, app):
+        model = app(weights=None, include_top=True, dropout_rate=0.0)
+        self.assertFalse(
+            any(isinstance(layer, Dropout) for layer in model.layers)
+        )
+        with self.assertRaisesRegex(
+            ValueError, "Invalid value received for argument `rate`"
+        ):
+            app(weights=None, include_top=True, dropout_rate=-0.1)

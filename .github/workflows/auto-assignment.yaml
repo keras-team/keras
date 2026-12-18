@@ -12,6 +12,6 @@ permissions:
 
 jobs:
   auto_assign:
-    uses: keras-team/shared-workflows/.github/workflows/auto-assignment.yml@094066fe96657194003e06eba9f596224efcf94b
+    uses: keras-team/shared-workflows/.github/workflows/auto-assignment.yml@3694588bd26cd8d9739e283d57603f7a6707cb92
     with:
       issue_assignees: 'maitry63,mrinalghoshh,dhantule'
