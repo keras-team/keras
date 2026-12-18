@@ -67,6 +67,95 @@ custom_object_scope = CustomObjectScope
 
 @keras_export(
     [
+        "keras.saving.PickleCustomObjectsScope",
+        "keras.saving.pickle_custom_objects_scope",
+    ]
+)
+class PickleCustomObjectsScope:
+    """Embeds the definitions of custom objects when pickling Keras objects.
+
+    By default, pickling a Keras object (e.g. a model) with `pickle`,
+    `cloudpickle`, `dill` or a distributed computing framework only stores
+    the *configuration* of custom objects (their class name and registered
+    name), not their code. The custom objects must therefore be importable
+    or registered in the environment where the pickle is loaded.
+
+    Under a `with pickle_custom_objects_scope():` block, the custom objects
+    actually referenced by the pickled object's configuration (registered
+    via `keras.saving.register_keras_serializable()` or exposed via
+    `keras.saving.custom_object_scope()`) are serialized by value with
+    `cloudpickle` and embedded in the pickle. The pickle can then be loaded
+    without the custom objects' code being available.
+
+    Only the custom objects used by the pickled object are embedded, not
+    every registered object.
+
+    Example:
+
+    ```python
+    @keras.saving.register_keras_serializable(package="my_package")
+    class MyLayer(keras.layers.Layer):
+        ...
+
+    model = keras.Sequential([MyLayer()])
+    with keras.saving.pickle_custom_objects_scope():
+        data = pickle.dumps(model)
+
+    # Later, possibly in an environment where `MyLayer` is not defined:
+    model = pickle.loads(data)
+    ```
+
+    Notes:
+
+    - This requires the `cloudpickle` package to be installed, both where
+      the object is pickled and where it is unpickled.
+    - `cloudpickle` serializes by value only objects that cannot be
+      imported by reference, e.g. objects defined in `__main__`, in a
+      notebook, or locally inside a function. For objects defined in an
+      importable module, use `cloudpickle.register_pickle_by_value(module)`.
+    - When loading, the embedded custom objects take precedence over any
+      registered object with the same name.
+    - Pickles with embedded custom objects cannot be loaded by Keras
+      versions that predate this feature. If the pickled object does not
+      use any custom object, the default pickle format is used.
+    - Only unpickle data from trusted sources: unpickling can execute
+      arbitrary code.
+
+    Args:
+        enabled: Boolean, defaults to `True`. Whether custom objects should
+            be embedded within the scope.
+    """
+
+    def __init__(self, enabled=True):
+        self.enabled = bool(enabled)
+        self.original_value = None
+
+    def __enter__(self):
+        self.original_value = global_state.get_global_attribute(
+            "pickle_custom_objects", False
+        )
+        global_state.set_global_attribute("pickle_custom_objects", self.enabled)
+        return self
+
+    def __exit__(self, *args, **kwargs):
+        global_state.set_global_attribute(
+            "pickle_custom_objects", self.original_value
+        )
+
+
+# Alias.
+pickle_custom_objects_scope = PickleCustomObjectsScope
+
+
+def in_pickle_custom_objects_scope():
+    """Returns whether custom objects should be embedded when pickling."""
+    return bool(
+        global_state.get_global_attribute("pickle_custom_objects", False)
+    )
+
+
+@keras_export(
+    [
         "keras.saving.get_custom_objects",
         "keras.utils.get_custom_objects",
     ]
