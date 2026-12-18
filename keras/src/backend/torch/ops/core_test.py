@@ -13,6 +13,7 @@ from torch.distributed.tensor import DTensor
 from torch.distributed.tensor import Replicate
 
 from keras.src import backend
+from keras.src import initializers
 from keras.src import layers
 from keras.src import ops
 from keras.src import testing
@@ -24,6 +25,9 @@ from keras.src.backend.common.global_state import clear_session
 from keras.src.backend.torch import distribution_lib
 from keras.src.backend.torch.distributed_test_utils import (
     TorchDistributedTestMixin,
+)
+from keras.src.backend.torch.distributed_test_utils import (
+    run_on_threaded_processes,
 )
 from keras.src.backend.torch.ops import core as torch_core
 from keras.src.backend.torch.ops.core import KerasDTensorPromotionMode
@@ -629,6 +633,33 @@ class TorchCoreDistributedTest(TorchDistributedTestMixin, testing.TestCase):
         self.assertIsInstance(v.value, torch.nn.Parameter)
         self.assertIsInstance(v.value.data, DTensor)
         self.assertEqual(v.value.device.type, mesh.backend_mesh.device_type)
+
+    @parameterized.parameters(("data_parallel",), ("model_parallel",))
+    def test_replicated_variables_match_across_processes(self, distribution):
+        def initialize(process_id):
+            mesh = DeviceMesh(
+                shape=(2,),
+                axis_names=["batch"],
+                devices=distribution_lib.list_devices("cpu"),
+            )
+            if distribution == "data_parallel":
+                dist = DataParallel(device_mesh=mesh)
+            else:
+                dist = ModelParallel(
+                    layout_map=LayoutMap(mesh), batch_dim_name="batch"
+                )
+            # Each process draws from its own seed, as processes do when
+            # `keras.utils.set_random_seed` is not called.
+            with dist.scope():
+                v = Variable(
+                    initializers.RandomNormal(seed=process_id),
+                    shape=(4, 4),
+                    dtype="float32",
+                )
+            return v.value.detach().clone()
+
+        values = run_on_threaded_processes(initialize, num_processes=2)
+        self.assertAllClose(values[0], values[1])
 
     def test_variable_direct_assign(self):
         mesh = DeviceMesh(

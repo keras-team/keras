@@ -240,6 +240,14 @@ class Variable(KerasVariable):
             self._value = value
         else:
             super()._initialize_with_initializer(initializer)
+            if (
+                self._layout is not None
+                and torch.distributed.is_initialized()
+                and torch.distributed.get_world_size() > 1
+            ):
+                # Replicated variables are initialized locally from each
+                # process's own seed: take process 0's value everywhere.
+                torch.distributed.broadcast(self._value.data, src=0)
 
     def _initialize(self, value):
         self._shape = self._validate_shape(value.shape)
