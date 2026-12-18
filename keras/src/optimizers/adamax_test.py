@@ -1,4 +1,5 @@
 import numpy as np
+from absl.testing import parameterized
 
 from keras.src import backend
 from keras.src import ops
@@ -6,7 +7,7 @@ from keras.src import testing
 from keras.src.optimizers.adamax import Adamax
 
 
-class AdamaxTest(testing.TestCase):
+class AdamaxTest(testing.TestCase, parameterized.TestCase):
     def test_config(self):
         optimizer = Adamax(
             learning_rate=0.5,
@@ -22,6 +23,18 @@ class AdamaxTest(testing.TestCase):
         vars = backend.Variable([1.0, 2.0, 3.0, 4.0])
         optimizer.apply_gradients(zip([grads], [vars]))
         self.assertAllClose(vars, [0.5, 1.5, 2.5, 3.5], rtol=1e-4, atol=1e-4)
+
+    @parameterized.named_parameters(
+        ("float16", "float16"), ("bfloat16", "bfloat16")
+    )
+    def test_half_precision_zero_gradient(self, dtype):
+        optimizer = Adamax(learning_rate=0.01)
+        grads = ops.array([0.0, 0.0, 0.3, 0.0], dtype=dtype)
+        vars = backend.Variable([1.0, -2.0, 3.0, 0.5], dtype=dtype)
+        optimizer.apply_gradients(zip([grads], [vars]))
+        self.assertAllClose(
+            vars, [1.0, -2.0, 2.9707, 0.5], rtol=1e-2, atol=1e-2
+        )
 
     def test_weight_decay(self):
         grads, var1, var2, var3 = (
