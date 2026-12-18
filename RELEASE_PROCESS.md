@@ -19,9 +19,10 @@ backends in `pyproject.toml`, and each pluggable backend declares a compatible
 
 | Repository | Default branch | Version file | Coupled `pyproject.toml` field |
 | :--- | :--- | :--- | :--- |
-| [`keras-team/keras`](https://github.com/keras-team/keras) | `master` | `keras/src/version.py` | `[project.optional-dependencies]` (`openvino`, `mlx`) |
+| [`keras-team/keras`](https://github.com/keras-team/keras) | `master` | `keras/src/version.py` | `[project.optional-dependencies]` (`openvino`, `mlx`, `onnxruntime`) |
 | [`keras-team/keras-openvino`](https://github.com/keras-team/keras-openvino) | `main` | `keras_openvino/__init__.py` | `dependencies` (`keras~=...`) |
 | [`keras-team/keras-mlx`](https://github.com/keras-team/keras-mlx) | `main` | `keras_mlx/__init__.py` | `dependencies` (`keras~=...`) |
+| [`keras-team/keras-onnxruntime`](https://github.com/keras-team/keras-onnxruntime) | `main` | `keras_onnxruntime/__init__.py` | `dependencies` (`keras~=...`) |
 
 Each pluggable backend repo also has its own concise `RELEASE_PROCESS.md` for
 repo-specific commands and standalone backend patch releases.
@@ -31,20 +32,22 @@ repo-specific commands and standalone backend patch releases.
 Under PEP 440, `~=X.Y.0` expands to `>=X.Y.0, ==X.Y.*`:
 
 - **`X.Y.0.dev0` does NOT satisfy `~=X.Y.0`** (`3.17.0.dev0 < 3.17.0`). If
-  `keras==X.Y.0.dev0` pins `keras-mlx~=X.Y.0` or `keras-openvino~=X.Y.0`, then
-  `pip install "keras[mlx]==X.Y.0.dev0"` and
-  `pip install "keras[openvino]==X.Y.0.dev0"` fail until stable `X.Y.0` exists.
+  `keras==X.Y.0.dev0` pins `keras-mlx~=X.Y.0`, `keras-openvino~=X.Y.0`, or
+  `keras-onnxruntime~=X.Y.0`, then `pip install "keras[mlx]==X.Y.0.dev0"`,
+  `pip install "keras[openvino]==X.Y.0.dev0"`, and
+  `pip install "keras[onnxruntime]==X.Y.0.dev0"` fail until stable `X.Y.0`
+  exists.
 - **`~=X.Y.0.dev0` allows pre-releases** (`X.Y.0.dev0`, `X.Y.0.dev1`, ...,
   `X.Y.0`, `X.Y.1`). Keeping `.dev0` in `pyproject.toml` on a stable `X.Y.0`
   release opts `pip` into pre-releases for that dependency, so `.dev0` must be
-  stripped from **both** `version.py` and `pyproject.toml` before publishing
-  stable `X.Y.0`.
+  stripped from **both** the version file and `pyproject.toml` before
+  publishing stable `X.Y.0`.
 - **Patch versions `X.Y.Z` (and `X.Y.Z.devN`, `Z > 0`) DO satisfy `~=X.Y.0`**,
   so standalone patch releases keep `~=X.Y.0` in `pyproject.toml`.
 
 Use this matrix for every release stage:
 
-| Stage / Release type | `keras` (`version.py` \| `pyproject.toml` extras) | `keras-openvino` / `keras-mlx` (`version.py` \| `pyproject.toml` dep) |
+| Stage / Release type | `keras` (`version.py` \| `pyproject.toml` extras) | `keras-openvino` / `keras-mlx` / `keras-onnxruntime` (`__init__.py` \| `pyproject.toml` dep) |
 | :--- | :--- | :--- |
 | Default branch (`master` / `main`) | `X.(Y+1).0.dev0` \| `~=X.(Y+1).0.dev0` | `X.(Y+1).0.dev0` \| `keras~=X.(Y+1).0.dev0` |
 | Minor dev pre-release (`vX.Y.0.devN` on `rX.Y`) | `X.Y.0.devN` \| `~=X.Y.0.dev0` *(bump to `devN` only if coupled)* | `X.Y.0.devN` \| `keras~=X.Y.0.dev0` *(bump to `devN` only if coupled)* |
@@ -57,9 +60,10 @@ Use this matrix for every release stage:
 
 ## Creating a major or minor release (`X.Y.0`)
 
-Major and minor releases are coordinated across `keras`, `keras-openvino`, and
-`keras-mlx`. Every minor series uses a shared release branch named `rX.Y`
-(for example, `r3.17`) that is also reused for all future `X.Y.Z` patches.
+Major and minor releases are coordinated across `keras`, `keras-openvino`,
+`keras-mlx`, and `keras-onnxruntime`. Every minor series uses a shared release
+branch named `rX.Y` (for example, `r3.17`) that is also reused for all future
+`X.Y.Z` patches.
 
 ### 1. Cut the `rX.Y` release branches
 
@@ -72,17 +76,19 @@ git fetch upstream
 git checkout --no-track -b rX.Y upstream/master
 git push -u upstream rX.Y
 
-# In keras-openvino and keras-mlx (default branch: main)
+# In keras-openvino, keras-mlx, and keras-onnxruntime (default branch: main)
 git fetch upstream
 git checkout --no-track -b rX.Y upstream/main
 git push -u upstream rX.Y
 ```
 
-Confirm that on `rX.Y`, all three repos already have:
+Confirm that on `rX.Y`, all four repos already have:
 
-- `version.py`: `__version__ = "X.Y.0.dev0"`
+- Version file (`keras/src/version.py` or `<pkg>/__init__.py`):
+  `__version__ = "X.Y.0.dev0"`
 - `pyproject.toml`: `~=X.Y.0.dev0` in `keras` extras (`keras-openvino~=X.Y.0.dev0`,
-  `keras-mlx~=X.Y.0.dev0`) and in each backend's `keras~=X.Y.0.dev0` dependency.
+  `keras-mlx~=X.Y.0.dev0`, `keras-onnxruntime~=X.Y.0.dev0`) and in each
+  backend's `keras~=X.Y.0.dev0` dependency.
 
 If any repo does not match, open and merge a PR into `rX.Y` to align both files
 before proceeding.
@@ -92,16 +98,16 @@ before proceeding.
 Development pre-releases are ignored by default by `pip` unless pinned, letting
 the team test PyPI wheels and extras end-to-end before publishing stable `X.Y.0`.
 
-1. In each repo (`keras`, then `keras-openvino` and `keras-mlx`), create a
-   GitHub release targeting branch **`rX.Y`**:
+1. In each repo (`keras`, then `keras-openvino`, `keras-mlx`, and
+   `keras-onnxruntime`), create a GitHub release targeting branch **`rX.Y`**:
    - **Tag:** `vX.Y.0.dev0`
    - **Title:** `Keras X.Y.0.dev0` (or `Keras OpenVINO X.Y.0.dev0` /
-     `Keras MLX X.Y.0.dev0`)
+     `Keras MLX X.Y.0.dev0` / `Keras ONNX Runtime X.Y.0.dev0`)
    - **Set as a pre-release:** checked
    - **Set as the latest release:** unchecked
    - Save as a draft if you want to review notes first, then click
      **Publish release**.
-2. Wait for the `Publish to PyPI` workflow to succeed in all three repos.
+2. Wait for the `Publish to PyPI` workflow to succeed in all four repos.
 3. Verify installation and basic execution in fresh virtual environments:
 
    ```shell
@@ -114,28 +120,33 @@ the team test PyPI wheels and extras end-to-end before publishing stable `X.Y.0`
 
    pip install "keras[mlx]==X.Y.0.dev0"
    KERAS_BACKEND=mlx python -c "import keras, keras_mlx; print(keras.__version__, keras_mlx.__version__)"
+
+   pip install "keras[onnxruntime]==X.Y.0.dev0" "keras-onnxruntime[cpu]==X.Y.0.dev0"
+   KERAS_BACKEND=onnxruntime python -c "import keras, keras_onnxruntime; print(keras.__version__, keras_onnxruntime.__version__, keras_onnxruntime.get_execution_providers())"
    ```
 
    Also run smoke tests across the built-in backends (`tensorflow`, `jax`,
    `torch`, `numpy`).
 4. If bugs are found during testing:
    - Land the fix on `master` (`keras`) or `main` (`keras-openvino` /
-     `keras-mlx`) first.
+     `keras-mlx` / `keras-onnxruntime`) first.
    - Cherry-pick the commit(s) onto `rX.Y` via a PR (PRs into `rX.Y` run CI;
      direct pushes to `rX.Y` do not trigger `actions.yml`).
-   - Bump `version.py` on `rX.Y` to `X.Y.0.dev1` (and bump `pyproject.toml` to
-     `~=X.Y.0.dev1` only if a cross-repo fix requires the newer dev build).
+   - Bump the version file on `rX.Y` to `X.Y.0.dev1` (and bump `pyproject.toml`
+     to `~=X.Y.0.dev1` only if a cross-repo fix requires the newer dev build).
    - Publish `vX.Y.0.dev1` and re-test until ready.
 
 ### 3. Prepare and publish the stable release (`vX.Y.0`)
 
-1. Open a version-bump PR targeting **`rX.Y`** in **all three repos** that
-   removes the `.dev0` suffix from **both** `version.py` and `pyproject.toml`:
+1. Open a version-bump PR targeting **`rX.Y`** in **all four repos** that
+   removes the `.dev0` suffix from **both** the version file and
+   `pyproject.toml`:
 
    - **`keras`:**
      - `keras/src/version.py`: `__version__ = "X.Y.0"`
      - `pyproject.toml`:
        ```toml
+       onnxruntime = ["keras-onnxruntime~=X.Y.0"]
        openvino = ["keras-openvino~=X.Y.0"]
        mlx = ["keras-mlx~=X.Y.0"]
        ```
@@ -145,36 +156,45 @@ the team test PyPI wheels and extras end-to-end before publishing stable `X.Y.0`
    - **`keras-mlx`:**
      - `keras_mlx/__init__.py`: `__version__ = "X.Y.0"`
      - `pyproject.toml`: `"keras~=X.Y.0"`
+   - **`keras-onnxruntime`:**
+     - `keras_onnxruntime/__init__.py`: `__version__ = "X.Y.0"`
+     - `pyproject.toml`: `"keras~=X.Y.0"`
 
-2. Confirm CI is green and merge all three `rX.Y` PRs **before** publishing any
+2. Confirm CI is green and merge all four `rX.Y` PRs **before** publishing any
    release.
-3. Draft the release notes for all three repos (targeting **`rX.Y`**, tag
+3. Draft the release notes for all four repos (targeting **`rX.Y`**, tag
    `vX.Y.0`, **"Set as a pre-release" unchecked**, **"Set as the latest
    release" checked**).
-4. Publish the three releases **back-to-back** (`keras`, immediately followed
-   by `keras-openvino` and `keras-mlx`) so there is no window where
-   `pip install "keras[openvino]"` or `pip install "keras[mlx]"` fails to
-   resolve `X.Y.0`.
-5. Wait for all three `Publish to PyPI` workflows to succeed, then verify in
+4. Publish the four releases **back-to-back** (`keras`, immediately followed
+   by `keras-openvino`, `keras-mlx`, and `keras-onnxruntime`) so there is no
+   window where `pip install "keras[openvino]"`, `pip install "keras[mlx]"`, or
+   `pip install "keras[onnxruntime]"` fails to resolve `X.Y.0`.
+5. Wait for all four `Publish to PyPI` workflows to succeed, then verify in
    fresh virtual environments that `pip install keras`,
-   `pip install "keras[openvino]"`, and `pip install "keras[mlx]"` all resolve
-   to `X.Y.0` (with no `.dev` wheels pulled).
+   `pip install "keras[openvino]"`, `pip install "keras[mlx]"`, and
+   `pip install "keras[onnxruntime]"` all resolve to `X.Y.0` (with no `.dev`
+   wheels pulled).
 
 ### 4. Bump `master` / `main` to the next dev version (`X.(Y+1).0.dev0`)
 
 Immediately after `vX.Y.0` is published, open **one atomic PR per repo**
-targeting `master` (`keras`) or `main` (`keras-openvino`, `keras-mlx`) to bump
-**both** `version.py` and `pyproject.toml` to `X.(Y+1).0.dev0`:
+targeting `master` (`keras`) or `main` (`keras-openvino`, `keras-mlx`,
+`keras-onnxruntime`) to bump **both** the version file and `pyproject.toml` to
+`X.(Y+1).0.dev0`:
 
 - **`keras`** (target `master`):
   - `keras/src/version.py`: `__version__ = "X.(Y+1).0.dev0"`
-  - `pyproject.toml`: `openvino = ["keras-openvino~=X.(Y+1).0.dev0"]`,
+  - `pyproject.toml`: `onnxruntime = ["keras-onnxruntime~=X.(Y+1).0.dev0"]`,
+    `openvino = ["keras-openvino~=X.(Y+1).0.dev0"]`,
     `mlx = ["keras-mlx~=X.(Y+1).0.dev0"]`
 - **`keras-openvino`** (target `main`):
   - `keras_openvino/__init__.py`: `__version__ = "X.(Y+1).0.dev0"`
   - `pyproject.toml`: `"keras~=X.(Y+1).0.dev0"`
 - **`keras-mlx`** (target `main`):
   - `keras_mlx/__init__.py`: `__version__ = "X.(Y+1).0.dev0"`
+  - `pyproject.toml`: `"keras~=X.(Y+1).0.dev0"`
+- **`keras-onnxruntime`** (target `main`):
+  - `keras_onnxruntime/__init__.py`: `__version__ = "X.(Y+1).0.dev0"`
   - `pyproject.toml`: `"keras~=X.(Y+1).0.dev0"`
 
 Updating both files in a single PR guarantees the next minor release branch
@@ -205,26 +225,27 @@ git cherry-pick <commit-sha>
 
 - **Standalone `keras` patch** (no pluggable backend release needed):
   - Update **only** `keras/src/version.py` to `"X.Y.Z"`.
-  - **Keep** `pyproject.toml` extras at `keras-openvino~=X.Y.0` and
-    `keras-mlx~=X.Y.0` so `pip install "keras[openvino]"` and
-    `pip install "keras[mlx]"` continue resolving against existing `X.Y.0`
-    backend releases.
+  - **Keep** `pyproject.toml` extras at `keras-openvino~=X.Y.0`,
+    `keras-mlx~=X.Y.0`, and `keras-onnxruntime~=X.Y.0` so
+    `pip install "keras[openvino]"`, `pip install "keras[mlx]"`, and
+    `pip install "keras[onnxruntime]"` continue resolving against existing
+    `X.Y.0` backend releases.
 - **Standalone backend patch** (no `keras` release needed):
-  - Follow the backend repo's `RELEASE_PROCESS.md` (`keras-openvino` or
-    `keras-mlx`). Only its `version.py` bumps to `"X.Y.Z"`; its
-    `pyproject.toml` keeps `"keras~=X.Y.0"`.
+  - Follow the backend repo's `RELEASE_PROCESS.md` (`keras-openvino`,
+    `keras-mlx`, or `keras-onnxruntime`). Only its `__init__.py` bumps to
+    `"X.Y.Z"`; its `pyproject.toml` keeps `"keras~=X.Y.0"`.
 - **Coordinated patch** (only when a backend patch depends on a fix introduced
   in `keras==X.Y.Z`):
   - In `keras` on `rX.Y`, bump `keras/src/version.py` to `"X.Y.Z"` and bump
     only the affected backend extra in `pyproject.toml` to `~=X.Y.Z`.
-  - In the affected backend repo on `rX.Y`, bump `version.py` to `"X.Y.Z"` and
-    `pyproject.toml` to `"keras~=X.Y.Z"`.
+  - In the affected backend repo on `rX.Y`, bump `__init__.py` to `"X.Y.Z"`
+    and `pyproject.toml` to `"keras~=X.Y.Z"`.
   - Merge all affected `rX.Y` PRs before publishing.
 
 ### 3. Optional dev pre-release (`vX.Y.Z.dev0`)
 
 For larger or coordinated patches where you want PyPI validation before the
-final release, first merge a PR into `rX.Y` setting `version.py` to
+final release, first merge a PR into `rX.Y` setting the version file to
 `"X.Y.Z.dev0"` (and `~=X.Y.Z.dev0` in `pyproject.toml` **only** for a
 coordinated patch; standalone patches keep `~=X.Y.0`). Publish GitHub
 pre-release `vX.Y.Z.dev0`, test via `pip install "keras==X.Y.Z.dev0"` (and
@@ -250,13 +271,13 @@ extras if applicable), then merge the final `X.Y.Z` PR into `rX.Y`.
 ## Nightly releases
 
 Nightly packages are built from `master` (`keras-nightly`) and `main`
-(`keras-openvino-nightly`, `keras-mlx-nightly`) by each repo's
-`.github/workflows/nightly.yml` using `python pip_build.py --nightly`:
+(`keras-openvino-nightly`, `keras-mlx-nightly`, `keras-onnxruntime-nightly`) by
+each repo's `.github/workflows/nightly.yml` using `python pip_build.py --nightly`:
 
 - `keras` builds `keras-nightly` with version `X.Y.0.devYYYYMMDDHH`.
-- `keras-openvino` and `keras-mlx` build `keras-<backend>-nightly` with version
-  `X.Y.0.devYYYYMMDDHHMM` and automatically rewrite their `keras~=...`
-  dependency to `keras-nightly~=...`.
+- `keras-openvino`, `keras-mlx`, and `keras-onnxruntime` build
+  `keras-<backend>-nightly` with version `X.Y.0.devYYYYMMDDHHMM` and
+  automatically rewrite their `keras~=...` dependency to `keras-nightly~=...`.
 
 No manual version bumps are needed for nightlies beyond keeping `master`/`main`
 on `X.(Y+1).0.dev0`.
@@ -266,7 +287,8 @@ on `X.(Y+1).0.dev0`.
 ## Pre-publish checklist
 
 - [ ] Target branch is `rX.Y` (never `master` / `main`).
-- [ ] `version.py` matches the release tag (without the leading `v`).
+- [ ] The version file (`keras/src/version.py` or `<pkg>/__init__.py`) matches
+      the release tag (without the leading `v`).
 - [ ] `pyproject.toml` extras/dependencies match the version matrix above:
       `~=X.Y.0.dev0` for `vX.Y.0.dev0`, `~=X.Y.0` for `vX.Y.0` and standalone
       patches, `~=X.Y.Z` only for coordinated patches.
@@ -274,4 +296,4 @@ on `X.(Y+1).0.dev0`.
 - [ ] "Set as a pre-release" and "Set as the latest release" checkboxes match
       the release type.
 - [ ] For minor releases, `master`/`main` is bumped to `X.(Y+1).0.dev0` in both
-      `version.py` and `pyproject.toml` immediately after publishing.
+      the version file and `pyproject.toml` immediately after publishing.
