@@ -481,3 +481,9 @@ class R2ScoreTest(testing.TestCase):
         )
         logs = model.evaluate(y_pred, y_true, return_dict=True, verbose=0)
         self.assertAllClose(logs["r2_score"], expected)
+
+        # With 3 samples, 2 or more regressors fall back to standard R2.
+        if num_regressors >= 2:
+            standard_r2 = metrics.R2Score(num_regressors=0)
+            standard_r2.update_state(y_true, y_pred)
+            self.assertAllClose(logs["r2_score"], standard_r2.result())

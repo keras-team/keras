@@ -588,7 +588,7 @@ class R2Score(reduction_metrics.Metric):
                 backend.ops.numpy.subtract(n, p), 1.0
             )
             adjusted_r2_score = backend.ops.numpy.subtract(
-                1.0, backend.ops.numpy.divide(num, den)
+                1.0, backend.ops.numpy.divide_no_nan(num, den)
             )
             # Adjusted R2 needs more samples than regressors + 1.
             # Otherwise, fall back to the standard R2 score.
