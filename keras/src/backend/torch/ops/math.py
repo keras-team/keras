@@ -343,6 +343,8 @@ def istft(
                 "The shape of `window` must be equal to [sequence_length]."
                 f"Received: window shape={win.shape}"
             )
+    else:
+        win = torch.ones((sequence_length,), dtype=dtype, device=get_device())
 
     if (
         sequence_length == fft_length
