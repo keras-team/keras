@@ -1,6 +1,7 @@
 from keras.src.backend.tensorflow import distribute_utils
 from keras.src.backend.tensorflow import distribution_lib
 from keras.src.backend.tensorflow import ops
+from keras.src.backend.tensorflow import quantizers
 from keras.src.backend.tensorflow import random
 from keras.src.backend.tensorflow import rnn
 from keras.src.backend.tensorflow import tensorboard
