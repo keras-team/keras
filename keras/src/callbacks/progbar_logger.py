@@ -6,16 +6,7 @@ from keras.src.utils.progbar import Progbar
 
 @keras_export("keras.callbacks.ProgbarLogger")
 class ProgbarLogger(Callback):
-    """Callback that prints metrics to stdout.
-
-    Args:
-        count_mode: One of `"steps"` or `"samples"`.
-            Whether the progress bar should
-            count samples seen or steps (batches) seen.
-
-    Raises:
-        ValueError: In case of invalid `count_mode`.
-    """
+    """Callback that prints metrics to stdout."""
 
     def __init__(self):
         super().__init__()

@@ -1,9 +1,9 @@
 """Keras abstract base layer for separable convolution."""
 
 from keras.src import activations
+from keras.src import backend
 from keras.src import constraints
 from keras.src import initializers
-from keras.src import ops
 from keras.src import regularizers
 from keras.src.backend.common import standardize_data_format
 from keras.src.layers.input_spec import InputSpec
@@ -211,7 +211,7 @@ class BaseSeparableConv(Layer):
             self.bias = None
 
     def call(self, inputs):
-        outputs = ops.separable_conv(
+        outputs = backend.ops.nn.separable_conv(
             inputs,
             self.depthwise_kernel,
             self.pointwise_kernel,
@@ -226,8 +226,8 @@ class BaseSeparableConv(Layer):
                 bias_shape = (1,) * (self.rank + 1) + (self.filters,)
             else:
                 bias_shape = (1, self.filters) + (1,) * self.rank
-            bias = ops.reshape(self.bias, bias_shape)
-            outputs = ops.add(outputs, bias)
+            bias = backend.ops.numpy.reshape(self.bias, bias_shape)
+            outputs = backend.ops.numpy.add(outputs, bias)
 
         if self.activation is not None:
             return self.activation(outputs)

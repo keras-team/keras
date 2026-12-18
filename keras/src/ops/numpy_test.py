@@ -5407,6 +5407,18 @@ class NumpyTwoInputOpsCorrectnessTest(testing.TestCase):
         x, y = np.array(2.0), np.array(3.0)
         self.assertAllClose(knp.vdot(x, y), np.vdot(x, y))
 
+        if backend.SUPPORTS_COMPLEX_DTYPES:
+            # The first argument is conjugated for complex inputs.
+            x = np.array([1 + 2j, 2 - 1j])
+            y = np.array([3j, 1 + 1j])
+            self.assertAllClose(knp.vdot(x, y), np.vdot(x, y))
+            self.assertAllClose(knp.vdot(y, x), np.vdot(y, x))
+            self.assertAllClose(knp.Vdot()(x, y), np.vdot(x, y))
+
+            x = np.array([[1 + 1j, 2j], [3.0, 1 - 2j]])
+            y = np.array([[2.0, 1j], [1 + 1j, 4.0]])
+            self.assertAllClose(knp.vdot(x, y), np.vdot(x, y))
+
     @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
     def test_inner(self, backend_agnostic_ops):
         config._set_use_backend_agnostic_ops(backend_agnostic_ops)
@@ -5591,7 +5603,10 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
             np.trapezoid(y, x=x, axis=1),
         )
 
-    def test_vander(self):
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_vander(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = np.random.random((3,))
         N = 6
 
@@ -5885,7 +5900,7 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
     def test_blackman_low_precision_floatx(self, backend_agnostic_ops, floatx):
         config._set_use_backend_agnostic_ops(backend_agnostic_ops)
         self.addCleanup(config._set_use_backend_agnostic_ops, False)
-        self.addCleanup(config.set_floatx, config.floatx())
+        self.addCleanup(config.set_floatx, None)
         config.set_floatx(floatx)
         x = 4097
         out = knp.blackman(x)
@@ -7961,11 +7976,19 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
         y = knp.select([cond > 0], [choice], default_value)
         self.assertEqual(y.shape, (2, 3))
 
-    def test_slogdet(self):
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_slogdet(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = np.ones((4, 4)) * 2.0
         out = knp.slogdet(x)
         self.assertAllClose(out[0], 0)
         self.assertAllClose(out[0], 0)
+
+        x = np.array([[1.0, 2.0], [3.0, 4.0]])
+        out = knp.slogdet(x)
+        self.assertAllClose(out[0], -1.0)
+        self.assertAllClose(out[1], np.log(2.0))
 
         x = KerasTensor((3, 3))
         out = knp.slogdet(x)
@@ -8544,12 +8567,16 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
             knp.NanToNum(nan=2, posinf=3, neginf=4)(x).shape, (3, 4)
         )
 
-    def test_vectorize(self):
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_vectorize(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
+
         # Basic functionality
         def myfunc(a, b):
             return a + b
 
-        vfunc = np.vectorize(myfunc)
+        vfunc = knp.vectorize(myfunc)
         y = vfunc([1, 2, 3, 4], 2)
         self.assertAllClose(y, [3, 4, 5, 6])
 
@@ -8565,6 +8592,16 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(
             out, np.vectorize(np.diag, signature="(d,d)->(d)")(np.eye(4))
         )
+
+        # Test batch dims
+        vfunc = knp.vectorize(knp.trace, signature="(d,d)->()")
+        x = np.stack([np.eye(3), 2 * np.eye(3)])
+        self.assertAllClose(vfunc(x), [3, 6])
+
+        # Test excluded arg
+        vfunc = knp.vectorize(lambda a, b: a + knp.sum(b), excluded={1})
+        out = vfunc(np.array([1.0, 2.0]), np.array([10.0, 20.0]))
+        self.assertAllClose(out, [31.0, 32.0])
 
     @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
     def test_argpartition(self, backend_agnostic_ops):
@@ -13274,9 +13311,14 @@ class NumpyDtypeTest(testing.TestCase):
             expected_dtype,
         )
 
-    @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
-    def test_vander(self, dtype):
+    @parameterized.named_parameters(
+        named_product(BACKEND_AGNOSTIC_OPS, dtype=ALL_DTYPES)
+    )
+    def test_vander(self, backend_agnostic_ops, dtype):
         import jax.numpy as jnp
+
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
 
         x = knp.ones((2,), dtype=dtype)
         x_jax = jnp.ones((2,), dtype=dtype)
@@ -13525,10 +13567,9 @@ class NumpyDtypeTest(testing.TestCase):
     )
     def test_intx(self, op, args, kwargs, expected):
         # TODO: give each op an `OpTest` class with `IntxOpTest` instead.
-        self.addCleanup(config.set_intx, config.intx())
-        config.set_intx("int64")
-        # JAX computes in 32 bits in `off`.
+        # `off` doesn't allow `intx="int64"`. The scope restores it.
         with x64_mode_scope("explicit_x64"):
+            config.set_intx("int64")
             eager = op(*args, **kwargs)
             specs = [KerasTensor(x.shape, x.dtype) for x in args]
             symbolic = op(*specs, **kwargs)
@@ -13883,6 +13924,24 @@ class PowerTest(BinaryOpTest):
                 "kernel."
             )
         self.check_input_dtypes(dtypes)
+
+    @parameterized.named_parameters(
+        named_product(dtype=DEFAULT_INPUT_DTYPES, scalar_side=["left", "right"])
+    )
+    def test_python_scalar_types(self, dtype, scalar_side):
+        (x, _), kwargs = self._first_case()
+        for scalar in (1, 1.0):
+            inputs = (scalar, x) if scalar_side == "left" else (x, scalar)
+            expected_dtypes = None
+            if (
+                config.x64_mode() == "enable_x64"
+                and (dtype, scalar_side) == ("bool", "right")
+                and isinstance(scalar, int)
+            ):
+                # Under `jax_enable_x64`, `jnp.power(bool_array, 1)` is int32
+                # though `jnp.result_type(bool, int)` is int64.
+                expected_dtypes = ["int64"]
+            self.check_input_dtypes((dtype,), inputs, kwargs, expected_dtypes)
 
     def test_incompatible_shapes(self):
         with self.assertRaises(ValueError):
