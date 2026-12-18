@@ -167,7 +167,7 @@ def set_floatx(value):
             f"Expected one of {accepted_dtypes}, or None."
         )
     source = "from `keras.config.set_floatx()`"
-    _check_dtypes_fit_mode(_X64_MODE, floatx=(value, source))
+    _check_dtypes_fit_mode(_X64_MODE, floatx=value, floatx_source=source)
     _FLOATX = None if value is None else str(value)
     _FLOATX_SOURCE = source
 
@@ -228,7 +228,7 @@ def set_intx(value):
             "or None."
         )
     source = "from `keras.config.set_intx()`"
-    _check_dtypes_fit_mode(_X64_MODE, intx=(value, source))
+    _check_dtypes_fit_mode(_X64_MODE, intx=value, intx_source=source)
     _INTX, _INTX_SOURCE = value, source
 
 
@@ -297,7 +297,11 @@ def set_x64_mode(mode):
     global _X64_MODE
     _validate_x64_mode(mode)
     _check_dtypes_fit_mode(
-        mode, floatx=(_FLOATX, _FLOATX_SOURCE), intx=(_INTX, _INTX_SOURCE)
+        mode,
+        floatx=_FLOATX,
+        floatx_source=_FLOATX_SOURCE,
+        intx=_INTX,
+        intx_source=_INTX_SOURCE,
     )
     if backend() == "jax":
         _reconcile_jax_x64_options(mode)
@@ -338,17 +342,18 @@ def _validate_x64_mode(mode):
         )
 
 
-def _check_dtypes_fit_mode(mode, floatx=(None, None), intx=(None, None)):
+def _check_dtypes_fit_mode(
+    mode, floatx=None, floatx_source=None, intx=None, intx_source=None
+):
     """Raises if the user's `floatx` or `intx` doesn't fit the x64 `mode`.
 
-    `floatx` and `intx` are `(value, source)` pairs, where the source says
-    where the value comes from, for the error message. `None` means not set,
-    which fits every mode. Every value fits while `mode` is `None`, before
-    `set_x64_mode()` runs at the end of import.
+    `floatx_source` and `intx_source` say where the value comes from, for the
+    error message. `None` means not set, which fits every mode. Every value fits
+    while `mode` is `None`, before `set_x64_mode()` runs at the end of import.
     """
-    for name, (value, source), x64_dtype in (
-        ("floatx", floatx, "float64"),
-        ("intx", intx, "int64"),
+    for name, value, source, x64_dtype in (
+        ("floatx", floatx, floatx_source, "float64"),
+        ("intx", intx, intx_source, "int64"),
     ):
         if value is None:
             continue
