@@ -367,6 +367,51 @@ class JaxDistributionLibTest(testing.TestCase):
         for shard in result.addressable_shards:
             self.assertEqual(shard.data.shape, (3, 5))
 
+    def test_distribute_data_input_indivisible_batch(self):
+        mesh = jax.sharding.Mesh(
+            np.array(jax.devices()).reshape(self.mesh_shape),
+            axis_names=["batch", "model"],
+        )
+        layout = jax.sharding.NamedSharding(mesh, P("batch", None))
+        # A batch that is not a multiple of the number of batch shards, such
+        # as the last partial batch of an epoch, is replicated instead.
+        batch_size = self.mesh_shape[0] + 1
+        per_process_batch = jax.numpy.arange(batch_size * 5).reshape(
+            (batch_size, 5)
+        )
+
+        result = backend_dlib.distribute_data_input(
+            per_process_batch, layout, "batch"
+        )
+
+        self.assertEqual(result.shape, (batch_size, 5))
+        self.assertTrue(result.sharding.is_fully_replicated)
+        self.assertAllClose(result, per_process_batch)
+
+    def test_data_parallel_fit_with_indivisible_batches(self):
+        distribution = distribution_lib.DataParallel()
+        x = np.random.rand(2 * self.device_count + 2, 4).astype("float32")
+        y = np.random.rand(2 * self.device_count + 2, 1).astype("float32")
+
+        def build_model():
+            model = models.Sequential([layers.Dense(1, input_shape=(4,))])
+            model.compile(optimizer="sgd", loss="mse")
+            return model
+
+        with distribution.scope():
+            model = build_model()
+            # Both the last batch of `fit` and `predict` are partial.
+            history = model.fit(
+                x, y, batch_size=self.device_count, epochs=1, verbose=0
+            )
+            predictions = model.predict(
+                x, batch_size=self.device_count, verbose=0
+            )
+            single_sample_predictions = model.predict(x[:1], verbose=0)
+        self.assertTrue(np.isfinite(history.history["loss"][0]))
+        self.assertEqual(predictions.shape, (len(x), 1))
+        self.assertEqual(single_sample_predictions.shape, (1, 1))
+
 
 class ShardingCaptureLayer(layers.Layer):
     def __init__(self, **kwargs):
