@@ -7128,7 +7128,10 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(knp.ravel(x), np.ravel(x))
         self.assertAllClose(knp.Ravel()(x), np.ravel(x))
 
-    def test_unravel_index(self):
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_unravel_index(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = np.array([0, 1, 2, 3])
         shape = (2, 2)
         for ind_knp, ind_np in zip(
@@ -7157,6 +7160,11 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
             knp.unravel_index(x, shape), np.unravel_index(x, shape)
         ):
             self.assertAllClose(ind_knp, ind_np)
+
+        # Out-of-bounds indices are clipped
+        rows, cols = knp.unravel_index(np.array([-7, -1, 6, 100]), (2, 3))
+        self.assertAllClose(rows, [0, 1, 1, 1])
+        self.assertAllClose(cols, [0, 2, 2, 2])
 
     @pytest.mark.skipif(
         not backend.SUPPORTS_COMPLEX_DTYPES,
@@ -12674,8 +12682,12 @@ class NumpyDtypeTest(testing.TestCase):
             expected_dtype,
         )
 
-    @parameterized.named_parameters(named_product(dtype=INT_DTYPES))
-    def test_unravel_index(self, dtype):
+    @parameterized.named_parameters(
+        named_product(BACKEND_AGNOSTIC_OPS, dtype=INT_DTYPES)
+    )
+    def test_unravel_index(self, backend_agnostic_ops, dtype):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         import jax.numpy as jnp
 
         x = knp.ones((3,), dtype=dtype)

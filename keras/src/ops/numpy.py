@@ -7661,7 +7661,7 @@ class UnravelIndex(Operation):
         self.shape = shape
 
     def call(self, indices):
-        return backend.ops.numpy.unravel_index(indices, self.shape)
+        return _unravel_index(indices, self.shape)
 
     def compute_output_spec(self, indices):
         if None in self.shape:
@@ -7704,7 +7704,37 @@ def unravel_index(indices, shape):
     if any_symbolic_tensors((indices,)):
         return UnravelIndex(shape).symbolic_call(indices)
 
-    return backend.ops.numpy.unravel_index(indices, shape)
+    return _unravel_index(indices, shape)
+
+
+def _unravel_index(indices, shape):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "unravel_index"
+    ):
+        return backend.ops.numpy.unravel_index(indices, shape)
+    indices = backend.ops.convert_to_tensor(indices)
+    dtype = canonicalize_dtype(indices.dtype)
+    indices = backend.ops.cast(indices, dtype)
+    coords = []
+    for dim in reversed(shape):
+        coords.append(backend.ops.numpy.mod(indices, dim))
+        indices = backend.ops.numpy.floor_divide(indices, dim)
+    coords.reverse()
+    out_of_bounds_high = backend.ops.numpy.greater(indices, 0)
+    out_of_bounds_low = backend.ops.numpy.less(
+        backend.ops.numpy.add(indices, 1), 0
+    )
+    return tuple(
+        backend.ops.cast(
+            backend.ops.numpy.where(
+                out_of_bounds_high,
+                dim - 1,
+                backend.ops.numpy.where(out_of_bounds_low, 0, coord),
+            ),
+            dtype,
+        )
+        for dim, coord in zip(shape, coords)
+    )
 
 
 class Real(ElementwiseUnaryOperation):

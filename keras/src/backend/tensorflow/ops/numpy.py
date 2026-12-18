@@ -2709,6 +2709,8 @@ def unravel_index(indices, shape):
             f"`shape` argument cannot contain `None`. Received: shape={shape}"
         )
 
+    size = math.prod(shape)
+    indices = tf.clip_by_value(tf.cast(indices, "int64"), -size, size - 1)
     coords = []
     for dim in reversed(shape):
         coords.append(tf.cast(indices % dim, input_dtype))

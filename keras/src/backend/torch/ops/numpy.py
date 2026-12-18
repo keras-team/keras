@@ -1906,6 +1906,8 @@ def ravel(x):
 def unravel_index(indices, shape):
     indices = convert_to_tensor(indices)
     dtype = dtypes.result_type(indices.dtype)
+    size = math.prod(shape)
+    indices = torch.clamp(indices.to(torch.int64), -size, size - 1)
     return tuple(
         cast(idx, dtype) for idx in torch.unravel_index(indices, shape)
     )
