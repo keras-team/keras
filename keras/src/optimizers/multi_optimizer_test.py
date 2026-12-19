@@ -695,3 +695,110 @@ class MultiOptimizerTest(testing.TestCase):
             "MultiOptimizer cannot be used inside an MultiOptimizer.",
         ):
             multi_opt.build([w2])
+
+    def test_set_weights_with_unused_default_optimizer(self):
+        opt_adam = optimizers.Adam(learning_rate=1e-3)
+        default_sgd = optimizers.SGD(learning_rate=1e-2)
+        opt_map = optimizers.OptimizerMap(
+            default_optimizer=default_sgd,
+            optimizer_map={"^dense_1/.*": opt_adam},
+        )
+        multi_opt = optimizers.MultiOptimizer(opt_map)
+
+        with backend.name_scope("dense_1"):
+            w1 = backend.Variable([[1.0, 2.0]], name="kernel")
+
+        multi_opt.build([w1])
+        self.assertTrue(opt_adam.built)
+        self.assertFalse(default_sgd.built)
+
+        original_weights = [v.numpy() for v in multi_opt.variables]
+        updated_weights = [np.zeros_like(w) for w in original_weights]
+        updated_weights[0] = np.array(7, dtype=original_weights[0].dtype)
+
+        multi_opt.set_weights(updated_weights)
+        self.assertEqual(int(multi_opt.iterations), 7)
+        for var, expected in zip(multi_opt.variables, updated_weights):
+            self.assertAllClose(var.numpy(), expected)
+
+    @pytest.mark.requires_trainable_backend
+    def test_set_weights_with_frozen_mapped_layer(self):
+        opt_adam = optimizers.Adam(learning_rate=1e-3)
+        default_sgd = optimizers.SGD(learning_rate=1e-2)
+        opt_map = optimizers.OptimizerMap(
+            default_optimizer=default_sgd,
+            optimizer_map={"^encoder/.*": opt_adam},
+        )
+        multi_opt = optimizers.MultiOptimizer(opt_map)
+
+        inputs = layers.Input(shape=(4,))
+        encoder = layers.Dense(4, name="encoder")
+        encoder.trainable = False
+        outputs = layers.Dense(2, name="head")(encoder(inputs))
+        model = models.Model(inputs, outputs)
+        model.compile(optimizer=multi_opt, loss="mse")
+        model.fit(
+            np.ones((2, 4), dtype="float32"),
+            np.ones((2, 2), dtype="float32"),
+            epochs=1,
+            verbose=0,
+        )
+
+        self.assertFalse(opt_adam.built)
+        self.assertTrue(default_sgd.built)
+
+        saved_weights = [v.numpy() for v in multi_opt.variables]
+        multi_opt.set_weights(saved_weights)
+        for var, expected in zip(multi_opt.variables, saved_weights):
+            self.assertAllClose(var.numpy(), expected)
+
+    def test_set_weights_validation(self):
+        opt_adam = optimizers.Adam(learning_rate=1e-3)
+        default_sgd = optimizers.SGD(learning_rate=1e-2)
+        opt_map = optimizers.OptimizerMap(
+            default_optimizer=default_sgd,
+            optimizer_map={"^dense_1/.*": opt_adam},
+        )
+        multi_opt = optimizers.MultiOptimizer(opt_map)
+
+        with backend.name_scope("dense_1"):
+            w1 = backend.Variable([[1.0, 2.0]], name="kernel")
+        with backend.name_scope("dense_2"):
+            w2 = backend.Variable([[3.0, 4.0]], name="kernel")
+
+        multi_opt.build([w1, w2])
+        weights = [v.numpy() for v in multi_opt.variables]
+
+        with self.assertRaisesRegex(ValueError, "weight list of length"):
+            multi_opt.set_weights(weights[:-1])
+
+        with self.assertRaisesRegex(ValueError, "weight list of length"):
+            multi_opt.set_weights(weights + [np.array(0.0, dtype="float32")])
+
+        bad_shape_weights = list(weights)
+        bad_shape_weights[0] = np.array(99, dtype=weights[0].dtype)
+        bad_shape_weights[-1] = np.zeros((3, 3), dtype="float32")
+        with self.assertRaisesRegex(ValueError, "not compatible with provided"):
+            multi_opt.set_weights(bad_shape_weights)
+        # Ensure failed validation did not partially mutate earlier variables.
+        self.assertEqual(int(multi_opt.iterations), 0)
+
+        # Ensure nested Python lists / scalars work without AttributeError.
+        list_weights = [w.tolist() for w in weights]
+        list_weights[0] = 5
+        multi_opt.set_weights(list_weights)
+        self.assertEqual(int(multi_opt.iterations), 5)
+
+        bad_list_weights = list(list_weights)
+        bad_list_weights[-1] = [[1.0, 2.0, 3.0]]
+        with self.assertRaisesRegex(ValueError, "not compatible with provided"):
+            multi_opt.set_weights(bad_list_weights)
+        self.assertEqual(int(multi_opt.iterations), 5)
+
+    def test_finalize_variable_values_before_build(self):
+        multi_opt = optimizers.MultiOptimizer(
+            optimizers.OptimizerMap(default_optimizer=optimizers.SGD())
+        )
+        w = backend.Variable([[1.0, 2.0]], name="kernel")
+        multi_opt.finalize_variable_values([w])
+        self.assertAllClose(w.numpy(), [[1.0, 2.0]])
