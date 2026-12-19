@@ -634,3 +634,97 @@ class ElementwiseBinaryOperationTest(testing.TestCase):
 
             class MissingFnOp(operation.ElementwiseBinaryOperation):
                 pass
+
+
+class ReductionOperationTest(testing.TestCase):
+    def test_reduction_operation_basic(self):
+        class DummyMax(operation.ReductionOperation):
+            call_fn = backend.ops.numpy.max
+
+        op = DummyMax(axis=1)
+        x = np.array([[1.0, 3.0], [2.0, 4.0]], dtype="float32")
+        out = op(x)
+        self.assertAllClose(out, [3.0, 4.0])
+
+        sym_x = KerasTensor((2, 3), dtype="float32")
+        sym_out = op(sym_x)
+        self.assertEqual(sym_out.shape, (2,))
+        self.assertEqual(sym_out.dtype, "float32")
+        self.assertFalse(sym_out.sparse)
+
+        op_keepdims = DummyMax(axis=1, keepdims=True)
+        sym_out_keepdims = op_keepdims(sym_x)
+        self.assertEqual(sym_out_keepdims.shape, (2, 1))
+
+        op_all = DummyMax()
+        sym_out_all = op_all(sym_x)
+        self.assertEqual(sym_out_all.shape, ())
+
+        # Serialization preserves axis and keepdims.
+        restored = DummyMax.from_config(op_keepdims.get_config())
+        self.assertEqual(restored.axis, 1)
+        self.assertTrue(restored.keepdims)
+
+    def test_reduction_operation_output_dtype(self):
+        class DummyAll(operation.ReductionOperation):
+            call_fn = backend.ops.numpy.all
+            output_dtype = "bool"
+
+        op = DummyAll(axis=0)
+        sym_x = KerasTensor((2, 3), dtype="float32")
+        sym_out = op(sym_x)
+        self.assertEqual(sym_out.shape, (3,))
+        self.assertEqual(sym_out.dtype, "bool")
+
+    def test_reduction_operation_output_dtype_fn(self):
+        class DummySum(operation.ReductionOperation):
+            call_fn = backend.ops.numpy.sum
+            output_dtype_fn = backend.common.dtypes.accumulator_dtype
+
+        class DummyArgmax(operation.ReductionOperation):
+            call_fn = backend.ops.numpy.argmax
+            output_dtype_fn = lambda _: config.intx()
+
+        sym_bool = KerasTensor((2, 3), dtype="bool")
+        self.assertEqual(DummySum(axis=1)(sym_bool).dtype, config.intx())
+
+        sym_float = KerasTensor((2, 3), dtype="float32")
+        self.assertEqual(DummySum(axis=1)(sym_float).dtype, "float32")
+        self.assertEqual(DummyArgmax(axis=1)(sym_float).dtype, config.intx())
+
+    def test_reduction_operation_promote_to_float(self):
+        class DummyMean(operation.ReductionOperation):
+            call_fn = backend.ops.numpy.mean
+            promote_to_float = True
+
+        op = DummyMean(axis=0)
+        sym_int = KerasTensor((2, 3), dtype="int32")
+        sym_out = op(sym_int)
+        self.assertEqual(sym_out.shape, (3,))
+        self.assertEqual(sym_out.dtype, config.floatx())
+
+        sym_bool = KerasTensor((2, 3), dtype="bool")
+        self.assertEqual(op(sym_bool).dtype, config.floatx())
+
+        sym_float16 = KerasTensor((2, 3), dtype="float16")
+        self.assertEqual(op(sym_float16).dtype, "float16")
+
+    def test_reduction_operation_sparse(self):
+        class DummySum(operation.ReductionOperation):
+            call_fn = backend.ops.numpy.sum
+            output_dtype_fn = backend.common.dtypes.accumulator_dtype
+            preserves_sparse = True
+
+        class DummyArgmax(operation.ReductionOperation):
+            call_fn = backend.ops.numpy.argmax
+            output_dtype_fn = lambda _: config.intx()
+
+        sym_x = KerasTensor((2, 3), dtype="float32", sparse=True)
+        self.assertTrue(DummySum(axis=1)(sym_x).sparse)
+        self.assertFalse(DummyArgmax(axis=1)(sym_x).sparse)
+
+    def test_reduction_operation_missing_call_fn(self):
+        with self.assertRaisesRegex(ValueError, "must define `call_fn`"):
+
+            class MissingFnOp(operation.ReductionOperation):
+                pass
