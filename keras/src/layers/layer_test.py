@@ -20,6 +20,7 @@ from keras.src.backend.common import get_keras_mask
 from keras.src.backend.common import global_state
 from keras.src.backend.common import set_keras_mask
 from keras.src.backend.common.remat import RematScope
+from keras.src.backend.common.stateless_scope import StatelessScope
 from keras.src.models import Model
 from keras.src.quantizers.geometry import ProjectionGeometry
 from keras.src.quantizers.quantization_config import Int4QuantizationConfig
@@ -646,6 +647,20 @@ class LayerTest(testing.TestCase):
         layer = ListLayerWithUnbuiltState(2)
         layer([KerasTensor((3, 4)), None])
         self.assertLen(layer.weights, 2)
+
+    def test_regularization_losses_in_stateless_scope(self):
+        layer = layers.Dense(
+            1, kernel_initializer="ones", kernel_regularizer="l2"
+        )
+        layer.build((None, 3))
+        with StatelessScope():
+            unmapped = layer.losses
+        self.assertLen(unmapped, 1)
+        self.assertAllClose(unmapped[0], 0.03)
+        mapping = [(layer.kernel, 2 * ops.ones((3, 1)))]
+        with StatelessScope(state_mapping=mapping):
+            mapped = layer.losses
+        self.assertAllClose(mapped[0], 0.12)
 
     def test_activity_regularization(self):
         class ActivityRegularizer(layers.Layer):

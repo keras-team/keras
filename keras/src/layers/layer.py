@@ -41,7 +41,6 @@ from keras.src.backend.common import get_keras_mask
 from keras.src.backend.common import get_stateless_scope
 from keras.src.backend.common import global_state
 from keras.src.backend.common import in_stateless_scope
-from keras.src.backend.common import in_symbolic_scope
 from keras.src.backend.common import is_float_dtype
 from keras.src.backend.common import remat
 from keras.src.backend.common import set_keras_mask
@@ -1368,14 +1367,8 @@ class Layer(BackendLayer, Operation):
         for variable in self.trainable_weights:
             if variable.regularizer is None:
                 continue
-            if in_stateless_scope() and not in_symbolic_scope():
-                # If in symbolic scope, we might get `None` from
-                # `get_current_value` in `backend.compute_output_spec`. So we
-                # assign `variable` instead.
-                v = get_stateless_scope().get_current_value(variable)
-            else:
-                v = variable
-            weight_regularization_losses.append(variable.regularizer(v))
+            # The variable reads its value from the stateless scope, if any.
+            weight_regularization_losses.append(variable.regularizer(variable))
         return weight_regularization_losses
 
     @property

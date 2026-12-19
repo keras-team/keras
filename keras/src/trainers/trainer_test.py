@@ -2453,6 +2453,21 @@ class TestTrainer(testing.TestCase):
         out_2 = model.predict(x)
         self.assertGreater(np.mean(np.abs(out_1 - out_2)), 0.01)
 
+    def test_predict_unbuilt_model_reading_regularization_losses(self):
+        class LossReadingModel(keras.Model):
+            def __init__(self):
+                super().__init__()
+                self.dense = layers.Dense(
+                    1, kernel_initializer="ones", kernel_regularizer="l2"
+                )
+
+            def call(self, x):
+                return self.dense(x) + sum(self.dense.losses)
+
+        model = LossReadingModel()
+        outputs = model.predict(np.ones((4, 3)))
+        self.assertAllClose(outputs, np.full((4, 1), 3.03))
+
     @pytest.mark.requires_trainable_backend
     def test_callbacks_can_update_state_at_batch_boundary(self):
         class CounterModel(keras.Model):
