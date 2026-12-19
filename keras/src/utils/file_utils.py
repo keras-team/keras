@@ -211,6 +211,15 @@ def extract_archive(file_path, path=".", archive_format="auto"):
     return False
 
 
+def _tmp_keras_dir_name():
+    # Returns the name of the `.keras` directory used when falling back to a
+    # tmp location. That location is shared by all local users, so the name is
+    # made user specific to give each user their own.
+    if hasattr(os, "getuid"):
+        return f".keras-{os.getuid()}"
+    return ".keras"
+
+
 @keras_export("keras.utils.get_file")
 def get_file(
     fname=None,
@@ -306,7 +315,7 @@ def get_file(
     if not os.access(datadir_base, os.W_OK):
         datadir_base = os.path.join(
             "/tmp" if os.path.isdir("/tmp") else tempfile.gettempdir(),
-            config._tmp_keras_dir_name(),
+            _tmp_keras_dir_name(),
         )
     datadir = os.path.join(datadir_base, cache_subdir)
     os.makedirs(datadir, exist_ok=True)

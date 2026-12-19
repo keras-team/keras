@@ -397,24 +397,18 @@ def standardize_data_format(data_format):
     return data_format
 
 
-def _tmp_keras_dir_name():
-    # Returns the name of the `.keras` directory used when falling back to a
-    # tmp location. That location is shared by all local users, so the name is
-    # made user specific to give each user their own.
-    if hasattr(os, "getuid"):
-        return f".keras-{os.getuid()}"
-    return ".keras"
-
-
 # Set Keras base dir path given KERAS_HOME env variable, if applicable.
-# Otherwise either ~/.keras or /tmp/.keras-<uid>.
+# Otherwise either ~/.keras or /tmp.
 if "KERAS_HOME" in os.environ:
     _KERAS_DIR = os.environ.get("KERAS_HOME")
+    _keras_dir_is_tmp_fallback = False
 else:
     _keras_base_dir = os.path.expanduser("~")
+    # `/tmp` is shared by every local user on the host.
+    _keras_dir_is_tmp_fallback = not os.access(_keras_base_dir, os.W_OK)
+    if _keras_dir_is_tmp_fallback:
+        _keras_base_dir = "/tmp"
     _KERAS_DIR = os.path.join(_keras_base_dir, ".keras")
-    if not os.access(_keras_base_dir, os.W_OK):
-        _KERAS_DIR = os.path.join("/tmp", _tmp_keras_dir_name())
 
 
 def keras_home():
@@ -463,28 +457,32 @@ if os.path.exists(_config_path):
     set_image_data_format(_image_data_format)
     _BACKEND = _backend
 
-# Save config file, if possible.
-if not os.path.exists(_KERAS_DIR):
-    try:
-        os.makedirs(_KERAS_DIR)
-    except OSError:
-        # Except permission denied and potential race conditions
-        # in multi-threaded environments.
-        pass
+# Save config file, if possible. Not when the Keras dir is the `/tmp` fallback:
+# that path is shared by every local user, so the defaults written there are
+# read back by the next user and the next job as settings, with no way left to
+# tell them apart from a deliberate choice.
+if not _keras_dir_is_tmp_fallback:
+    if not os.path.exists(_KERAS_DIR):
+        try:
+            os.makedirs(_KERAS_DIR)
+        except OSError:
+            # Except permission denied and potential race conditions
+            # in multi-threaded environments.
+            pass
 
-if not os.path.exists(_config_path):
-    _config = {
-        "floatx": floatx(),
-        "epsilon": epsilon(),
-        "backend": _BACKEND,
-        "image_data_format": image_data_format(),
-    }
-    try:
-        with open(_config_path, "w") as f:
-            f.write(json.dumps(_config, indent=4))
-    except IOError:
-        # Except permission denied.
-        pass
+    if not os.path.exists(_config_path):
+        _config = {
+            "floatx": floatx(),
+            "epsilon": epsilon(),
+            "backend": _BACKEND,
+            "image_data_format": image_data_format(),
+        }
+        try:
+            with open(_config_path, "w") as f:
+                f.write(json.dumps(_config, indent=4))
+        except IOError:
+            # Except permission denied.
+            pass
 
 # Set backend based on KERAS_BACKEND flag, if applicable.
 if "KERAS_BACKEND" in os.environ:
