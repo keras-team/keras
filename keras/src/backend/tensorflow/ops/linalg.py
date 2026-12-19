@@ -2,7 +2,6 @@ import tensorflow as tf
 
 from keras.src.backend import config
 from keras.src.backend.common import dtypes
-from keras.src.backend.common import standardize_dtype
 from keras.src.backend.tensorflow.ops.core import cast
 from keras.src.backend.tensorflow.ops.core import convert_to_tensor
 
@@ -43,6 +42,13 @@ def inv(a):
 
 
 def lu_factor(a):
+    a = convert_to_tensor(a)
+    m, n = a.shape[-2:]
+    if m is not None and n is not None and m != n:
+        raise ValueError(
+            "LU decomposition is only supported for square matrices in "
+            f"TensorFlow. Received non-square input with shape {a.shape}"
+        )
     lu, p = tf.linalg.lu(a)
     return lu, tf.math.invert_permutation(p)
 
@@ -66,11 +72,7 @@ def norm(x, ord=None, axis=None, keepdims=False):
     axis = axis[0] if len(axis) == 1 else axis
     num_axes = 1 if isinstance(axis, int) else len(axis)
 
-    if standardize_dtype(x.dtype) == "int64":
-        dtype = config.floatx()
-    else:
-        dtype = dtypes.result_type(x.dtype, float)
-    x = cast(x, dtype)
+    x = cast(x, dtypes.promote_to_float_dtype(x.dtype))
 
     # Ref: jax.numpy.linalg.norm
     if num_axes == 1:
@@ -235,7 +237,9 @@ def lstsq(a, b, rcond=None):
         else:
             rcond = tf.where(rcond < 0, eps, rcond)
         u, s, vt = svd(a, full_matrices=False)
-        mask = s >= tf.convert_to_tensor(rcond, dtype=s.dtype) * s[0]
+        mask = (s > 0) & (
+            s >= tf.convert_to_tensor(rcond, dtype=s.dtype) * s[0]
+        )
         safe_s = tf.cast(tf.where(mask, s, 1), dtype=a.dtype)
         s_inv = tf.where(mask, 1 / safe_s, 0)[:, tf.newaxis]
         u_t_b = tf.matmul(tf.transpose(tf.math.conj(u)), b)
@@ -248,7 +252,7 @@ def lstsq(a, b, rcond=None):
 
 def matrix_rank(x, tol=None):
     x = convert_to_tensor(x)
-    return tf.linalg.matrix_rank(x, tol=tol)
+    return tf.cast(tf.linalg.matrix_rank(x, tol=tol), config.intx())
 
 
 def matrix_power(a, n):

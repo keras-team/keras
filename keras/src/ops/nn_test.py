@@ -2,8 +2,11 @@ import math
 from itertools import combinations
 from unittest import mock
 
+import jax
+import jax.scipy.special
 import numpy as np
 import pytest
+import scipy.special
 from absl.testing import parameterized
 
 import keras
@@ -15,9 +18,11 @@ from keras.src import losses
 from keras.src import models
 from keras.src import ops
 from keras.src import testing
+from keras.src.backend import config
+from keras.src.backend.common import KerasTensor
 from keras.src.backend.common import dtypes
+from keras.src.backend.common import result_type
 from keras.src.backend.common import standardize_dtype
-from keras.src.backend.common.keras_tensor import KerasTensor
 from keras.src.backend.torch.distributed_test_utils import (
     TorchDistributedTestMixin,
 )
@@ -41,6 +46,9 @@ from keras.src.layers.pooling.max_pooling_test import np_maxpool1d
 from keras.src.layers.pooling.max_pooling_test import np_maxpool2d
 from keras.src.ops import nn as knn
 from keras.src.ops import numpy as knp
+from keras.src.testing.op_test_case import UnaryOpTest
+from keras.src.testing.op_test_case import X
+from keras.src.testing.op_test_case import Z
 from keras.src.testing.test_utils import named_product
 
 
@@ -103,10 +111,6 @@ class NNOpsDynamicShapeTest(testing.TestCase):
     def test_relu6(self):
         x = KerasTensor([None, 2, 3])
         self.assertEqual(knn.relu6(x).shape, (None, 2, 3))
-
-    def test_sigmoid(self):
-        x = KerasTensor([None, 2, 3])
-        self.assertEqual(knn.sigmoid(x).shape, (None, 2, 3))
 
     def test_sparse_sigmoid(self):
         x = KerasTensor([None, 2, 3])
@@ -193,12 +197,6 @@ class NNOpsDynamicShapeTest(testing.TestCase):
         x = KerasTensor([None, 2, 3])
         self.assertEqual(knn.sparse_plus(x).shape, (None, 2, 3))
 
-    def test_softmax(self):
-        x = KerasTensor([None, 2, 3])
-        self.assertEqual(knn.softmax(x).shape, (None, 2, 3))
-        self.assertEqual(knn.softmax(x, axis=1).shape, (None, 2, 3))
-        self.assertEqual(knn.softmax(x, axis=-1).shape, (None, 2, 3))
-
     def test_softmax_in_graph(self):
         class SoftmaxLayer(keras.Layer):
             def call(self, x):
@@ -215,14 +213,6 @@ class NNOpsDynamicShapeTest(testing.TestCase):
         x = ops.array([[1.0, 2.0, 3.0, 4.0]])
         model.predict(x)
 
-    def test_log_softmax(self):
-        x = KerasTensor([None, 2, 3])
-        self.assertEqual(knn.log_softmax(x).shape, (None, 2, 3))
-        self.assertEqual(knn.log_softmax(x, axis=1).shape, (None, 2, 3))
-        self.assertEqual(knn.log_softmax(x, axis=-1).shape, (None, 2, 3))
-        with self.assertRaises(ValueError):
-            knn.log_softmax(x, axis=3)
-
     def test_sparsemax(self):
         x = KerasTensor([None, 2, 3])
         self.assertEqual(knn.sparsemax(x).shape, (None, 2, 3))
@@ -230,7 +220,7 @@ class NNOpsDynamicShapeTest(testing.TestCase):
             knn.sparsemax(x, axis=3)
 
     def test_max_pool(self):
-        data_format = backend.config.image_data_format()
+        data_format = config.image_data_format()
         if data_format == "channels_last":
             input_shape = (None, 8, 3)
         else:
@@ -273,7 +263,7 @@ class NNOpsDynamicShapeTest(testing.TestCase):
         )
 
     def test_average_pool(self):
-        data_format = backend.config.image_data_format()
+        data_format = config.image_data_format()
         if data_format == "channels_last":
             input_shape = (None, 8, 3)
         else:
@@ -445,7 +435,7 @@ class NNOpsDynamicShapeTest(testing.TestCase):
         self.assertSparse(out, sparse)
 
     def test_conv(self):
-        data_format = backend.config.image_data_format()
+        data_format = config.image_data_format()
         # Test 1D conv.
         if data_format == "channels_last":
             input_shape = (None, 20, 3)
@@ -581,7 +571,7 @@ class NNOpsDynamicShapeTest(testing.TestCase):
         )
 
     def test_depthwise_conv(self):
-        data_format = backend.config.image_data_format()
+        data_format = config.image_data_format()
         # Test 1D depthwise conv.
         if data_format == "channels_last":
             input_shape = (None, 20, 3)
@@ -661,7 +651,7 @@ class NNOpsDynamicShapeTest(testing.TestCase):
         )
 
     def test_separable_conv(self):
-        data_format = backend.config.image_data_format()
+        data_format = config.image_data_format()
         # Test 1D separable conv.
         if data_format == "channels_last":
             input_shape = (None, 20, 3)
@@ -729,7 +719,7 @@ class NNOpsDynamicShapeTest(testing.TestCase):
         )
 
     def test_conv_transpose(self):
-        data_format = backend.config.image_data_format()
+        data_format = config.image_data_format()
         if data_format == "channels_last":
             input_shape = (None, 4, 3)
         else:
@@ -923,10 +913,6 @@ class NNOpsStaticShapeTest(testing.TestCase):
         x = KerasTensor([1, 2, 3])
         self.assertEqual(knn.relu6(x).shape, (1, 2, 3))
 
-    def test_sigmoid(self):
-        x = KerasTensor([1, 2, 3])
-        self.assertEqual(knn.sigmoid(x).shape, (1, 2, 3))
-
     def test_sparse_sigmoid(self):
         x = KerasTensor([1, 2, 3])
         self.assertEqual(knn.sparse_sigmoid(x).shape, (1, 2, 3))
@@ -1007,24 +993,12 @@ class NNOpsStaticShapeTest(testing.TestCase):
         x = KerasTensor([1, 2, 3])
         self.assertEqual(knn.sparse_plus(x).shape, (1, 2, 3))
 
-    def test_softmax(self):
-        x = KerasTensor([1, 2, 3])
-        self.assertEqual(knn.softmax(x).shape, (1, 2, 3))
-        self.assertEqual(knn.softmax(x, axis=1).shape, (1, 2, 3))
-        self.assertEqual(knn.softmax(x, axis=-1).shape, (1, 2, 3))
-
-    def test_log_softmax(self):
-        x = KerasTensor([1, 2, 3])
-        self.assertEqual(knn.log_softmax(x).shape, (1, 2, 3))
-        self.assertEqual(knn.log_softmax(x, axis=1).shape, (1, 2, 3))
-        self.assertEqual(knn.log_softmax(x, axis=-1).shape, (1, 2, 3))
-
     def test_sparsemax(self):
         x = KerasTensor([1, 2, 3])
         self.assertEqual(knn.sparsemax(x).shape, (1, 2, 3))
 
     def test_max_pool(self):
-        data_format = backend.config.image_data_format()
+        data_format = config.image_data_format()
         if data_format == "channels_last":
             input_shape = (1, 8, 3)
         else:
@@ -1058,7 +1032,7 @@ class NNOpsStaticShapeTest(testing.TestCase):
         )
 
     def test_average_pool(self):
-        data_format = backend.config.image_data_format()
+        data_format = config.image_data_format()
         if data_format == "channels_last":
             input_shape = (1, 8, 3)
         else:
@@ -1092,7 +1066,7 @@ class NNOpsStaticShapeTest(testing.TestCase):
         )
 
     def test_conv(self):
-        data_format = backend.config.image_data_format()
+        data_format = config.image_data_format()
         # Test 1D conv.
         if data_format == "channels_last":
             input_shape = (2, 20, 3)
@@ -1172,7 +1146,7 @@ class NNOpsStaticShapeTest(testing.TestCase):
         )
 
     def test_depthwise_conv(self):
-        data_format = backend.config.image_data_format()
+        data_format = config.image_data_format()
         # Test 1D depthwise conv.
         if data_format == "channels_last":
             input_shape = (2, 20, 3)
@@ -1220,7 +1194,7 @@ class NNOpsStaticShapeTest(testing.TestCase):
         )
 
     def test_separable_conv(self):
-        data_format = backend.config.image_data_format()
+        data_format = config.image_data_format()
         # Test 1D max pooling.
         if data_format == "channels_last":
             input_shape = (2, 20, 3)
@@ -1276,7 +1250,7 @@ class NNOpsStaticShapeTest(testing.TestCase):
         )
 
     def test_conv_input_channel_validation(self):
-        data_format = backend.config.image_data_format()
+        data_format = config.image_data_format()
         if data_format == "channels_last":
             input_shape = (2, 10, 3)
         else:
@@ -1322,7 +1296,7 @@ class NNOpsStaticShapeTest(testing.TestCase):
         )
 
     def test_conv_transpose(self):
-        data_format = backend.config.image_data_format()
+        data_format = config.image_data_format()
         if data_format == "channels_last":
             input_shape = (2, 4, 3)
         else:
@@ -1370,7 +1344,7 @@ class NNOpsStaticShapeTest(testing.TestCase):
         )
 
     def test_conv_transpose_input_channel_validation(self):
-        data_format = backend.config.image_data_format()
+        data_format = config.image_data_format()
         if data_format == "channels_last":
             input_shape = (2, 4, 3)
         else:
@@ -1402,7 +1376,7 @@ class NNOpsStaticShapeTest(testing.TestCase):
         )
         out = knn.multi_hot(unbatched_input, 5, -1)
         self.assertEqual(out.shape, (5,))
-        self.assertEqual(out.dtype, backend.floatx())
+        self.assertEqual(out.dtype, config.floatx())
         self.assertEqual(knn.multi_hot(unbatched_input, 5, 0).shape, (5,))
         self.assertEqual(knn.multi_hot(x, 5).shape, (2, 1, 5))
         self.assertEqual(knn.multi_hot(x, 5, 1).shape, (2, 3, 1))
@@ -1589,12 +1563,6 @@ class NNOpsCorrectnessTest(testing.TestCase):
         x = np.array([-1, 0, 1, 2, 3, 4, 5, 6, 7], dtype=np.float32)
         self.assertAllClose(knn.relu6(x), [0, 0, 1, 2, 3, 4, 5, 6, 6])
 
-    def test_sigmoid(self):
-        x = np.array([-1, 0, 1, 2, 3], dtype=np.float32)
-        self.assertAllClose(
-            knn.sigmoid(x), [0.26894143, 0.5, 0.7310586, 0.880797, 0.95257413]
-        )
-
     def test_sparse_sigmoid(self):
         x = np.array([-1, 0, 1, 2, 3], dtype=np.float32)
         self.assertAllClose(knn.sparse_sigmoid(x), [0.0, 0.5, 1.0, 1.0, 1.0])
@@ -1615,6 +1583,10 @@ class NNOpsCorrectnessTest(testing.TestCase):
     def test_softsign(self):
         x = np.array([-1, 0, 1, 2, 3], dtype=np.float32)
         self.assertAllClose(knn.softsign(x), [-0.5, 0, 0.5, 0.6666667, 0.75])
+        # Bool input is promoted to float. The numpy backend previously kept
+        # the `1.0` constant as bool, so `True` mapped to 1 instead of 0.5.
+        x_bool = np.array([True, False])
+        self.assertAllClose(knn.softsign(x_bool), [0.5, 0.0])
 
     def test_silu(self):
         x = np.array([-1, 0, 1, 2, 3], dtype=np.float32)
@@ -1641,6 +1613,18 @@ class NNOpsCorrectnessTest(testing.TestCase):
         # which turned this into `relu`.
         x_int = np.array([-1, 0, 1, 2, 3], dtype="int32")
         self.assertAllClose(knn.leaky_relu(x_int), [-0.2, 0, 1, 2, 3])
+
+    @parameterized.named_parameters(
+        ("slope_zero", 0.0),
+        ("slope_one", 1.0),
+        ("slope_above_one", 2.5),
+    )
+    def test_leaky_relu_negative_slope(self, negative_slope):
+        x = np.array([-2, -0.5, 0, 0.5, 2], dtype=np.float32)
+        self.assertAllClose(
+            knn.leaky_relu(x, negative_slope=negative_slope),
+            np.where(x >= 0, x, negative_slope * x),
+        )
 
     def test_hard_sigmoid(self):
         x = np.array([-1, 0, 1, 2, 3], dtype=np.float32)
@@ -1734,6 +1718,10 @@ class NNOpsCorrectnessTest(testing.TestCase):
             knn.hard_shrink(x),
             [0.0, 0.0, 1.0, 2.0, 3.0],
         )
+        # Bool input is promoted to float. The numpy backend previously cast
+        # the `0.5` threshold to bool, which zeroed every `True`.
+        x_bool = np.array([True, False])
+        self.assertAllClose(knn.hard_shrink(x_bool), [1.0, 0.0])
 
     def test_threshold(self):
         x = np.array([-0.5, 0, 1, 2, 3], dtype=np.float32)
@@ -1748,6 +1736,10 @@ class NNOpsCorrectnessTest(testing.TestCase):
             knn.squareplus(x),
             [0.780776, 1.0, 1.618034, 2.414214, 3.302776],
         )
+        # Bool input is promoted to float. The numpy backend previously cast
+        # `b=4` to bool, so it computed with `b=1`.
+        x_bool = np.array([True, False])
+        self.assertAllClose(knn.squareplus(x_bool), [1.618034, 1.0])
 
     def test_soft_shrink(self):
         x = np.array([-0.5, 0, 1, 2, 3], dtype=np.float32)
@@ -1785,85 +1777,9 @@ class NNOpsCorrectnessTest(testing.TestCase):
             standardize_dtype(knn.sparse_plus(x_int).dtype),
         )
 
-    def test_softmax(self):
-        x = np.array([[1, 2, 3], [1, 2, 3]], dtype=np.float32)
-        self.assertAllClose(
-            knn.softmax(x, axis=None),  # Reduce on all axes.
-            [[0.045015, 0.122364, 0.33262], [0.045015, 0.122364, 0.33262]],
-        )
-        self.assertAllClose(
-            knn.softmax(x, axis=0),
-            [[0.5, 0.5, 0.5], [0.5, 0.5, 0.5]],
-        )
-        self.assertAllClose(
-            knn.softmax(x, axis=-1),
-            [
-                [0.09003057, 0.24472848, 0.66524094],
-                [0.09003057, 0.24472848, 0.66524094],
-            ],
-        )
-        self.assertAllClose(
-            knn.softmax(x),  # Default axis should be -1.
-            [
-                [0.09003057, 0.24472848, 0.66524094],
-                [0.09003057, 0.24472848, 0.66524094],
-            ],
-        )
-
-    def test_softmax_correctness_with_axis_tuple(self):
-        input = np.array([[[1.0, 2.0], [3.0, 4.0]], [[5.0, 6.0], [7.0, 8.0]]])
-        combination = combinations(range(3), 2)
-        for axis in list(combination):
-            result = keras.ops.nn.softmax(input, axis=axis)
-            normalized_sum_by_axis = np.sum(
-                ops.convert_to_numpy(result), axis=axis
-            )
-            self.assertAllClose(normalized_sum_by_axis, np.ones((2,)))
-
-    def test_log_softmax(self):
-        x = np.array([[1, 2, 3], [1, 2, 3]], dtype=np.float32)
-        self.assertAllClose(
-            knn.log_softmax(x, axis=None),  # Reduce on all axes.
-            [
-                [-3.100753, -2.100753, -1.100753],
-                [-3.100753, -2.100753, -1.100753],
-            ],
-        )
-        self.assertAllClose(
-            knn.log_softmax(x, axis=0),
-            [
-                [-0.693147, -0.693147, -0.693147],
-                [-0.693147, -0.693147, -0.693147],
-            ],
-        )
-        self.assertAllClose(
-            knn.log_softmax(x, axis=-1),
-            [
-                [-2.407606, -1.407606, -0.407606],
-                [-2.407606, -1.407606, -0.407606],
-            ],
-        )
-        self.assertAllClose(
-            knn.log_softmax(x),  # Default axis should be -1.
-            [
-                [-2.407606, -1.407606, -0.407606],
-                [-2.407606, -1.407606, -0.407606],
-            ],
-        )
-
-    def test_log_softmax_correctness_with_axis_tuple(self):
-        input = np.array([[[1.0, 2.0], [3.0, 4.0]], [[5.0, 6.0], [7.0, 8.0]]])
-        combination = combinations(range(3), 2)
-        for axis in list(combination):
-            result = keras.ops.nn.log_softmax(input, axis=axis)
-            normalized_sum_by_axis = np.sum(
-                np.exp(ops.convert_to_numpy(result)), axis=axis
-            )
-            self.assertAllClose(normalized_sum_by_axis, np.ones((2,)))
-
     @pytest.mark.skipif(
         not backend.SUPPORTS_COMPLEX_DTYPES,
-        reason=f"{backend.backend()} backend doesn't support complex dtypes.",
+        reason=f"{config.backend()} backend doesn't support complex dtypes.",
     )
     def test_polar_corectness(self):
         abs_ = np.array([1, 2], dtype="float32")
@@ -1893,7 +1809,7 @@ class NNOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(knn.sparsemax(x), [0.0, 0.25, 0.75])
 
     def test_max_pool(self):
-        data_format = backend.config.image_data_format()
+        data_format = config.image_data_format()
         # Test 1D max pooling.
         if data_format == "channels_last":
             input_shape = (2, 20, 3)
@@ -1951,7 +1867,7 @@ class NNOpsCorrectnessTest(testing.TestCase):
         self.assertEqual(y_cf.shape, (2, 3, 32, 32))
 
     def test_average_pool_valid_padding(self):
-        data_format = backend.config.image_data_format()
+        data_format = config.image_data_format()
         # Test 1D average pooling.
         if data_format == "channels_last":
             input_shape = (2, 20, 3)
@@ -1975,7 +1891,7 @@ class NNOpsCorrectnessTest(testing.TestCase):
         )
 
     def test_average_pool_same_padding(self):
-        data_format = backend.config.image_data_format()
+        data_format = config.image_data_format()
         # Test 1D average pooling.
         if data_format == "channels_last":
             input_shape = (2, 20, 3)
@@ -2107,7 +2023,7 @@ class NNOpsCorrectnessTest(testing.TestCase):
         )
         self.assertAllClose(outputs, expected, tpu_atol=1e-2, tpu_rtol=1e-2)
 
-    @pytest.mark.skipif(backend.backend() != "torch", reason="Torch only")
+    @pytest.mark.skipif(config.backend() != "torch", reason="Torch only")
     def test_torch_channels_last_pointwise_conv_direct_path(self):
         from keras.src.backend.torch.ops import nn as torch_nn
 
@@ -2141,7 +2057,7 @@ class NNOpsCorrectnessTest(testing.TestCase):
 
     @parameterized.product(strides=(1, 2), dilation_rate=(1, (2, 1)))
     def test_conv_2d_group_2(self, strides, dilation_rate):
-        if backend.config.image_data_format() == "channels_last":
+        if config.image_data_format() == "channels_last":
             input_shape = (2, 10, 10, 4)
         else:
             input_shape = (2, 4, 10, 10)
@@ -2160,7 +2076,7 @@ class NNOpsCorrectnessTest(testing.TestCase):
             bias_weights=np.zeros((6,)),
             strides=strides,
             padding="same",
-            data_format=backend.config.image_data_format(),
+            data_format=config.image_data_format(),
             dilation_rate=dilation_rate,
             groups=1,
         )
@@ -2202,7 +2118,7 @@ class NNOpsCorrectnessTest(testing.TestCase):
         )
 
         # Test for tracing error on tensorflow backend.
-        if backend.backend() == "tensorflow":
+        if config.backend() == "tensorflow":
             import tensorflow as tf
 
             @tf.function
@@ -2403,7 +2319,7 @@ class NNOpsCorrectnessTest(testing.TestCase):
 
     @parameterized.product(padding=("valid", "same"))
     def test_conv_transpose_1d(self, padding):
-        if backend.config.image_data_format() == "channels_last":
+        if config.image_data_format() == "channels_last":
             input_shape = (2, 4, 3)
         else:
             input_shape = (2, 3, 4)
@@ -2417,14 +2333,14 @@ class NNOpsCorrectnessTest(testing.TestCase):
             strides=2,
             output_padding=None,
             padding=padding,
-            data_format=backend.config.image_data_format(),
+            data_format=config.image_data_format(),
             dilation_rate=1,
         )
         self.assertAllClose(outputs, expected)
 
     @parameterized.product(strides=(2, (2, 2)), padding=("valid", "same"))
     def test_conv_transpose_2d(self, strides, padding):
-        if backend.config.image_data_format() == "channels_last":
+        if config.image_data_format() == "channels_last":
             input_shape = (2, 4, 4, 3)
         else:
             input_shape = (2, 3, 4, 4)
@@ -2441,13 +2357,13 @@ class NNOpsCorrectnessTest(testing.TestCase):
             strides=strides,
             output_padding=None,
             padding=padding,
-            data_format=backend.config.image_data_format(),
+            data_format=config.image_data_format(),
             dilation_rate=1,
         )
         self.assertAllClose(outputs, expected)
 
     def test_conv_transpose_functional_model(self):
-        data_format = backend.config.image_data_format()
+        data_format = config.image_data_format()
         if data_format == "channels_last":
             input_shape = (4, 4, 3)
             kernel_shape = (2, 2, 5, 3)
@@ -2531,6 +2447,23 @@ class NNOpsCorrectnessTest(testing.TestCase):
 
         # Test 1D one-hot with negative inputs
         indices_1d = np.array([0, -1, -1, 3])
+        output_1d = knn.one_hot(indices_1d, 4, sparse=sparse)
+        self.assertAllClose(
+            output_1d,
+            np.array(
+                [
+                    [1, 0, 0, 0],
+                    [0, 0, 0, 0],
+                    [0, 0, 0, 0],
+                    [0, 0, 0, 1],
+                ],
+                dtype=np.float32,
+            ),
+        )
+        self.assertSparse(output_1d, sparse)
+
+        # Test 1D one-hot with out-of-range inputs
+        indices_1d = np.array([0, 4, 7, 3])
         output_1d = knn.one_hot(indices_1d, 4, sparse=sparse)
         self.assertAllClose(
             output_1d,
@@ -2630,7 +2563,7 @@ class NNOpsCorrectnessTest(testing.TestCase):
         symbolic = knn.binary_crossentropy(
             KerasTensor((4,), "float32"), KerasTensor((4,), output_dtype)
         )
-        self.assertEqual(symbolic.dtype, backend.floatx())
+        self.assertEqual(symbolic.dtype, config.floatx())
 
     @parameterized.product(
         target_dtype=["int32", "bool", "float32"],
@@ -2708,6 +2641,110 @@ class NNOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(result, [0.001822, 0.000459, 0.169846])
 
     @parameterized.named_parameters(
+        named_product(
+            target_dtype=[
+                "int32",
+                "bool",
+                "float64",
+                "float32",
+                "float16",
+                "bfloat16",
+            ],
+            output_dtype=["float32", "float16", "bfloat16"],
+            from_logits=[True, False],
+        )
+    )
+    def test_categorical_crossentropy_target_dtype(
+        self, target_dtype, output_dtype, from_logits
+    ):
+        target_np = np.array([[0, 1, 0], [1, 0, 0]])
+        output_np = np.array([[0.2, 0.7, 0.1], [0.6, 0.3, 0.1]])
+        target = knp.array(target_np, dtype=target_dtype)
+        output = knp.array(output_np, dtype=output_dtype)
+        result = knn.categorical_crossentropy(
+            target, output, from_logits=from_logits
+        )
+        t = target_np.astype("float64")
+        o = output_np.astype("float64")
+        if from_logits:
+            shifted = o - np.max(o, axis=-1, keepdims=True)
+            log_probs = shifted - np.log(
+                np.sum(np.exp(shifted), axis=-1, keepdims=True)
+            )
+        else:
+            probs = o / np.sum(o, axis=-1, keepdims=True)
+            probs = np.clip(probs, config.epsilon(), 1.0 - config.epsilon())
+            log_probs = np.log(probs)
+        expected = -np.sum(t * log_probs, axis=-1)
+        tol = {"float32": 1e-6, "float16": 1e-3, "bfloat16": 1e-2}[output_dtype]
+        self.assertAllClose(result, expected, atol=tol, rtol=tol)
+        self.assertEqual(standardize_dtype(result.dtype), output_dtype)
+
+    @parameterized.named_parameters(
+        named_product(
+            output_dtype=["float32", "float16", "bfloat16"],
+            from_logits=[True, False],
+        )
+    )
+    def test_sparse_categorical_crossentropy_output_dtype(
+        self, output_dtype, from_logits
+    ):
+        target_np = np.array([1, 0])
+        output_np = np.array([[0.2, 0.7, 0.1], [0.6, 0.3, 0.1]])
+        target = knp.array(target_np, dtype="int32")
+        output = knp.array(output_np, dtype=output_dtype)
+        result = knn.sparse_categorical_crossentropy(
+            target, output, from_logits=from_logits
+        )
+        o = output_np.astype("float64")
+        if from_logits:
+            shifted = o - np.max(o, axis=-1, keepdims=True)
+            log_probs = shifted - np.log(
+                np.sum(np.exp(shifted), axis=-1, keepdims=True)
+            )
+        else:
+            probs = o / np.sum(o, axis=-1, keepdims=True)
+            probs = np.clip(probs, config.epsilon(), 1.0 - config.epsilon())
+            log_probs = np.log(probs)
+        expected = -log_probs[np.arange(len(target_np)), target_np]
+        tol = {"float32": 1e-6, "float16": 1e-3, "bfloat16": 1e-2}[output_dtype]
+        self.assertAllClose(result, expected, atol=tol, rtol=tol)
+        self.assertEqual(standardize_dtype(result.dtype), output_dtype)
+
+    @parameterized.named_parameters(
+        named_product(
+            target_dtype=["int32", "float32", "float64"],
+            output_dtype=["int32", "uint8", "bool"],
+            from_logits=[True, False],
+        )
+    )
+    def test_crossentropy_non_float_output(
+        self, target_dtype, output_dtype, from_logits
+    ):
+        target = knp.array([[1, 0, 0]], dtype=target_dtype)
+        labels = knp.array([0], dtype="int32")
+        output = knp.array([[0, 1, 0]], dtype=output_dtype)
+        expected_dtype = config.floatx()
+        if from_logits:
+            expected = [np.log(2.0 + np.e)]
+        else:
+            expected = [-np.log(config.epsilon())]
+
+        for fn, op, t in (
+            (knn.categorical_crossentropy, knn.CategoricalCrossentropy, target),
+            (
+                knn.sparse_categorical_crossentropy,
+                knn.SparseCategoricalCrossentropy,
+                labels,
+            ),
+        ):
+            result = fn(t, output, from_logits=from_logits)
+            self.assertEqual(standardize_dtype(result.dtype), expected_dtype)
+            self.assertAllClose(result, expected, atol=1e-5, rtol=1e-5)
+            symbolic = op(from_logits=from_logits).symbolic_call(t, output)
+            self.assertEqual(standardize_dtype(symbolic.dtype), expected_dtype)
+
+    @parameterized.named_parameters(
         [
             {"testcase_name": "dense", "sparse": False},
             {"testcase_name": "sparse", "sparse": True},
@@ -2733,6 +2770,13 @@ class NNOpsCorrectnessTest(testing.TestCase):
 
         # Test 1D multi-hot with negative inputs
         indices_1d = np.array([0, -1, -1, 3])
+        expected_output_1d = np.array([1, 0, 0, 1])
+        output_1d = knn.multi_hot(indices_1d, 4, sparse=sparse)
+        self.assertAllClose(output_1d, expected_output_1d)
+        self.assertSparse(output_1d, sparse)
+
+        # Test 1D multi-hot with out-of-range inputs
+        indices_1d = np.array([0, 4, 7, 3])
         expected_output_1d = np.array([1, 0, 0, 1])
         output_1d = knn.multi_hot(indices_1d, 4, sparse=sparse)
         self.assertAllClose(output_1d, expected_output_1d)
@@ -2767,6 +2811,12 @@ class NNOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(mean, expected_mean, atol=1e-5, rtol=1e-5)
         self.assertAllClose(variance, expected_variance, atol=1e-5, rtol=1e-5)
 
+        # Test a large mean relative to the spread of the values
+        x = np.array([10000, 10001, 10002, 10003], dtype=np.float32)
+        mean, variance = knn.moments(x, axes=[0])
+        self.assertAllClose(mean, 10001.5, atol=1e-5, rtol=1e-5)
+        self.assertAllClose(variance, 1.25, atol=1e-5, rtol=1e-5)
+
         # Test float16 which causes overflow
         x = np.array(
             [-741.0, 353.2, 1099.0, -1807.0, 502.8, -83.4, 333.5, -130.9],
@@ -2781,7 +2831,7 @@ class NNOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(variance, expected_variance, atol=1e-5, rtol=1e-5)
 
     @pytest.mark.skipif(
-        backend.backend() != "tensorflow",
+        config.backend() != "tensorflow",
         reason="synchronized=True only implemented for TF backend",
     )
     def test_moments_sync(self):
@@ -2811,7 +2861,7 @@ class NNOpsCorrectnessTest(testing.TestCase):
 
     @parameterized.product(dtype=["float16", "float32"])
     @pytest.mark.skipif(
-        backend.backend() != "tensorflow",
+        config.backend() != "tensorflow",
         reason="synchronized=True only implemented for TF backend",
     )
     def test_moments_sync_with_distribution_strategy(self, dtype):
@@ -3061,6 +3111,54 @@ class NNOpsCorrectnessTest(testing.TestCase):
         psnr_2 = knn.psnr(x3, x4, max_val)
         self.assertAlmostEqual(psnr_2, expected_psnr_2)
 
+    def _skip_if_flash_attention_unsupported(self, bias, mask):
+        if config.backend() in ("tensorflow", "numpy"):
+            self.skipTest(
+                "Flash attention is not supported in tensorflow and numpy "
+                "backends."
+            )
+        elif config.backend() == "torch":
+            import torch
+
+            if bias is not None:
+                self.skipTest(
+                    "Flash attention doesn't support `bias` in torch backend."
+                )
+            if mask is not None:
+                self.skipTest(
+                    "Flash attention doesn't support custom masks in torch "
+                    "backend."
+                )
+            if not torch.cuda.is_available():
+                self.skipTest(
+                    "Flash attention must be run on CUDA in torch backend."
+                )
+            cuda_compute_capability = tuple(
+                int(x) for x in torch.cuda.get_device_capability()
+            )
+            if cuda_compute_capability < (8, 0):
+                self.skipTest(
+                    "Flash attention must be run on CUDA compute "
+                    "capability >= 8.0 in torch backend."
+                )
+        elif config.backend() == "jax":
+            import jax
+            from jax._src import xla_bridge
+
+            if "cuda" not in xla_bridge.get_backend().platform_version:
+                self.skipTest(
+                    "Flash attention must be run on CUDA in jax backend."
+                )
+            d, *_ = jax.local_devices(backend="gpu")
+            cuda_compute_capability = tuple(
+                int(x) for x in d.compute_capability.split(".")
+            )
+            if cuda_compute_capability < (8, 0):
+                self.skipTest(
+                    "Flash attention must be run on CUDA compute "
+                    "capability >= 8.0 in jax backend."
+                )
+
     @parameterized.named_parameters(
         named_product(
             bias=(None, True),
@@ -3086,7 +3184,7 @@ class NNOpsCorrectnessTest(testing.TestCase):
             mask = mask[None, None, ...]
             mask = np.tile(mask, (2, 4, 1, 1))
         if bias is not None:
-            if backend.backend() == "torch" and mask is not None:
+            if config.backend() == "torch" and mask is not None:
                 self.skipTest(
                     "torch does not support `mask` and `bias` with "
                     "`dot_product_attention`"
@@ -3096,53 +3194,7 @@ class NNOpsCorrectnessTest(testing.TestCase):
             )
 
         if flash_attention:
-            if backend.backend() in ("tensorflow", "numpy"):
-                self.skipTest(
-                    "Flash attention is not supported in tensorflow and numpy "
-                    "backends."
-                )
-            elif backend.backend() == "torch":
-                import torch
-
-                if bias is not None:
-                    self.skipTest(
-                        "Flash attention doesn't support `bias` in torch "
-                        "backend."
-                    )
-                if mask is not None:
-                    self.skipTest(
-                        "Flash attention doesn't support `mask=None` in torch "
-                        "backend."
-                    )
-                if not torch.cuda.is_available():
-                    self.skipTest(
-                        "Flash attention must be run on CUDA in torch backend."
-                    )
-                cuda_compute_capability = tuple(
-                    int(x) for x in torch.cuda.get_device_capability()
-                )
-                if cuda_compute_capability < (8, 0):
-                    self.skipTest(
-                        "Flash attention must be run on CUDA compute "
-                        "capability >= 8.0 in torch backend."
-                    )
-            elif backend.backend() == "jax":
-                import jax
-                from jax._src import xla_bridge
-
-                if "cuda" not in xla_bridge.get_backend().platform_version:
-                    self.skipTest(
-                        "Flash attention must be run on CUDA in jax backend."
-                    )
-                d, *_ = jax.local_devices(backend="gpu")
-                cuda_compute_capability = tuple(
-                    int(x) for x in d.compute_capability.split(".")
-                )
-                if cuda_compute_capability < (8, 0):
-                    self.skipTest(
-                        "Flash attention must be run on CUDA compute "
-                        "capability >= 8.0 in jax backend."
-                    )
+            self._skip_if_flash_attention_unsupported(bias, mask)
 
             # Flash attention only supports float16 and bfloat16. We multiply
             # 0.1 to avoid overflow.
@@ -3174,6 +3226,37 @@ class NNOpsCorrectnessTest(testing.TestCase):
         )
         self.assertAllClose(
             outputs, expected, atol=1e-3 if flash_attention else 1e-6
+        )
+
+    @parameterized.named_parameters(
+        named_product(flash_attention=(False, True))
+    )
+    def test_dot_product_attention_causal_different_lengths(
+        self, flash_attention
+    ):
+        if flash_attention:
+            self._skip_if_flash_attention_unsupported(None, None)
+        dtype = "float16" if flash_attention else "float32"
+        rng = np.random.RandomState(0)
+        query = rng.uniform(size=(2, 2, 4, 8)).astype(dtype)
+        key = rng.uniform(size=(2, 5, 4, 8)).astype(dtype)
+        value = rng.uniform(size=(2, 5, 4, 8)).astype(dtype)
+        # The causal mask is aligned to the top left, query `i` sees keys
+        # `0..i`.
+        outputs = knn.dot_product_attention(
+            query,
+            key,
+            value,
+            is_causal=True,
+            flash_attention=flash_attention,
+        )
+        expected = _dot_product_attention(query, key, value, is_causal=True)
+        self.assertAllClose(
+            outputs,
+            expected,
+            atol=1e-3 if flash_attention else 1e-6,
+            tpu_atol=1e-2,
+            tpu_rtol=1e-2,
         )
 
     @parameterized.named_parameters(named_product(scale=(1.0, 10.0)))
@@ -3210,8 +3293,8 @@ class NNOpsCorrectnessTest(testing.TestCase):
     def test_normalization_over_axes(self, axis, backend_agnostic_ops):
         # A backend kernel normalizes over trailing axes, so any other set of
         # axes exercises the backend moving them into place.
-        backend.config._set_use_backend_agnostic_ops(backend_agnostic_ops)
-        self.addCleanup(backend.config._set_use_backend_agnostic_ops, False)
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = np.arange(120, dtype="float32").reshape((2, 3, 4, 5)) / 120.0
         axes = tuple(axis)
         epsilon = 1e-5
@@ -3240,10 +3323,67 @@ class NNOpsDtypeTest(testing.TestCase):
 
     FLOAT_DTYPES = [x for x in dtypes.FLOAT_TYPES if x not in ("float64",)]
     INT_DTYPES = [x for x in dtypes.INT_TYPES if x not in ("uint64", "int64")]
-    if backend.backend() == "torch":
+    if config.backend() == "torch":
         INT_DTYPES = [x for x in INT_DTYPES if x not in ("uint16", "uint32")]
-    elif backend.backend() == "tensorflow":
+    elif config.backend() == "tensorflow":
         INT_DTYPES = [x for x in INT_DTYPES if x not in ("uint32",)]
+
+    @parameterized.named_parameters(
+        named_product(
+            target_dtype=["int32", "bool", "float64"] + FLOAT_DTYPES,
+            output_dtype=FLOAT_DTYPES + ["int32", "uint8", "bool"],
+            from_logits=[True, False],
+        )
+    )
+    def test_categorical_crossentropy_dtype(
+        self, target_dtype, output_dtype, from_logits
+    ):
+        output = knp.ones((2, 3), dtype=output_dtype)
+        target = knp.ones((2, 3), dtype=target_dtype)
+        expected_dtype = (
+            output_dtype
+            if output_dtype in self.FLOAT_DTYPES
+            else config.floatx()
+        )
+
+        result = knn.categorical_crossentropy(
+            target, output, from_logits=from_logits
+        )
+        symbolic_result = knn.CategoricalCrossentropy(
+            from_logits=from_logits
+        ).symbolic_call(target, output)
+        self.assertEqual(standardize_dtype(result.dtype), expected_dtype)
+        self.assertEqual(
+            standardize_dtype(symbolic_result.dtype), expected_dtype
+        )
+
+    @parameterized.named_parameters(
+        named_product(
+            output_dtype=FLOAT_DTYPES + ["int32", "uint8", "bool"],
+            from_logits=[True, False],
+        )
+    )
+    def test_sparse_categorical_crossentropy_dtype(
+        self, output_dtype, from_logits
+    ):
+        output = knp.ones((2, 3), dtype=output_dtype)
+        target = knp.zeros((2,), dtype="int32")
+        expected_dtype = (
+            output_dtype
+            if output_dtype in self.FLOAT_DTYPES
+            else config.floatx()
+        )
+
+        result = knn.sparse_categorical_crossentropy(
+            target, output, from_logits=from_logits
+        )
+        symbolic_result = knn.SparseCategoricalCrossentropy(
+            from_logits=from_logits
+        ).symbolic_call(target, output)
+        self.assertEqual(standardize_dtype(result.dtype), expected_dtype)
+        self.assertEqual(
+            standardize_dtype(symbolic_result.dtype), expected_dtype
+        )
 
     @parameterized.named_parameters(named_product(dtype=FLOAT_DTYPES))
     def test_elu(self, dtype):
@@ -3438,7 +3578,9 @@ class NNOpsDtypeTest(testing.TestCase):
             expected_dtype,
         )
 
-    @parameterized.named_parameters(named_product(dtype=FLOAT_DTYPES))
+    @parameterized.named_parameters(
+        named_product(dtype=FLOAT_DTYPES + INT_DTYPES + ["bool"])
+    )
     def test_squareplus(self, dtype):
         import jax.nn as jnn
         import jax.numpy as jnp
@@ -3535,24 +3677,6 @@ class NNOpsDtypeTest(testing.TestCase):
         )
 
     @parameterized.named_parameters(named_product(dtype=FLOAT_DTYPES))
-    def test_log_softmax(self, dtype):
-        import jax.nn as jnn
-        import jax.numpy as jnp
-
-        x = knp.ones((10,), dtype=dtype)
-        x_jax = jnp.ones((10,), dtype=dtype)
-        expected_dtype = standardize_dtype(jnn.log_softmax(x_jax).dtype)
-
-        self.assertEqual(
-            standardize_dtype(knn.log_softmax(x).dtype),
-            expected_dtype,
-        )
-        self.assertEqual(
-            standardize_dtype(knn.LogSoftmax().symbolic_call(x).dtype),
-            expected_dtype,
-        )
-
-    @parameterized.named_parameters(named_product(dtype=FLOAT_DTYPES))
     def test_relu(self, dtype):
         import jax.nn as jnn
         import jax.numpy as jnp
@@ -3603,24 +3727,6 @@ class NNOpsDtypeTest(testing.TestCase):
         )
         self.assertEqual(
             standardize_dtype(knn.Selu().symbolic_call(x).dtype),
-            expected_dtype,
-        )
-
-    @parameterized.named_parameters(named_product(dtype=FLOAT_DTYPES))
-    def test_sigmoid(self, dtype):
-        import jax.nn as jnn
-        import jax.numpy as jnp
-
-        x = knp.ones((), dtype=dtype)
-        x_jax = jnp.ones((), dtype=dtype)
-        expected_dtype = standardize_dtype(jnn.sigmoid(x_jax).dtype)
-
-        self.assertEqual(
-            standardize_dtype(knn.sigmoid(x).dtype),
-            expected_dtype,
-        )
-        self.assertEqual(
-            standardize_dtype(knn.Sigmoid().symbolic_call(x).dtype),
             expected_dtype,
         )
 
@@ -3699,25 +3805,9 @@ class NNOpsDtypeTest(testing.TestCase):
             expected_dtype,
         )
 
-    @parameterized.named_parameters(named_product(dtype=FLOAT_DTYPES))
-    def test_softmax(self, dtype):
-        import jax.nn as jnn
-        import jax.numpy as jnp
-
-        x = knp.ones((10,), dtype=dtype)
-        x_jax = jnp.ones((10,), dtype=dtype)
-        expected_dtype = standardize_dtype(jnn.softmax(x_jax).dtype)
-
-        self.assertEqual(
-            standardize_dtype(knn.softmax(x).dtype),
-            expected_dtype,
-        )
-        self.assertEqual(
-            standardize_dtype(knn.Softmax().symbolic_call(x).dtype),
-            expected_dtype,
-        )
-
-    @parameterized.named_parameters(named_product(dtype=FLOAT_DTYPES))
+    @parameterized.named_parameters(
+        named_product(dtype=FLOAT_DTYPES + INT_DTYPES + ["bool"])
+    )
     def test_softsign(self, dtype):
         import jax.nn as jnn
         import jax.numpy as jnp
@@ -3737,7 +3827,7 @@ class NNOpsDtypeTest(testing.TestCase):
 
     @pytest.mark.skipif(
         not backend.SUPPORTS_COMPLEX_DTYPES,
-        reason=f"{backend.backend()} backend doesn't support complex dtypes.",
+        reason=f"{config.backend()} backend doesn't support complex dtypes.",
     )
     @parameterized.named_parameters(named_product(dtype=FLOAT_DTYPES))
     def test_polar(self, dtype):
@@ -3790,7 +3880,7 @@ class NNOpsDtypeTest(testing.TestCase):
             [[[0.4, 0.8, 0.4], [0.2, 0.8, 0.3], [0.9, 0.4, 0.5]]], dtype=dtype
         )
         sequence_length = knp.array([3])
-        expected_dtype = backend.result_type(dtype, "float32")
+        expected_dtype = result_type(dtype, "float32")
 
         # Test strategy="greedy"
         decoded, scores = knn.ctc_decode(
@@ -3829,7 +3919,7 @@ class NNOpsDtypeTest(testing.TestCase):
         query = knp.ones((2, 3, 3, 8), dtype=query_dtype)
         key = knp.ones((2, 3, 3, 8), dtype=key_value_dtype)
         value = knp.ones((2, 3, 3, 8), dtype=key_value_dtype)
-        expected_dtype = backend.result_type(*dtypes)
+        expected_dtype = result_type(*dtypes)
 
         self.assertDType(
             knn.dot_product_attention(query, key, value), expected_dtype
@@ -3868,6 +3958,18 @@ class NNOpsDtypeTest(testing.TestCase):
         )
         self.assertDType(
             knn.LayerNorm().symbolic_call(inputs, gamma, beta), expected_dtype
+        )
+
+    @parameterized.named_parameters(
+        named_product(dtype=FLOAT_DTYPES + INT_DTYPES, order=(1, 2))
+    )
+    def test_normalize(self, dtype, order):
+        x = knp.ones((2, 3), dtype=dtype)
+        expected_dtype = config.floatx() if "int" in dtype else dtype
+
+        self.assertDType(knn.normalize(x, order=order), expected_dtype)
+        self.assertDType(
+            knn.Normalize(order=order).symbolic_call(x), expected_dtype
         )
 
 
@@ -4457,7 +4559,7 @@ class NNOpsBehaviorTest(testing.TestCase):
 
 
 @pytest.mark.skipif(
-    backend.backend() == "numpy",
+    config.backend() == "numpy",
     reason="Key/Value broadcasting is not supported on the numpy backend.",
 )
 class DotProductAttentionGQATest(testing.TestCase):
@@ -4488,7 +4590,7 @@ class DotProductAttentionGQATest(testing.TestCase):
 
 @pytest.mark.no_pytest_xdist
 class TorchNNDistributedTest(TorchDistributedTestMixin, testing.TestCase):
-    @pytest.mark.skipif(backend.backend() != "torch", reason="Torch only")
+    @pytest.mark.skipif(config.backend() != "torch", reason="Torch only")
     def test_dot_product_attention_dtensor(self):
         import torch
 
@@ -4535,3 +4637,55 @@ class TorchNNDistributedTest(TorchDistributedTestMixin, testing.TestCase):
             is_causal=True,
         )
         self.assertAllClose(result_mask, expected_mask)
+
+
+def np_softmax(x, axis=-1):
+    """`scipy.special.softmax` in float64, with Keras's default `axis`.
+
+    In the input dtype, `x - max(x)` wraps around for unsigned integers.
+    """
+    return scipy.special.softmax(x.astype("float64"), axis=axis)
+
+
+def np_log_softmax(x, axis=-1):
+    """`scipy.special.log_softmax` in float64, like `np_softmax`."""
+    return scipy.special.log_softmax(x.astype("float64"), axis=axis)
+
+
+class SigmoidTest(UnaryOpTest):
+    op, op_class = knn.sigmoid, knn.Sigmoid
+    # `jax.nn.sigmoid` rejects integers; `expit` is the same function.
+    reference_fn = scipy.special.expit
+    jax_fn = jax.scipy.special.expit
+
+
+class SoftmaxTest(UnaryOpTest):
+    op, op_class = knn.softmax, knn.Softmax
+    reference_fn, jax_fn = np_softmax, jax.nn.softmax
+    cases = {
+        "last": ((X,), {}),
+        "axis0": ((X,), {"axis": 0}),
+        "all": ((X,), {"axis": None}),
+        "axes": ((Z,), {"axis": (1, 2)}),
+        "negative_axes": ((Z,), {"axis": (-1, 0)}),
+    }
+
+    def test_input_dtypes_bool(self):
+        self.skipTest("JAX's softmax functions reject bool inputs.")
+
+    @pytest.mark.skipif(
+        config.x64_mode() == "explicit_x64" and jax.__version_info__ < (0, 11),
+        reason="Before JAX 0.11, `jnp.max`, which JAX's softmax functions "
+        "use, raises for int64 inputs in `explicit_x64`.",
+    )
+    def test_input_dtypes_int64(self):
+        self.check_input_dtypes(("int64",))
+
+
+class LogSoftmaxTest(SoftmaxTest):
+    op, op_class = knn.log_softmax, knn.LogSoftmax
+    reference_fn, jax_fn = np_log_softmax, jax.nn.log_softmax
+
+    def test_invalid_axis(self):
+        with self.assertRaises(ValueError):
+            knn.log_softmax(KerasTensor((None, 2, 3)), axis=3)
