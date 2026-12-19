@@ -1,12 +1,10 @@
 """CIFAR100 small images classification dataset."""
 
-import os
-
 import numpy as np
 
 from keras.src.api_export import keras_export
 from keras.src.backend import config
-from keras.src.datasets.cifar import load_batch
+from keras.src.datasets import npz_utils
 from keras.src.utils.file_utils import get_file
 
 
@@ -58,26 +56,26 @@ def load_data(label_mode="fine"):
             f"Received: label_mode={label_mode}."
         )
 
-    dirname = "cifar-100-python-target"
     origin = (
         "https://storage.googleapis.com/tensorflow/tf-keras-datasets/"
-        "cifar-100-python.tar.gz"
+        "cifar-100.npz"
     )
     path = get_file(
-        fname=dirname,
+        fname="cifar-100.npz",
         origin=origin,
-        extract=True,
         file_hash=(  # noqa: E501
-            "85cd44d02ba6437773c5bbd22e183051d648de2e7d6b014e1ef29b855ba677a7"
+            "d36b70b0fc73cd2df080bd0eb0712f1e1c3580983971b24c628816310ea73a80"
         ),
     )
 
-    path = os.path.join(path, "cifar-100-python")
-    fpath = os.path.join(path, "train")
-    x_train, y_train = load_batch(fpath, label_key=f"{label_mode}_labels")
-
-    fpath = os.path.join(path, "test")
-    x_test, y_test = load_batch(fpath, label_key=f"{label_mode}_labels")
+    # The dataset is stored as plain numeric arrays (loaded with
+    # `allow_pickle=False`), keeping the original (N, 3, 32, 32) layout of
+    # the CIFAR-100 batches.
+    f = npz_utils.load_npz(path)
+    x_train = f["x_train"]
+    y_train = f[f"y_{label_mode}_train"]
+    x_test = f["x_test"]
+    y_test = f[f"y_{label_mode}_test"]
 
     y_train = np.reshape(y_train, (len(y_train), 1))
     y_test = np.reshape(y_test, (len(y_test), 1))

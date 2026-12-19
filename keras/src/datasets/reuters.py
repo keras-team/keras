@@ -82,28 +82,33 @@ def load_data(
     because they're not making the `num_words` cut here.
     Words that were not seen in the training set but are in the test set
     have simply been skipped.
+
+    **Note**: The dataset is stored as a plain numeric `.npz` archive loaded
+    with `allow_pickle=False`. A `path` pointing to an archive written by an
+    older Keras release, which stored the ragged sequences as pickled object
+    arrays, is no longer accepted; re-download the dataset instead.
     """
     origin_folder = (
         "https://storage.googleapis.com/tensorflow/tf-keras-datasets/"
     )
     path = get_file(
         fname=path,
-        origin=f"{origin_folder}reuters.npz",
+        origin=f"{origin_folder}reuters_flat.npz",
         file_hash=(  # noqa: E501
-            "d6586e694ee56d7a4e65172e12b3e987c03096cb01eab99753921ef915959916"
+            "ab277af187cd7a3a3df708953c3f197c2ba24041375d5e05e9349abb7e3dbf17"
         ),
     )
-    # The Reuters arrays are ragged (`dtype=object`) sequences, so they are
-    # stored as pickle streams. Load them with a restricted unpickler that only
-    # allows numpy array reconstruction instead of
-    # `np.load(allow_pickle=True)`.
+    # The Reuters sequences are ragged, so they are stored as a flat token
+    # array plus one length per sequence -- plain numeric arrays loaded with
+    # `allow_pickle=False`.
     f = npz_utils.load_npz(path)
-    xs, labels = f["x"], f["y"]
+    xs = npz_utils.flat_sequences(f["x"], f["x_lengths"])
+    labels = f["y"]
 
     rng = np.random.RandomState(seed)
     indices = np.arange(len(xs))
     rng.shuffle(indices)
-    xs = xs[indices]
+    xs = [xs[i] for i in indices]
     labels = labels[indices]
 
     if start_char is not None:

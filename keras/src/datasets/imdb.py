@@ -73,33 +73,40 @@ def load_data(
     because they're not making the `num_words` cut here.
     Words that were not seen in the training set but are in the test set
     have simply been skipped.
+
+    **Note**: The dataset is stored as a plain numeric `.npz` archive loaded
+    with `allow_pickle=False`. A `path` pointing to an archive written by an
+    older Keras release, which stored the ragged sequences as pickled object
+    arrays, is no longer accepted; re-download the dataset instead.
     """
     origin_folder = (
         "https://storage.googleapis.com/tensorflow/tf-keras-datasets/"
     )
     path = get_file(
         fname=path,
-        origin=f"{origin_folder}imdb.npz",
+        origin=f"{origin_folder}imdb_flat.npz",
         file_hash=(  # noqa: E501
-            "69664113be75683a8fe16e3ed0ab59fda8886cb3cd7ada244f7d9544e4676b9f"
+            "a2ab9aa2dad84c42287df36cd1f4eef6e10acb233ec1372368dbd129d2cd1aab"
         ),
     )
-    # The IMDB arrays are ragged (`dtype=object`) sequences, so they are stored
-    # as pickle streams. Load them with a restricted unpickler that only allows
-    # numpy array reconstruction instead of `np.load(allow_pickle=True)`.
+    # The IMDB sequences are ragged, so they are stored as a flat token array
+    # plus one length per sequence -- plain numeric arrays loaded with
+    # `allow_pickle=False`.
     f = npz_utils.load_npz(path)
-    x_train, labels_train = f["x_train"], f["y_train"]
-    x_test, labels_test = f["x_test"], f["y_test"]
+    x_train = npz_utils.flat_sequences(f["x_train"], f["x_train_lengths"])
+    labels_train = f["y_train"]
+    x_test = npz_utils.flat_sequences(f["x_test"], f["x_test_lengths"])
+    labels_test = f["y_test"]
 
     rng = np.random.RandomState(seed)
     indices = np.arange(len(x_train))
     rng.shuffle(indices)
-    x_train = x_train[indices]
+    x_train = [x_train[i] for i in indices]
     labels_train = labels_train[indices]
 
     indices = np.arange(len(x_test))
     rng.shuffle(indices)
-    x_test = x_test[indices]
+    x_test = [x_test[i] for i in indices]
     labels_test = labels_test[indices]
 
     if start_char is not None:
