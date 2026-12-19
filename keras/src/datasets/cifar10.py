@@ -1,12 +1,10 @@
 """CIFAR10 small images classification dataset."""
 
-import os
-
 import numpy as np
 
 from keras.src.api_export import keras_export
 from keras.src.backend import config
-from keras.src.datasets.cifar import load_batch
+from keras.src.datasets import npz_utils
 from keras.src.utils.file_utils import get_file
 
 
@@ -65,36 +63,26 @@ def load_data():
     noise may impact training and evaluation. For more details, refer to
     discussions in the research literature on CIFAR-10 label quality.
     """
-    dirname = "cifar-10-batches-py-target"
     origin = (
         "https://storage.googleapis.com/tensorflow/tf-keras-datasets/"
-        "cifar-10-python.tar.gz"
+        "cifar-10.npz"
     )
     path = get_file(
-        fname=dirname,
+        fname="cifar-10.npz",
         origin=origin,
-        extract=True,
         file_hash=(  # noqa: E501
-            "6d958be074577803d12ecdefd02955f39262c83c16fe9348329d7fe0b5c001ce"
+            "fe09bc6ad76dc493600902feeae10a3496e475d20861f165b402ff1e069e4ecc"
         ),
     )
 
-    num_train_samples = 50000
-
-    x_train = np.empty((num_train_samples, 3, 32, 32), dtype="uint8")
-    y_train = np.empty((num_train_samples,), dtype="uint8")
-
-    # batches are within an inner folder
-    path = os.path.join(path, "cifar-10-batches-py")
-    for i in range(1, 6):
-        fpath = os.path.join(path, f"data_batch_{i}")
-        (
-            x_train[(i - 1) * 10000 : i * 10000, :, :, :],
-            y_train[(i - 1) * 10000 : i * 10000],
-        ) = load_batch(fpath)
-
-    fpath = os.path.join(path, "test_batch")
-    x_test, y_test = load_batch(fpath)
+    # The dataset is stored as plain numeric arrays (loaded with
+    # `allow_pickle=False`), keeping the original (N, 3, 32, 32) layout of
+    # the CIFAR-10 batches.
+    f = npz_utils.load_npz(path)
+    x_train = f["x_train"]
+    y_train = f["y_train"]
+    x_test = f["x_test"]
+    y_test = f["y_test"]
 
     y_train = np.reshape(y_train, (len(y_train), 1))
     y_test = np.reshape(y_test, (len(y_test), 1))
