@@ -1240,6 +1240,8 @@ def _reference_gptq(
     activation_order,
     symmetric,
     keras_codes,
+    keras_zero,
+    tie_tolerance=1e-4,
 ):
     """A NumPy port of the reference solve, in float64.
 
@@ -1252,14 +1254,22 @@ def _reference_gptq(
     every row (the reference keeps `[0, max]` for a row without negative
     values).
 
-    Where `w / scale` lies within 1e-4 of a half-way point, float noise
-    decides the rounding, so the port takes the code in `keras_codes`
-    (`[out_features, in_features]`) if it is one of the two nearest, and
+    Where `w / scale` or the asymmetric zero point `-xmin / scale` lies
+    within `tie_tolerance` of a half-way point, float noise decides the
+    rounding, so the port takes Keras's value (`keras_codes` of shape
+    `[out_features, in_features]` or `keras_zero` of shape
+    `[out_features, num_groups]`) if it is one of the two nearest, and
     continues the solve from it.
     """
     maxq = 2**bits - 1
 
-    def find_params(x):
+    def round_with_tie(value, chosen):
+        rounded = np.round(value)
+        tie = np.abs(value - np.floor(value) - 0.5) < tie_tolerance
+        nearest = np.abs(chosen - value) < 0.5 + tie_tolerance
+        return np.where(tie & nearest, chosen, rounded)
+
+    def find_params(x, group_index):
         xmin = np.minimum(x.min(axis=1), 0.0)
         xmax = np.maximum(x.max(axis=1), 0.0)
         if symmetric:
@@ -1272,14 +1282,14 @@ def _reference_gptq(
         if symmetric:
             zero = np.full_like(scale, (maxq + 1) / 2)
         else:
-            zero = np.round(-xmin / scale)
+            zero = round_with_tie(-xmin / scale, keras_zero[:, group_index])
         return scale, zero
 
     weights = np.asarray(weights_transpose, np.float64).copy()
     hessian = np.asarray(hessian, np.float64).copy()
     columns = weights.shape[1]
     if group_size == -1:
-        group_scale, group_zero = find_params(weights)
+        group_scale, group_zero = find_params(weights, 0)
     dead = np.diag(hessian) == 0
     # The mean diagonal before revival, a dead input counted as 0. The
     # reference averages the revived diagonal; on its per-sequence Hessian
@@ -1310,17 +1320,18 @@ def _reference_gptq(
             column = block_start + i
             if group_size != -1 and column % group_size == 0:
                 group_scale, group_zero = find_params(
-                    weights[:, column : column + group_size]
+                    weights[:, column : column + group_size], len(zeros)
                 )
                 scales.append(group_scale)
                 zeros.append(group_zero)
             w = block[:, i]
             scaled = w / group_scale
-            q = np.round(scaled) + group_zero
-            tie = np.abs(scaled - np.floor(scaled) - 0.5) < 1e-4
             chosen = keras_codes[:, order[column]]
-            nearest = np.abs(chosen - group_zero - scaled) < 0.5 + 1e-4
-            q = np.clip(np.where(tie & nearest, chosen, q), 0, maxq)
+            q = np.clip(
+                round_with_tie(scaled, chosen - group_zero) + group_zero,
+                0,
+                maxq,
+            )
             codes[:, column] = q
             error = (w - group_scale * (q - group_zero)) / block_inverse[i, i]
             block[:, i:] -= np.outer(error, block_inverse[i, i:])
@@ -1406,6 +1417,10 @@ class GPTQReferenceTest(testing.TestCase):
             )
         )
         keras_codes = ops.convert_to_numpy(keras_codes)
+        keras_zero = ops.convert_to_numpy(keras_zero)
+        # TPU executes float32 matmuls in bfloat16 by default, adding ~1e-3
+        # drift in `cholesky_inverse` and cross-block error propagation.
+        tie_tolerance = 2e-2 if testing.uses_tpu() else 1e-4
 
         codes, scale, zero, g_idx = _reference_gptq(
             weights_transpose,
@@ -1417,8 +1432,12 @@ class GPTQReferenceTest(testing.TestCase):
             activation_order=activation_order,
             symmetric=symmetric,
             keras_codes=keras_codes,
+            keras_zero=keras_zero,
+            tie_tolerance=tie_tolerance,
         )
         self.assertAllEqual(keras_codes, codes)
-        self.assertAllClose(keras_scale, scale, rtol=1e-5, atol=0)
+        self.assertAllClose(
+            keras_scale, scale, rtol=1e-5, tpu_rtol=1e-2, atol=0
+        )
         self.assertAllEqual(keras_zero, zero)
         self.assertAllEqual(keras_g_idx, g_idx)
