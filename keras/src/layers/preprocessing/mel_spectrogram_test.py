@@ -112,3 +112,33 @@ class MelSpectrogramTest(testing.TestCase):
         for output in ds.take(1):
             output = output.numpy()
         self.assertEqual(tuple(output.shape), output_shape)
+
+    def test_top_db_applied_per_sample_not_per_batch(self):
+        """top_db floor must be computed per sample, not across the batch.
+
+        Regression for: https://github.com/keras-team/keras/issues/24685
+        The old code called max(log_spec) over the whole batch, so a louder
+        sample in the batch raised the floor for a quieter sample.
+        layer(batch)[i] must equal layer(batch[i:i+1])[0] for each i.
+        """
+        rng = np.random.default_rng(42)
+        loud = (rng.standard_normal(4096) * 100.0).astype("float32")
+        quiet = (rng.standard_normal(4096) * 0.01).astype("float32")
+
+        layer = layers.MelSpectrogram(
+            num_mel_bins=32,
+            sampling_rate=16000,
+            sequence_stride=256,
+            fft_length=512,
+        )
+        # Process as a batch
+        batch = np.stack([loud, quiet], axis=0)
+        batch_out = layer(batch).numpy()
+
+        # Process each sample individually
+        loud_out = layer(loud[np.newaxis]).numpy()[0]
+        quiet_out = layer(quiet[np.newaxis]).numpy()[0]
+
+        # Each sample's output from the batch must match its standalone output
+        np.testing.assert_allclose(batch_out[0], loud_out, rtol=1e-5, atol=1e-5)
+        np.testing.assert_allclose(batch_out[1], quiet_out, rtol=1e-5, atol=1e-5)
