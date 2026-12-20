@@ -634,8 +634,15 @@ class TorchCoreDistributedTest(TorchDistributedTestMixin, testing.TestCase):
         self.assertIsInstance(v.value.data, DTensor)
         self.assertEqual(v.value.device.type, mesh.backend_mesh.device_type)
 
-    @parameterized.parameters(("data_parallel",), ("model_parallel",))
-    def test_replicated_variables_match_across_processes(self, distribution):
+    @parameterized.parameters(
+        ("data_parallel", True),
+        ("data_parallel", False),
+        ("model_parallel", True),
+        ("model_parallel", False),
+    )
+    def test_replicated_variables_match_across_processes(
+        self, distribution, use_initializer
+    ):
         def initialize(process_id):
             mesh = DeviceMesh(
                 shape=(2,),
@@ -649,13 +656,16 @@ class TorchCoreDistributedTest(TorchDistributedTestMixin, testing.TestCase):
                     layout_map=LayoutMap(mesh), batch_dim_name="batch"
                 )
             # Each process draws from its own seed, as processes do when
-            # `keras.utils.set_random_seed` is not called.
-            with dist.scope():
-                v = Variable(
-                    initializers.RandomNormal(seed=process_id),
-                    shape=(4, 4),
-                    dtype="float32",
+            # `keras.utils.set_random_seed` is not called, or passes its own
+            # value.
+            if use_initializer:
+                initializer = initializers.RandomNormal(seed=process_id)
+            else:
+                initializer = np.random.default_rng(process_id).normal(
+                    size=(4, 4)
                 )
+            with dist.scope():
+                v = Variable(initializer, shape=(4, 4), dtype="float32")
             return v.value.detach().clone()
 
         values = run_on_threaded_processes(initialize, num_processes=2)
