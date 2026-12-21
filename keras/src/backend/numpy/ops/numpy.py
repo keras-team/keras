@@ -1,3 +1,5 @@
+import math
+
 import numpy as np
 
 from keras.src import tree
@@ -1232,7 +1234,10 @@ def ravel(x):
 
 
 def unravel_index(indices, shape):
+    indices = convert_to_tensor(indices)
     dtype = dtypes.result_type(indices.dtype)
+    size = math.prod(shape)
+    indices = np.clip(indices.astype("int64"), -size, size - 1) % size
     return tuple(
         indices.astype(dtype) for indices in np.unravel_index(indices, shape)
     )
