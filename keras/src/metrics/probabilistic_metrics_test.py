@@ -1,6 +1,9 @@
 import numpy as np
 
+from keras.src import layers
+from keras.src import losses
 from keras.src import metrics
+from keras.src import models
 from keras.src import testing
 
 
@@ -240,7 +243,15 @@ class SparseCategoricalCrossentropyTest(testing.TestCase):
         y_true = np.array([0, 1, 2])
         y_pred = np.array([[0.8, 0.1, 0.1], [0.05, 0.95, 0], [0.1, 0.8, 0.1]])
         result = scce_obj(y_true, y_pred)
-        self.assertAllClose(result, 0.78462, atol=1e-3)
+        self.assertAllClose(result, 1.17694, atol=1e-3)
+        loss_val = losses.SparseCategoricalCrossentropy(ignore_class=0)(
+            y_true, y_pred
+        )
+        unit_result = metrics.SparseCategoricalCrossentropy(ignore_class=0)(
+            y_true, y_pred, sample_weight=np.ones(3, dtype="float32")
+        )
+        self.assertAllClose(result, loss_val, atol=1e-5)
+        self.assertAllClose(result, unit_result, atol=1e-5)
 
     def test_ignore_class_weighted(self):
         scce_obj = metrics.SparseCategoricalCrossentropy(ignore_class=0)
@@ -257,4 +268,74 @@ class SparseCategoricalCrossentropyTest(testing.TestCase):
         y_true = np.array([0, 1, 2])
         logits = np.array([[10, 1, 1], [1, 9, 0], [1, 8, 1]], dtype=np.float32)
         result = scce_obj(y_true, logits)
-        self.assertAllClose(result, 2.33409, atol=1e-3)
+        self.assertAllClose(result, 3.50114, atol=1e-3)
+        loss_val = losses.SparseCategoricalCrossentropy(
+            from_logits=True, ignore_class=0
+        )(y_true, logits)
+        unit_result = metrics.SparseCategoricalCrossentropy(
+            from_logits=True, ignore_class=0
+        )(y_true, logits, sample_weight=np.ones(3, dtype="float32"))
+        self.assertAllClose(result, loss_val, atol=1e-5)
+        self.assertAllClose(result, unit_result, atol=1e-5)
+
+    def test_ignore_class_2d_unequal_valid_counts(self):
+        y_true = np.array([[0, 1, 2], [0, 0, 1]], dtype="int32")
+        y_pred = np.array(
+            [
+                [[0.8, 0.1, 0.1], [0.05, 0.95, 0.0], [0.1, 0.8, 0.1]],
+                [[0.7, 0.2, 0.1], [0.6, 0.2, 0.2], [0.2, 0.7, 0.1]],
+            ],
+            dtype="float32",
+        )
+        expected = losses.SparseCategoricalCrossentropy(ignore_class=0)(
+            y_true, y_pred
+        )
+        unweighted = metrics.SparseCategoricalCrossentropy(ignore_class=0)(
+            y_true, y_pred
+        )
+        unit_weighted = metrics.SparseCategoricalCrossentropy(ignore_class=0)(
+            y_true, y_pred, sample_weight=np.ones((2, 3), dtype="float32")
+        )
+        self.assertAllClose(unweighted, expected, atol=1e-5)
+        self.assertAllClose(unweighted, unit_weighted, atol=1e-5)
+
+    def test_ignore_class_all_ignored_and_multibatch(self):
+        y_true_ignored = np.array([0, 0], dtype="int32")
+        y_pred_ignored = np.array(
+            [[0.8, 0.1, 0.1], [0.2, 0.7, 0.1]], dtype="float32"
+        )
+        metric_empty = metrics.SparseCategoricalCrossentropy(ignore_class=0)
+        self.assertAllClose(
+            metric_empty(y_true_ignored, y_pred_ignored), 0.0, atol=1e-6
+        )
+
+        y_true_valid = np.array([0, 1, 2], dtype="int32")
+        y_pred_valid = np.array(
+            [[0.8, 0.1, 0.1], [0.05, 0.95, 0.0], [0.1, 0.8, 0.1]],
+            dtype="float32",
+        )
+        metric_multi = metrics.SparseCategoricalCrossentropy(ignore_class=0)
+        metric_multi.update_state(y_true_valid, y_pred_valid)
+        first_batch_result = float(metric_multi.result())
+        metric_multi.update_state(y_true_ignored, y_pred_ignored)
+        self.assertAllClose(
+            metric_multi.result(), first_batch_result, atol=1e-5
+        )
+        self.assertAllClose(first_batch_result, 1.176939, atol=1e-5)
+
+    def test_ignore_class_model_evaluate_matches_loss(self):
+        inputs = layers.Input(shape=(3,))
+        outputs = layers.Activation("softmax")(inputs)
+        model = models.Model(inputs, outputs)
+        model.compile(
+            loss=losses.SparseCategoricalCrossentropy(ignore_class=0),
+            metrics=[metrics.SparseCategoricalCrossentropy(ignore_class=0)],
+        )
+        x = np.array(
+            [[10.0, 1.0, 1.0], [1.0, 9.0, 0.0], [1.0, 8.0, 1.0]],
+            dtype="float32",
+        )
+        y = np.array([0, 1, 2], dtype="int32")
+        eval_loss, eval_metric = model.evaluate(x, y, batch_size=3, verbose=0)
+        self.assertAllClose(eval_metric, eval_loss, atol=1e-5)
+        self.assertAllClose(eval_metric, 3.50114, atol=1e-3)
