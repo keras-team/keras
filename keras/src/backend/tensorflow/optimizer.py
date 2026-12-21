@@ -247,9 +247,9 @@ class TFOptimizer(KerasAutoTrackable, base_optimizer.BaseOptimizer):
             if average_var is None:
                 continue
             if isinstance(var, backend.Variable):
-                var = var.value
+                var = var._value
             if isinstance(average_var, backend.Variable):
-                average_var = average_var.value
+                average_var = average_var._value
             # swap using addition to prevent variable creation
             self._distribution_strategy.extended.update(
                 var, lambda a, b: a.assign_add(b), args=(average_var,)
@@ -268,47 +268,12 @@ class TFOptimizer(KerasAutoTrackable, base_optimizer.BaseOptimizer):
             if average_var is None:
                 continue
             if isinstance(var, backend.Variable):
-                var = var.value
+                var = var._value
             if isinstance(average_var, backend.Variable):
-                average_var = average_var.value
+                average_var = average_var._value
             self._distribution_strategy.extended.update(
                 average_var, lambda a, b: a.assign(b), args=(var,)
             )
-
-    def _backend_cond_apply(
-        self, pred_fn, true_fn, false_fn, grads, trainable_variables
-    ):
-        if tf.distribute.in_cross_replica_context():
-            raise ValueError("apply() must be called in a replica context.")
-
-        if tf.__internal__.distribute.strategy_supports_no_merge_call():
-            return super()._backend_cond_apply(
-                pred_fn, true_fn, false_fn, grads, trainable_variables
-            )
-
-        def _handle_cross_replica(distribution, grads, trainable_variables):
-            pred_per_replica = distribution.extended.call_for_each_replica(
-                pred_fn, args=(grads,)
-            )
-            # Each replica computed the same `pred` value, since `grads` is
-            # all-reduced across replicas. Arbitrarily take `pred` from the
-            # first replica.
-            pred = distribution.experimental_local_results(pred_per_replica)[0]
-
-            def apply_fn():
-                distribution.extended.call_for_each_replica(
-                    true_fn, args=(grads, trainable_variables)
-                )
-
-            # Note: We must call this cond() in a cross-replica context.
-            # DistributionStrategy does not support having a cond in a replica
-            # context with a branch that calls `merge_call`, and
-            # `true_fn` may call `merge_call`.
-            backend.ops.cond(pred, apply_fn, false_fn)
-
-        tf.distribute.get_replica_context().merge_call(
-            _handle_cross_replica, args=(grads, trainable_variables)
-        )
 
     def _backend_increment_gradient_accumulators(self, grads, acc_grads):
         def update_accumulator(var, grad):

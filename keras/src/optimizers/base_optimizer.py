@@ -1054,19 +1054,6 @@ class BaseOptimizer(KerasSaveable):
                 continue
             average_var.assign(var)
 
-    def _backend_cond_apply(
-        self, pred_fn, true_fn, false_fn, grads, trainable_variables
-    ):
-        """Call `true_fn` if `pred_fn(grads)` is true, else `false_fn`.
-
-        It is overridden by TF to support tf.distribute.
-        """
-        backend.ops.cond(
-            pred_fn(grads),
-            lambda: true_fn(grads, trainable_variables),
-            false_fn,
-        )
-
     def finalize_variable_values(self, var_list):
         """Set the final value of model's trainable variables.
 
