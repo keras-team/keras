@@ -255,3 +255,18 @@ class TestEpochIterator(testing.TestCase):
                 pass
 
         self.assertAllEqual(ds.tracker, [1, 2] * num_epochs)
+
+    def test_initial_step_skips_batches_of_first_epoch(self):
+        x = np.arange(20).reshape(10, 2).astype("float32")
+        iterator = epoch_iterator.EpochIterator(
+            x=x, batch_size=2, shuffle=False
+        )
+        iterator._initial_step = 3
+        first = [
+            (begin, data[0][0][0])
+            for begin, _, data in iterator.enumerate_epoch()
+        ]
+        self.assertEqual([step for step, _ in first], [3, 4])
+        self.assertEqual([int(v) for _, v in first], [12, 16])
+        second = [begin for begin, _, _ in iterator.enumerate_epoch()]
+        self.assertEqual(second, [0, 1, 2, 3, 4])

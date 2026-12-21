@@ -1,3 +1,5 @@
+import json
+
 import numpy as np
 import pytest
 
@@ -104,7 +106,98 @@ class BackupAndRestoreCallbackTest(testing.TestCase):
 
             self.assertEqual(cbk._current_epoch, 5)
             self.assertEqual(hist.epoch[-1], 4)
-            self.assertEqual(int(model.layers[0].counter.value), 17)
+            # The resume skips the 2 batches of epoch 0 trained before the
+            # interruption: 2 + 1 + 4 * 3 = 15, as without the interruption.
+            self.assertEqual(int(model.layers[0].counter.value), 15)
+
+    def _interrupt_then_resume(self, backup_dir, steps_int, epochs=3):
+        """Interrupts a run after `steps_int` batches and resumes it.
+
+        10 samples with batch_size=4 give 3 batches per epoch.
+        """
+        x_train = np.random.random((10, 3))
+        y_train = np.random.random((10, 1))
+        model = self.make_model()
+        with self.assertRaisesRegex(RuntimeError, "StepsInterruption"):
+            model.fit(
+                x_train,
+                y_train,
+                batch_size=4,
+                callbacks=[
+                    callbacks.BackupAndRestore(backup_dir, save_freq=1),
+                    InterruptingCallback(steps_int=steps_int, epoch_int=None),
+                ],
+                epochs=epochs,
+                verbose=0,
+            )
+        model = self.make_model()
+        hist = model.fit(
+            x_train,
+            y_train,
+            batch_size=4,
+            callbacks=[callbacks.BackupAndRestore(backup_dir, save_freq=1)],
+            epochs=epochs,
+            verbose=0,
+        )
+        return model, hist
+
+    # Checking that a resume in the middle of an epoch trains each batch
+    # once: the run takes as many optimizer steps as an uninterrupted one
+    @pytest.mark.requires_trainable_backend
+    def test_step_resume_mid_epoch_trains_each_batch_once(self):
+        backup_dir = file_utils.join(self.get_temp_dir(), "subdir")
+        # Interrupted after the 2nd batch of epoch 1 (5 batches in all).
+        model, hist = self._interrupt_then_resume(backup_dir, steps_int=5)
+        self.assertEqual(hist.epoch, [1, 2])
+        self.assertEqual(int(model.optimizer.iterations), 9)
+        self.assertEqual(int(model.layers[0].counter.value), 9)
+
+    # Checking that a backup written on the last batch of an epoch resumes
+    # at the start of the next epoch
+    @pytest.mark.requires_trainable_backend
+    def test_step_resume_after_last_batch_of_epoch(self):
+        backup_dir = file_utils.join(self.get_temp_dir(), "subdir")
+        model, hist = self._interrupt_then_resume(backup_dir, steps_int=3)
+        self.assertEqual(hist.epoch, [1, 2])
+        self.assertEqual(int(model.optimizer.iterations), 9)
+
+    # Checking that a backup without "steps", written by an older version,
+    # still resumes at the start of its epoch
+    @pytest.mark.requires_trainable_backend
+    def test_step_resume_from_backup_without_steps(self):
+        backup_dir = file_utils.join(self.get_temp_dir(), "subdir")
+        x_train = np.random.random((10, 3))
+        y_train = np.random.random((10, 1))
+        cbk = callbacks.BackupAndRestore(backup_dir, save_freq=1)
+        with self.assertRaisesRegex(RuntimeError, "StepsInterruption"):
+            self.make_model().fit(
+                x_train,
+                y_train,
+                batch_size=4,
+                callbacks=[
+                    cbk,
+                    InterruptingCallback(steps_int=5, epoch_int=None),
+                ],
+                epochs=3,
+                verbose=0,
+            )
+        with open(cbk._training_metadata_path) as f:
+            metadata = json.load(f)
+        self.assertEqual(metadata["steps"], 2)
+        del metadata["steps"]
+        with open(cbk._training_metadata_path, "w") as f:
+            json.dump(metadata, f)
+        model = self.make_model()
+        model.fit(
+            x_train,
+            y_train,
+            batch_size=4,
+            callbacks=[callbacks.BackupAndRestore(backup_dir, save_freq=1)],
+            epochs=3,
+            verbose=0,
+        )
+        # 5 batches before the interruption, then epochs 1 and 2 in full.
+        self.assertEqual(int(model.optimizer.iterations), 11)
 
     # Checking if after interruption, correct model params and
     # weights are loaded in epoch-wise backup

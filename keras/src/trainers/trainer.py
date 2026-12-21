@@ -30,6 +30,7 @@ class BaseTrainer:
         self.steps_per_execution = 1
         # Can be set by callbacks in on_train_begin
         self._initial_epoch = None
+        self._initial_step = None
         self._compute_loss_has_training_arg = (
             "training" in inspect.signature(self.compute_loss).parameters
         )
@@ -1010,6 +1011,23 @@ class BaseTrainer:
         if hasattr(self, "optimizer") and self.built:
             # Create optimizer variables.
             self.optimizer.build(self.trainable_variables)
+
+    def _get_initial_epoch(self, initial_epoch, epoch_iterator):
+        """Returns the epoch to start at and sets the batches to skip in it.
+
+        `_initial_epoch` and `_initial_step` can be set by a callback in
+        `on_train_begin`, e.g. `BackupAndRestore` resuming in the middle of
+        an epoch. The step is used for one `fit()` call only.
+        """
+        initial_epoch = self._initial_epoch or initial_epoch
+        initial_step = self._initial_step or 0
+        self._initial_step = None
+        num_batches = epoch_iterator.num_batches
+        if num_batches and initial_step >= num_batches:
+            initial_epoch += 1
+            initial_step = 0
+        epoch_iterator._initial_step = initial_step
+        return initial_epoch
 
     def _should_eval(self, epoch, validation_freq):
         epoch = epoch + 1  # one-index the user-facing epoch.
