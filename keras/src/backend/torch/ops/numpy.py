@@ -1994,6 +1994,8 @@ def sign(x):
     # `torch.sign` maps nan to 0, numpy keeps it.
     if x.is_floating_point():
         return torch.where(torch.isnan(x), x, torch.sign(x))
+    if x.is_complex():
+        return torch.sgn(x)
     return torch.sign(x)
 
 

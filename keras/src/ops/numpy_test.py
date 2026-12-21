@@ -7316,6 +7316,10 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(knp.sign(x), np.sign(x))
         self.assertAllClose(knp.Sign()(x), np.sign(x))
 
+        if config.backend() == "torch":
+            x = np.array([0, 3 + 4j], dtype="complex64")
+            self.assertAllClose(knp.sign(x), [0, 0.6 + 0.8j])
+
         x = np.array([np.nan, -2.0, 0.0, 3.0], dtype="float32")
         self.assertAllClose(knp.sign(x), np.sign(x))
 
