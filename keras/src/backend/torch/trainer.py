@@ -415,7 +415,7 @@ class Trainer(BaseTrainer):
         training_logs = {}
         self.make_train_function()
         callbacks.on_train_begin()
-        initial_epoch = self._initial_epoch or initial_epoch
+        initial_epoch = self._get_initial_epoch(initial_epoch, epoch_iterator)
         for epoch in range(initial_epoch, epochs):
             self.reset_metrics()
             callbacks.on_epoch_begin(epoch)

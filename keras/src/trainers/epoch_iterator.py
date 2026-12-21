@@ -71,6 +71,8 @@ class EpochIterator:
         self._current_iterator = None
         self._epoch_iterator = None
         self._steps_seen = 0
+        # Batches to skip at the start of the next epoch, when resuming.
+        self._initial_step = 0
         self.data_adapter = data_adapters.get_data_adapter(
             x=x,
             y=y,
@@ -102,15 +104,26 @@ class EpochIterator:
         self._epoch_iterator = None
         self.data_adapter.on_epoch_end()
 
+    def _skip(self, iterator, num_steps):
+        for _ in range(num_steps):
+            next(iterator)
+
     def _enumerate_iterator(self):
         self.data_adapter.on_epoch_begin()
         steps_per_epoch = self.steps_per_epoch or self._num_batches or -1
+        initial_step = self._initial_step
+        self._initial_step = 0
 
         if steps_per_epoch > 0:
             if self._current_iterator is None or self.steps_per_epoch is None:
                 self._current_iterator = iter(self._get_iterator())
                 self._steps_seen = 0
-            for step in range(0, steps_per_epoch, self.steps_per_execution):
+            if initial_step:
+                self._skip(self._current_iterator, initial_step)
+                self._steps_seen += initial_step
+            for step in range(
+                initial_step, steps_per_epoch, self.steps_per_execution
+            ):
                 if self._num_batches and self._steps_seen >= self._num_batches:
                     if self.steps_per_epoch:
                         self._interrupted_warning()
@@ -126,7 +139,8 @@ class EpochIterator:
                 self._steps_seen = 0
         else:
             iterator = iter(self._get_iterator())
-            step = -self.steps_per_execution
+            self._skip(iterator, initial_step)
+            step = initial_step - self.steps_per_execution
             while True:
                 step += self.steps_per_execution
                 self._steps_seen = step + self.steps_per_execution

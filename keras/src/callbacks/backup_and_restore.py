@@ -17,9 +17,12 @@ class BackupAndRestore(Callback):
     backup/restoring purpose.
 
     If training restarts before completion, the training state (which includes
-    the `Model` weights and epoch number) is restored to the most recently saved
-    state at the beginning of a new `Model.fit` run. At the completion of a
-    `Model.fit` run, the temporary checkpoint file is deleted.
+    the `Model` weights, the epoch number and, with an integer `save_freq`, the
+    position within the epoch) is restored to the most recently saved state at
+    the beginning of a new `Model.fit` run. A resume in the middle of an epoch
+    skips the batches of that epoch that were trained before the backup. At
+    the completion of a `Model.fit` run, the temporary checkpoint file is
+    deleted.
 
     Note that the user is responsible to bring jobs back after the interruption.
     This callback is important for the backup and restore mechanism for fault
@@ -90,6 +93,9 @@ class BackupAndRestore(Callback):
         self.delete_checkpoint = delete_checkpoint
         self._batches_seen_since_last_saving = 0
         self._last_batch_seen = 0
+        # Batches finished in the current epoch, saved so that a resume can
+        # continue in the middle of the epoch.
+        self._steps_in_epoch = 0
         self._current_epoch = 0
 
         if not backup_dir:
@@ -150,14 +156,34 @@ class BackupAndRestore(Callback):
                 training_metadata = json.loads(f.read())
             epoch = training_metadata["epoch"]
             self.model._initial_epoch = epoch
+            # Backups written by older versions have no "steps" and resume
+            # at the start of the epoch.
+            steps = training_metadata.get("steps", 0)
+            num_batches = (self.params or {}).get("steps")
+            if num_batches and steps >= num_batches:
+                epoch += 1
+                steps = 0
+                self.model._initial_epoch = epoch
+            self.model._initial_step = steps
+            self._current_epoch = epoch
+            self._steps_in_epoch = steps
+            self._last_batch_seen = max(steps - 1, 0)
 
     def on_epoch_end(self, epoch, logs=None):
         self._current_epoch = epoch + 1
         self._last_batch_seen = 0
+        self._steps_in_epoch = 0
         if self.save_freq == "epoch":
             self._save_model()
 
+    def on_epoch_begin(self, epoch, logs=None):
+        if epoch != self._current_epoch:
+            self._current_epoch = epoch
+            self._steps_in_epoch = 0
+            self._last_batch_seen = 0
+
     def on_train_batch_end(self, batch, logs=None):
+        self._steps_in_epoch = batch + 1
         if self._should_save_on_batch(batch):
             self._save_model()
 
@@ -186,6 +212,7 @@ class BackupAndRestore(Callback):
             training_metadata = {
                 "epoch": self._current_epoch,
                 "batch": self._last_batch_seen,
+                "steps": self._steps_in_epoch,
             }
             f.write(json.dumps(training_metadata))
 

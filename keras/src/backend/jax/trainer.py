@@ -500,7 +500,7 @@ class Trainer(base_trainer.BaseTrainer):
         training_logs = {}
         training_finished = False
         callbacks.on_train_begin()
-        initial_epoch = self._initial_epoch or initial_epoch
+        initial_epoch = self._get_initial_epoch(initial_epoch, epoch_iterator)
         try:
             for epoch in range(initial_epoch, epochs):
                 self.reset_metrics()
