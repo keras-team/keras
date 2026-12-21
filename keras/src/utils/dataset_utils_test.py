@@ -160,6 +160,36 @@ class DatasetUtilsTest(test_case.TestCase):
             self.assertEqual(y.shape, (10, 2))
             self.assertEqual(labels.shape, (1,))
 
+    def test_split_dataset_torch_keeps_order_without_shuffle(self):
+        features = np.arange(10)
+        labels = np.arange(10) * 10
+        dataset_left, dataset_right = split_dataset(
+            (features, labels), left_size=0.8, preferred_backend="torch"
+        )
+        self.assertEqual([int(x) for x, _ in dataset_left], list(range(8)))
+        self.assertEqual([int(y) for _, y in dataset_right], [80, 90])
+
+    def test_split_dataset_torch_sizes_smaller_than_dataset(self):
+        dataset_left, dataset_right = split_dataset(
+            np.arange(10), left_size=3, right_size=2, preferred_backend="torch"
+        )
+        self.assertEqual([int(x[0]) for x in dataset_left], [0, 1, 2])
+        self.assertEqual([int(x[0]) for x in dataset_right], [8, 9])
+
+        dataset_left, dataset_right = split_dataset(
+            np.arange(10),
+            left_size=3,
+            right_size=2,
+            shuffle=True,
+            seed=1,
+            preferred_backend="torch",
+        )
+        left = [int(x[0]) for x in dataset_left]
+        right = [int(x[0]) for x in dataset_right]
+        self.assertLen(left, 3)
+        self.assertLen(right, 2)
+        self.assertEmpty(set(left) & set(right))
+
     def test_get_training_or_validation_split_small_validation_split(self):
         # When int(validation_split * len(samples)) rounds down to 0, the
         # training subset must keep all samples (not the empty `[:-0]` slice)
