@@ -8095,8 +8095,26 @@ def sin(x):
     return backend.ops.numpy.sin(x)
 
 
+def _sinc(x):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "sinc"
+    ):
+        return backend.ops.numpy.sinc(x)
+    x = backend.ops.convert_to_tensor(x)
+    x = backend.ops.cast(x, dtypes.promote_to_float_dtype(x.dtype))
+    is_zero = backend.ops.numpy.equal(x, 0)
+    pi = backend.ops.numpy.full((), python_math.pi, dtype=x.dtype)
+    pi_x = backend.ops.numpy.multiply(x, pi)
+    safe_pi_x = backend.ops.numpy.where(is_zero, 1.0, pi_x)
+    return backend.ops.numpy.where(
+        is_zero,
+        1.0,
+        backend.ops.numpy.divide(backend.ops.numpy.sin(safe_pi_x), safe_pi_x),
+    )
+
+
 class Sinc(ElementwiseUnaryOperation):
-    call_fn = backend.ops.numpy.sinc
+    call_fn = _sinc
     promote_to_float = True
 
 
@@ -8121,7 +8139,7 @@ def sinc(x):
     """
     if any_symbolic_tensors((x,)):
         return Sinc().symbolic_call(x)
-    return backend.ops.numpy.sinc(x)
+    return _sinc(x)
 
 
 class Sinh(ElementwiseUnaryOperation):
