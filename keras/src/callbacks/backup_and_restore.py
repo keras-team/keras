@@ -176,6 +176,12 @@ class BackupAndRestore(Callback):
         if self.save_freq == "epoch":
             self._save_model()
 
+    def on_epoch_begin(self, epoch, logs=None):
+        if epoch != self._current_epoch:
+            self._current_epoch = epoch
+            self._steps_in_epoch = 0
+            self._last_batch_seen = 0
+
     def on_train_batch_end(self, batch, logs=None):
         self._steps_in_epoch = batch + 1
         if self._should_save_on_batch(batch):
