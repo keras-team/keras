@@ -1290,7 +1290,7 @@ def _reconstruct_patches(
 
 def _standardize_reconstruct_arg(size, value, name):
     """Standardizes `strides` / `dilation_rate` to one int per spatial dim."""
-    if isinstance(value, int):
+    if isinstance(value, (int, np.integer)):
         value = (value,) * len(size)
     value = tuple(value)
     if len(value) != len(size) or any(v < 1 for v in value):
