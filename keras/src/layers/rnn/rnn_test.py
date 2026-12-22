@@ -1,3 +1,5 @@
+import copy
+
 import numpy as np
 
 from keras.src import layers
@@ -490,3 +492,12 @@ class RNNTest(testing.TestCase):
             tpu_atol=1e-3,
             tpu_rtol=1e-3,
         )
+
+    def test_from_config_does_not_modify_config(self):
+        layer = layers.RNN(layers.SimpleRNNCell(4))
+        config = layer.get_config()
+        expected = copy.deepcopy(config)
+        layers.RNN.from_config(config)
+        self.assertEqual(config, expected)
+        # The same config can be used again.
+        layers.RNN.from_config(config)

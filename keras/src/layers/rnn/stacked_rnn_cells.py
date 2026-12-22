@@ -128,6 +128,7 @@ class StackedRNNCells(Layer):
 
     @classmethod
     def from_config(cls, config, custom_objects=None):
+        config = config.copy()
         cells = []
         for cell_config in config.pop("cells"):
             cells.append(

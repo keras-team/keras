@@ -1,3 +1,5 @@
+import copy
+
 import numpy as np
 from absl.testing import parameterized
 
@@ -280,4 +282,13 @@ class LossScaleOptimizerTest(testing.TestCase):
             "initial_scale": 2.0,
             "dynamic_growth_steps": 2,
         }
+        LossScaleOptimizer.from_config(config)
+
+    def test_from_config_does_not_modify_config(self):
+        optimizer = LossScaleOptimizer(SGD(learning_rate=0.5))
+        config = optimizer.get_config()
+        expected = copy.deepcopy(config)
+        LossScaleOptimizer.from_config(config)
+        self.assertEqual(config, expected)
+        # The same config can be used again.
         LossScaleOptimizer.from_config(config)
