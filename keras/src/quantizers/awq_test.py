@@ -12,6 +12,8 @@ from keras.src import models
 from keras.src import ops
 from keras.src import saving
 from keras.src import testing
+from keras.src.backend import config
+from keras.src.backend.common import standardize_dtype
 from keras.src.quantizers import awq
 from keras.src.quantizers import strategy_registry
 from keras.src.quantizers.awq import _fake_quantize_weights
@@ -107,6 +109,112 @@ class AWQAlgorithmTest(testing.TestCase):
         # Should handle gracefully without NaN or Inf
         self.assertFalse(ops.any(ops.isnan(scales)))
         self.assertFalse(ops.any(ops.isinf(scales)))
+        self.assertTrue(ops.all(ops.greater(scales, 0)))
+
+        # Extreme finite and infinite activations stay positive and finite
+        # after normalization and clamping.
+        huge = np.full((16,), 1e25, dtype="float32")
+        huge[0] = 1e20
+        inf_act = np.ones((16,), dtype="float32")
+        inf_act[0] = np.inf
+        hessian = _random_hessian(weights)
+        for bad_act in (huge, inf_act):
+            bad_scales = awq_search_optimal_scales(
+                weights, bad_act, hessian, num_grid_points=20, group_size=8
+            )
+            self.assertTrue(ops.all(ops.isfinite(bad_scales)))
+            self.assertTrue(ops.all(ops.greater(bad_scales, 0)))
+
+    def test_scale_search_invalid_num_grid_points(self):
+        weights = ops.array(RNG.standard_normal((16, 8)).astype("float32"))
+        activations = ops.ones((8,), dtype="float32")
+        with self.assertRaisesRegex(
+            ValueError, "num_grid_points must be a positive integer"
+        ):
+            awq_search_optimal_scales(
+                weights,
+                activations,
+                _random_hessian(weights),
+                num_grid_points=0,
+            )
+
+    @parameterized.named_parameters(
+        ("float16", "float16"),
+        ("bfloat16", "bfloat16"),
+        ("float64", "float64"),
+    )
+    def test_search_and_quantize_accept_non_float32_weights(self, dtype):
+        weights = ops.cast(
+            RNG.standard_normal((16, 32)).astype("float32"), dtype
+        )
+        activations = np.abs(RNG.standard_normal((32,)).astype("float32")) + 0.1
+        hessian = _random_hessian(weights)
+
+        scales = awq_search_optimal_scales(
+            weights, activations, hessian, num_grid_points=5, group_size=8
+        )
+        self.assertEqual(standardize_dtype(scales.dtype), "float32")
+        self.assertTrue(ops.all(ops.isfinite(scales)))
+
+        weights_scaled = ops.multiply(ops.cast(weights, "float32"), scales)
+        bounds = awq_search_best_clip(
+            ops.cast(weights_scaled, dtype), hessian, scales, group_size=8
+        )
+        self.assertEqual(standardize_dtype(bounds.dtype), "float32")
+        self.assertTrue(ops.all(ops.isfinite(bounds)))
+
+        quantized, scale, zero, awq_scales, g_idx = awq_quantize_matrix(
+            weights,
+            activations,
+            hessian,
+            num_grid_points=5,
+            group_size=8,
+            apply_clip=True,
+        )
+        self.assertEqual(quantized.shape, (16, 32))
+        self.assertEqual(scale.shape, (16, 4))
+        self.assertEqual(zero.shape, (16, 4))
+        self.assertEqual(awq_scales.shape, (32,))
+        self.assertEqual(g_idx.shape, (32,))
+        self.assertTrue(ops.all(ops.isfinite(awq_scales)))
+
+    @pytest.mark.skipif(config.backend() != "jax", reason="JAX only.")
+    def test_scale_search_jax_jit(self):
+        import jax
+
+        weights = RNG.standard_normal((16, 32)).astype("float32")
+        activations = np.abs(RNG.standard_normal((32,)).astype("float32")) + 0.1
+        hessian = _random_hessian(weights)
+        eager = awq_search_optimal_scales(
+            weights, activations, hessian, num_grid_points=5, group_size=8
+        )
+        jitted = jax.jit(
+            lambda w, a, h: awq_search_optimal_scales(
+                w, a, h, num_grid_points=5, group_size=8
+            )
+        )(weights, activations, hessian)
+        self.assertAllClose(jitted, eager)
+
+    @pytest.mark.skipif(
+        config.backend() != "tensorflow", reason="TensorFlow only."
+    )
+    def test_scale_search_tf_function(self):
+        import tensorflow as tf
+
+        weights = tf.constant(RNG.standard_normal((16, 32)).astype("float32"))
+        activations = tf.constant(
+            np.abs(RNG.standard_normal((32,)).astype("float32")) + 0.1
+        )
+        hessian = tf.constant(_random_hessian(weights))
+        eager = awq_search_optimal_scales(
+            weights, activations, hessian, num_grid_points=5, group_size=8
+        )
+        traced = tf.function(
+            lambda w, a, h: awq_search_optimal_scales(
+                w, a, h, num_grid_points=5, group_size=8
+            )
+        )(weights, activations, hessian)
+        self.assertAllClose(traced, eager)
 
     def test_get_weight_scale_shape_and_range(self):
         """Weight statistic is per-in-channel and normalized to (0, 1]."""
@@ -266,8 +374,16 @@ class AWQLayerTest(testing.TestCase):
         batched.observe(x[:40])
         batched.observe(x[40:])
         self.assertEqual(batched.num_samples, 96)
-        self.assertAllClose(whole.hessian, _hessian(x), atol=1e-5)
-        self.assertAllClose(batched.hessian, whole.hessian, atol=1e-5)
+        self.assertAllClose(
+            whole.hessian, _hessian(x), atol=1e-5, tpu_atol=1e-2, tpu_rtol=1e-2
+        )
+        self.assertAllClose(
+            batched.hessian,
+            whole.hessian,
+            atol=1e-5,
+            tpu_atol=1e-3,
+            tpu_rtol=1e-3,
+        )
         self.assertAllClose(
             batched.activation_magnitudes, whole.activation_magnitudes
         )
@@ -950,8 +1066,11 @@ class AWQReferenceTest(testing.TestCase):
         # grid's minimum, computed here without the Hessian.
         rng = np.random.default_rng(0)
         weights = rng.standard_normal((24, 64)).astype("float32")
-        x = rng.standard_normal((512, 64)).astype("float32")
+        weights[:, 10] *= 4.0  # large weight on a dead channel
+        mixing = np.eye(64) + 0.25 * rng.standard_normal((64, 64))
+        x = (rng.standard_normal((512, 64)) @ mixing).astype("float32")
         x[:, :8] *= 4.0  # a few salient channels
+        x[:, 10] = 0.0  # dead channel
         candidates, losses = _reference_scale_losses(weights, x, group_size)
 
         scales = ops.convert_to_numpy(
@@ -962,10 +1081,15 @@ class AWQReferenceTest(testing.TestCase):
                 group_size=group_size,
             )
         )
+        # TPU executes float32 matmuls in bfloat16 by default.
+        rtol = 1e-2 if testing.uses_tpu() else 1e-5
         distances = np.abs(candidates - scales).max(axis=1)
         chosen = int(np.argmin(distances))
-        self.assertLess(distances[chosen], 1e-4)
-        self.assertLessEqual(losses[chosen], losses.min() * (1 + 1e-5))
+        self.assertAllClose(scales, candidates[chosen], rtol=1e-5, atol=1e-5)
+        self.assertLessEqual(losses[chosen], losses.min() * (1 + rtol))
+        if chosen > 0:
+            active = np.arange(64) != 10
+            self.assertLess(scales[10], scales[active].min())
 
     @parameterized.named_parameters(
         ("per_channel", -1),
@@ -996,9 +1120,11 @@ class AWQReferenceTest(testing.TestCase):
         steps = np.argmin(np.abs(bounds - clip_bound[None]), axis=0)
         chosen_bound = np.take_along_axis(bounds, steps[None], axis=0)[0]
         self.assertAllClose(chosen_bound, clip_bound, rtol=1e-6)
+        # TPU executes float32 matmuls in bfloat16 by default.
+        rtol = 1e-2 if testing.uses_tpu() else 1e-5
         chosen_error = np.take_along_axis(errors, steps[None], axis=0)[0]
         self.assertTrue(
-            np.all(chosen_error <= errors.min(axis=0) * (1 + 1e-5) + 1e-12)
+            np.all(chosen_error <= errors.min(axis=0) * (1 + rtol) + 1e-12)
         )
         # Keras's grid is the reference's: ten steps of 0.05 from the max.
         self.assertEqual(awq._CLIP_GRID_POINTS, 20)

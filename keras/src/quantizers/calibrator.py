@@ -143,6 +143,19 @@ class Calibrator:
         """Problem `index`'s slice of a per-problem statistic."""
         return statistic if self.batch == 1 else statistic[index]
 
+    def _problem_hessian(self, index):
+        """Problem `index`'s Hessian, or identity when it saw no live input."""
+        hessian = self._problem(self.hessian, index)
+        # A layer the calibration data never reached, or a problem that
+        # saw only zero inputs (an expert that received only zero rows),
+        # has no statistics: an identity Hessian minimizes weight error.
+        live_inputs = ops.not_equal(ops.diagonal(hessian), 0.0)
+        return ops.where(
+            ops.any(live_inputs),
+            hessian,
+            ops.eye(self.rows, dtype="float32"),
+        )
+
     def quantize(self):
         """Solves each problem for its codes and swaps them in."""
         # The base kernel, in float32 whatever the layer's variable dtype. A

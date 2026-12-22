@@ -163,6 +163,12 @@ class AWQConfigTest(testing.TestCase):
         self.assertEqual(config.clip_skip_patterns, ("attn_q",))
         restored = AWQConfig.from_config(config.get_config())
         self.assertEqual(restored.clip_skip_patterns, ("attn_q",))
+        cfg = config.get_config()
+        del cfg["clip_skip_patterns"]
+        self.assertEqual(
+            AWQConfig.from_config(cfg).clip_skip_patterns,
+            ("q_", "k_", "query", "key", "Wqkv"),
+        )
         self.assertEqual(
             AWQConfig(
                 dataset=None, tokenizer=None, clip_skip_patterns=()

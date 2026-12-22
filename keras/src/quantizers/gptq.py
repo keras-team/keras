@@ -329,17 +329,7 @@ class GPTQCalibrator(Calibrator):
         )
 
     def _solve(self, weights, index):
-        hessian = self._problem(self.hessian, index)
-        # A layer the calibration data never reached, or a problem that
-        # saw only zero inputs (an expert that received only zero rows),
-        # has no statistics, not dead inputs: an identity Hessian rounds
-        # it to nearest.
-        live_inputs = ops.not_equal(ops.diagonal(hessian), 0.0)
-        hessian = ops.where(
-            ops.any(live_inputs),
-            hessian,
-            ops.eye(self.rows, dtype="float32"),
-        )
+        hessian = self._problem_hessian(index)
         config = self.config
         codes, scale, zero, g_idx = gptq_quantize_matrix(
             weights,

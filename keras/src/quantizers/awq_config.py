@@ -1,4 +1,5 @@
 import numbers
+from collections.abc import Collection
 
 from keras.src.api_export import keras_export
 from keras.src.quantizers.quantization_config import QuantizationConfig
@@ -107,7 +108,13 @@ class AWQConfig(QuantizationConfig):
         group_size: int = 128,
         num_grid_points: int = 20,
         apply_clip: bool = True,
-        clip_skip_patterns=("q_", "k_", "query", "key", "Wqkv"),
+        clip_skip_patterns: Collection[str] = (
+            "q_",
+            "k_",
+            "query",
+            "key",
+            "Wqkv",
+        ),
         quantization_layer_structure: dict = None,
     ):
         super().__init__()

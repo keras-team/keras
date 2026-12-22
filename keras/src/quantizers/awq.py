@@ -106,7 +106,7 @@ def _quantize(weights, group_size):
         compute_dtype="float32",
     )
     group = in_features if group_size == -1 else group_size
-    g_idx = ops.cast(ops.arange(0, in_features) // group, "int32")
+    g_idx = ops.floor_divide(ops.arange(0, in_features, dtype="int32"), group)
     codes = quantize_with_sz_map(weights, scale, zero, g_idx, maxq)
     return codes, scale, zero, g_idx
 
@@ -169,6 +169,9 @@ def awq_search_optimal_scales(
     Returns:
         best_scales: Optimal per-channel scales [in_features].
     """
+    if num_grid_points <= 0:
+        raise ValueError("num_grid_points must be a positive integer.")
+    weights = ops.cast(weights, "float32")
     x_stat = ops.cast(activation_magnitudes, "float32")
     w_stat = _get_weight_scale(weights, group_size)
 
@@ -180,18 +183,25 @@ def awq_search_optimal_scales(
             ops.add(ops.power(w_stat, 1.0 - ratio), 1e-4),
         )
         scales = ops.maximum(scales, 1e-4)
-        scale_mean = ops.sqrt(ops.multiply(ops.max(scales), ops.min(scales)))
+        scale_mean = ops.multiply(
+            ops.sqrt(ops.max(scales)), ops.sqrt(ops.min(scales))
+        )
         scales = ops.divide(scales, scale_mean)
-        scales = ops.where(ops.isfinite(scales), scales, ops.ones_like(scales))
+        valid = ops.logical_and(ops.isfinite(scales), ops.greater(scales, 0.0))
+        scales = ops.where(valid, scales, ops.ones_like(scales))
 
         weights_scaled = ops.multiply(weights, scales)
         dequantized = _fake_quantize_weights(weights_scaled, group_size)
         reconstructed = ops.divide(dequantized, scales)
         loss = _output_error(ops.subtract(weights, reconstructed), hessian)
         # Strict improvement keeps the first minimum, as in the reference.
-        if best_loss is None or ops.less(loss, best_loss):
+        if best_loss is None:
             best_loss = loss
             best_scales = scales
+        else:
+            better = ops.less(loss, best_loss)
+            best_loss = ops.where(better, loss, best_loss)
+            best_scales = ops.where(better, scales, best_scales)
     return best_scales
 
 
@@ -217,6 +227,7 @@ def awq_search_best_clip(weights_scaled, hessian, awq_scales, *, group_size):
     Returns:
         The bound of every group, `[out_features, n_groups, 1]`.
     """
+    weights_scaled = ops.cast(weights_scaled, "float32")
     out_features, in_features = ops.shape(weights_scaled)
     awq_scales = ops.cast(awq_scales, "float32")
     w_grouped = _group_view(weights_scaled, group_size)
@@ -238,7 +249,7 @@ def awq_search_best_clip(weights_scaled, hessian, awq_scales, *, group_size):
         scaled_hessian,
         (n_groups, effective_group_size, n_groups, effective_group_size),
     )
-    # [group, group] -> [n_groups, group, group]
+    # [group, group, n_groups] -> [n_groups, group, group]
     blocks = ops.transpose(ops.diagonal(blocks, axis1=0, axis2=2), (2, 0, 1))
 
     group_max = ops.max(ops.abs(w_grouped), axis=-1, keepdims=True)
@@ -314,6 +325,7 @@ def awq_quantize_matrix(
         [out_features, n_groups], the input scales [in_features] and the
         group index [in_features].
     """
+    weights_transpose = ops.cast(weights_transpose, "float32")
     out_features, in_features = ops.shape(weights_transpose)
     awq_scales = awq_search_optimal_scales(
         weights_transpose,
@@ -377,16 +389,7 @@ class AWQCalibrator(Calibrator):
             pattern in self.layer.name
             for pattern in self.config.clip_skip_patterns
         )
-        hessian = self._problem(self.hessian, index)
-        # With no statistics every candidate ties at zero error; an
-        # identity Hessian makes both searches minimize the weight
-        # error, as GPTQ's solve does.
-        live_inputs = ops.not_equal(ops.diagonal(hessian), 0.0)
-        hessian = ops.where(
-            ops.any(live_inputs),
-            hessian,
-            ops.eye(self.rows, dtype="float32"),
-        )
+        hessian = self._problem_hessian(index)
         codes, scale, zero, awq_scales, g_idx = awq_quantize_matrix(
             weights,
             self._problem(self.activation_magnitudes, index),
