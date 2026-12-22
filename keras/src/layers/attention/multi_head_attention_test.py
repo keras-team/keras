@@ -1,5 +1,6 @@
 import os
 import warnings
+from unittest import mock
 
 import numpy as np
 import pytest
@@ -942,6 +943,20 @@ class MultiHeadAttentionTest(testing.TestCase):
         self.assertDType(layer._query_dense._kernel, "int8")
         self.assertDType(layer._key_dense._kernel, "int8")
         self.assertDType(layer._value_dense._kernel, "int8")
+
+    def test_flash_attention_false_overrides_global_config(self):
+        enable_flash_attention()
+        layer = layers.MultiHeadAttention(
+            num_heads=2, key_dim=2, flash_attention=False
+        )
+        x = np.ones((2, 4, 8))
+        with mock.patch.object(
+            backend.ops.nn,
+            "dot_product_attention",
+            wraps=backend.ops.nn.dot_product_attention,
+        ) as attention:
+            layer(x, x)
+        self.assertIs(attention.call_args.kwargs["flash_attention"], False)
 
     def test_flash_attention_with_errors(self):
         if config.backend() in ("numpy", "tensorflow"):
