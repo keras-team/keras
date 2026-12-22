@@ -493,6 +493,9 @@ class TestArrayDataAdapter(data_adapter_test_base.DataAdapterTest):
     def test_tf_dataset_reshuffles_every_epoch(self, shuffle):
         # One dataset iterated several times, as `fit()` does, must not
         # replay the same order each epoch when there is no sharding.
+        # A global seed (e.g. set by an earlier test) makes `tf.data` replay
+        # the same random sequence on every iteration, so clear it here.
+        tf.random.set_seed(None)
         x = np.arange(40, dtype="float32").reshape((40, 1))
         y = np.zeros((40, 1), dtype="float32")
         adapter = array_data_adapter.ArrayDataAdapter(
