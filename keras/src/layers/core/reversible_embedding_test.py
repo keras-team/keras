@@ -214,6 +214,10 @@ class ReversibleEmbeddingTest(test_case.TestCase):
         # records the layer as skipped instead of leaving it half-quantized.
         layer = layers.ReversibleEmbedding(10, 16, tie_weights=tie_weights)
         layer.build()
+        x = np.random.randint(0, 9, size=(4, 3))
+        x_reverse = np.random.uniform(size=(4, 16)).astype("float32")
+        y_before = layer(x)
+        y_reverse_before = layer(x_reverse, reverse=True)
         original_dtype_policy = layer.dtype_policy
 
         if mode == "gptq":
@@ -229,6 +233,13 @@ class ReversibleEmbeddingTest(test_case.TestCase):
         self.assertIsNone(layer.quantization_config)
         self.assertFalse(getattr(layer, "_is_quantized", False))
         self.assertEqual(layer.dtype_policy, original_dtype_policy)
+        self.assertDType(layer.embeddings, layer.variable_dtype)
+        if not tie_weights:
+            self.assertDType(layer.reverse_embeddings, layer.variable_dtype)
+
+        # The layer still works in both directions with unchanged outputs.
+        self.assertAllClose(layer(x), y_before)
+        self.assertAllClose(layer(x_reverse, reverse=True), y_reverse_before)
 
         # The failed attempt must not block a supported quantization.
         layer.quantize("int8")

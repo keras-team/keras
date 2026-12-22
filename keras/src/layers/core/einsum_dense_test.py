@@ -1410,31 +1410,26 @@ class EinsumDenseTest(testing.TestCase):
             raise ValueError(f"Unhandled test mode: {mode}")
         return layer
 
+    @parameterized.parameters("none", "float8")
     @pytest.mark.skipif(
         testing.tensorflow_uses_gpu(), reason="Segfault on Tensorflow GPU"
     )
-    def test_serialization_round_trip(self):
+    def test_serialization_round_trip(self, mode):
         # The conformance test checks the quantized stores. The float8 store
         # here is randomized, so a misplaced scale or history fails.
-        for mode in ("none", "float8"):
-            with self.subTest(mode=mode):
-                source = self._build_einsum_for_mode(mode)
-                test_utils.randomize_serialized_variables(source)
+        source = self._build_einsum_for_mode(mode)
+        test_utils.randomize_serialized_variables(source)
 
-                store = {}
-                source.save_own_variables(store)
-                # Variables are keyed by consecutive integer positions in the
-                # mode's serialization spec -- the on-disk contract.
-                n_expected = len(test_utils.serialized_variable_names(source))
-                self.assertEqual(
-                    set(store.keys()), {str(i) for i in range(n_expected)}
-                )
+        store = {}
+        source.save_own_variables(store)
+        # Variables are keyed by consecutive integer positions in the
+        # mode's serialization spec -- the on-disk contract.
+        n_expected = len(test_utils.serialized_variable_names(source))
+        self.assertEqual(set(store.keys()), {str(i) for i in range(n_expected)})
 
-                target = self._build_einsum_for_mode(mode)
-                target.load_own_variables(store)
-                test_utils.assert_serialized_variables_equal(
-                    self, source, target
-                )
+        target = self._build_einsum_for_mode(mode)
+        target.load_own_variables(store)
+        test_utils.assert_serialized_variables_equal(self, source, target)
 
     def test_gptq_awq_load_from_store(self):
         # GPTQ/AWQ checkpoints carry variables (e.g. `kernel_zero`) that
@@ -1776,6 +1771,7 @@ class EinsumDenseTest(testing.TestCase):
         ("btd_df_btf_grouped", "btd,df->btf", (8, 32), (None, 8, 256), 64),
         ("btd_df_btf_pc", "btd,df->btf", (8, 32), (None, 8, 256), None),
         ("ab_bcd_acd_grouped", "ab,bcd->acd", (8, 32), (None, 64), 32),
+        ("ab_bcd_acd_pc", "ab,bcd->acd", (8, 32), (None, 64), None),
     )
     @pytest.mark.skipif(
         testing.tensorflow_uses_gpu(), reason="Segfault on Tensorflow GPU"
@@ -1810,8 +1806,6 @@ class EinsumDenseTest(testing.TestCase):
         # Kernel shape: (n=4, h=32, d=64), reduced axes: n, h
         ("attn_output_grouped", "bnh,nhd->bd", (64,), (None, 4, 32), 64),
         ("attn_output_pc", "bnh,nhd->bd", (64,), (None, 4, 32), None),
-        # Multi-head attention value projection: ab,bcd->acd (one reduced: b)
-        ("mha_value_grouped", "ab,bcd->acd", (8, 32), (None, 64), 32),
     )
     @pytest.mark.skipif(
         testing.tensorflow_uses_gpu(), reason="Segfault on Tensorflow GPU"

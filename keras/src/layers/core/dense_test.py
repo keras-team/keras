@@ -1158,31 +1158,26 @@ class DenseTest(testing.TestCase):
             raise ValueError(f"Unhandled test mode: {mode}")
         return layer
 
+    @parameterized.parameters("none", "float8")
     @pytest.mark.skipif(
         testing.tensorflow_uses_gpu(), reason="Segfault on Tensorflow GPU"
     )
-    def test_serialization_round_trip(self):
+    def test_serialization_round_trip(self, mode):
         # The conformance test checks the quantized stores. The float8 store
         # here is randomized, so a misplaced scale or history fails.
-        for mode in ("none", "float8"):
-            with self.subTest(mode=mode):
-                source = self._build_dense_for_mode(mode)
-                test_utils.randomize_serialized_variables(source)
+        source = self._build_dense_for_mode(mode)
+        test_utils.randomize_serialized_variables(source)
 
-                store = {}
-                source.save_own_variables(store)
-                # Variables are keyed by consecutive integer positions in the
-                # mode's serialization spec -- the on-disk contract.
-                n_expected = len(test_utils.serialized_variable_names(source))
-                self.assertEqual(
-                    set(store.keys()), {str(i) for i in range(n_expected)}
-                )
+        store = {}
+        source.save_own_variables(store)
+        # Variables are keyed by consecutive integer positions in the
+        # mode's serialization spec -- the on-disk contract.
+        n_expected = len(test_utils.serialized_variable_names(source))
+        self.assertEqual(set(store.keys()), {str(i) for i in range(n_expected)})
 
-                target = self._build_dense_for_mode(mode)
-                target.load_own_variables(store)
-                test_utils.assert_serialized_variables_equal(
-                    self, source, target
-                )
+        target = self._build_dense_for_mode(mode)
+        target.load_own_variables(store)
+        test_utils.assert_serialized_variables_equal(self, source, target)
 
     @parameterized.parameters("gptq", "awq")
     def test_gptq_awq_load_from_store(self, mode):

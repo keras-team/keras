@@ -18,7 +18,6 @@ is quantizable with the built-in modes.
 
 import numpy as np
 
-from keras.src import backend
 from keras.src import initializers
 from keras.src import layers
 from keras.src import models
@@ -776,23 +775,7 @@ def layer_inputs(kind, rng, batch_size=4):
 
 def input_gradient(layer, x):
     """The gradient of `sum(layer(x))` with respect to `x`."""
-    if backend.backend() == "jax":
-        import jax  # Only this backend runs the branch.
-
-        return np.asarray(jax.grad(lambda v: ops.sum(layer(v)))(x))
-    if backend.backend() == "torch":
-        import torch  # Only this backend runs the branch.
-
-        v = torch.tensor(x, requires_grad=True)
-        ops.sum(layer(v)).backward()
-        return v.grad.detach().cpu().numpy()
-    import tensorflow as tf  # Only this backend runs the branch.
-
-    v = tf.constant(x)
-    with tf.GradientTape() as tape:
-        tape.watch(v)
-        y = tf.reduce_sum(layer(v))
-    return tape.gradient(y, v).numpy()
+    return ops.convert_to_numpy(ops.grad(layer)(x))
 
 
 def policy_built(layer):
@@ -806,9 +789,9 @@ def policy_built(layer):
     config.pop("lora_rank", None)
     config.pop("lora_alpha", None)
     new = type(layer).from_config(config)
-    shapes = layer._build_shapes_dict
-    if shapes:
-        new.build(shapes["input_shape"])
+    build_config = layer.get_build_config()
+    if build_config and any(build_config.values()):
+        new.build_from_config(build_config)
     else:
         new.build()
     return new
