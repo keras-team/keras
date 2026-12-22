@@ -49,6 +49,9 @@ from keras.src.quantizers.quantizers import quantize_with_sz_map
 _CLIP_GRID_POINTS = 20
 _CLIP_MAX_SHRINK = 0.5
 _CLIP_CHANNEL_BATCH = 64
+# Reference case-sensitive substring exclusions for attention projections
+# (also incidentally matches names containing a pattern, e.g. "task_head").
+_CLIP_SKIP_PATTERNS = ("q_", "k_", "query", "key", "Wqkv")
 
 
 def _group_view(weights, group_size):
@@ -411,8 +414,7 @@ class AWQCalibrator(Calibrator):
         # attention scores depend on the product of the two, and one
         # layer's output error is a poor guide for them.
         apply_clip = self.config.apply_clip and not any(
-            pattern in self.layer.name
-            for pattern in self.config.clip_skip_patterns
+            pattern in self.layer.name for pattern in _CLIP_SKIP_PATTERNS
         )
         hessian = self._problem_hessian(index)
         codes, scale, zero, awq_scales, g_idx = awq_quantize_matrix(

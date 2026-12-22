@@ -391,12 +391,13 @@ class AWQLayerTest(testing.TestCase):
     def test_query_and_key_layers_skip_the_clipping_search(self):
         # The reference rule: the attention scores depend on the product of
         # the two projections, so one layer's output error is a poor guide
-        # for their clip bound. The pattern list is configurable.
-        weights = RNG.standard_normal((64, 32)).astype("float32")
+        # for their clip bound.
+        rng = np.random.default_rng(seed=0)
+        weights = rng.standard_normal((64, 32)).astype("float32")
         weights[::8] *= 6.0  # outliers, so clipping changes the codes
-        x = RNG.standard_normal((128, 32)).astype("float32")
+        x = rng.standard_normal((128, 32)).astype("float32")
 
-        def codes(name, apply_clip, **kwargs):
+        def codes(name, apply_clip):
             layer = layers.Dense(64, name=name)
             layer.build(input_shape=(None, 32))
             layer.kernel.assign(weights.T)
@@ -406,7 +407,6 @@ class AWQLayerTest(testing.TestCase):
                 group_size=8,
                 num_grid_points=5,
                 apply_clip=apply_clip,
-                **kwargs,
             )
             calibrate_layer(layer, config, x)
             return ops.convert_to_numpy(layer.quantized_kernel)
@@ -414,11 +414,8 @@ class AWQLayerTest(testing.TestCase):
         unclipped = codes("dense", apply_clip=False)
         clipped = codes("dense", apply_clip=True)
         self.assertFalse(np.array_equal(clipped, unclipped))
-        self.assertAllEqual(codes("query", apply_clip=True), unclipped)
-        self.assertAllEqual(codes("key_dense", apply_clip=True), unclipped)
-        self.assertAllEqual(
-            codes("query", apply_clip=True, clip_skip_patterns=()), clipped
-        )
+        for name in ("query", "key_dense", "q_proj", "k_proj", "Wqkv"):
+            self.assertAllEqual(codes(name, apply_clip=True), unclipped)
 
     def test_layer_without_observations_minimizes_the_weight_error(self):
         # A layer the calibration data never reached, or one that saw only
