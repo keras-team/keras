@@ -8127,6 +8127,8 @@ def _signbit(x):
             "float16": "int16",
             "float32": "int32",
             "float64": "int64",
+            "float8_e4m3fn": "int8",
+            "float8_e5m2": "int8",
         }[dtype]
         x = backend.ops.numpy.view(x, int_dtype)
     return backend.ops.numpy.less(x, 0)
