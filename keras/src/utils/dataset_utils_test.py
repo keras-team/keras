@@ -190,6 +190,22 @@ class DatasetUtilsTest(test_case.TestCase):
         self.assertLen(right, 2)
         self.assertEmpty(set(left) & set(right))
 
+    def test_split_dataset_torch_shuffle_with_seed_is_reproducible(self):
+        def split():
+            left, right = split_dataset(
+                np.arange(10),
+                left_size=0.8,
+                shuffle=True,
+                seed=1,
+                preferred_backend="torch",
+            )
+            return [int(x[0]) for x in left], [int(x[0]) for x in right]
+
+        left, right = split()
+        self.assertEqual((left, right), split())
+        self.assertNotEqual(left + right, list(range(10)))
+        self.assertEqual(sorted(left + right), list(range(10)))
+
     def test_get_training_or_validation_split_small_validation_split(self):
         # When int(validation_split * len(samples)) rounds down to 0, the
         # training subset must keep all samples (not the empty `[:-0]` slice)
