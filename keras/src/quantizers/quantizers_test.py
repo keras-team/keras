@@ -3,12 +3,16 @@ import itertools
 import math
 
 import numpy as np
+import pytest
 from absl.testing import parameterized
 
+from keras.src import layers
 from keras.src import ops
 from keras.src import quantizers
 from keras.src import random
 from keras.src import testing
+from keras.src import tree
+from keras.src.backend import config
 from keras.src.quantizers import strategy_registry
 from keras.src.quantizers.quantizers import compute_quantization_parameters
 from keras.src.quantizers.quantizers import dequantize_with_sz_map
@@ -17,6 +21,10 @@ from keras.src.quantizers.quantizers import quantize_with_sz_map
 from keras.src.quantizers.quantizers import quantize_with_zero_point
 from keras.src.quantizers.quantizers import ternarize
 from keras.src.testing.test_utils import named_product
+
+if config.backend() == "torch":
+    from keras.src.backend.torch.test_utils import capture_cuda_graph
+    from keras.src.backend.torch.test_utils import skip_unless_cuda
 
 
 class QuantizersTest(testing.TestCase):
@@ -624,9 +632,10 @@ class ZeroPointPrimitivesTest(testing.TestCase):
         x = ops.array(rng.standard_normal((64, 32)), "float32")
         scale = ops.array(0.05)  # per-tensor scale
         maxq = ops.array(ops.subtract(ops.power(2, bits), 1), "float32")
-        zero = ops.array(maxq / 2.0 if symmetric else 3.0, "float32")
+        zero = ops.array((maxq + 1.0) / 2.0 if symmetric else 3.0, "float32")
 
         quantized = quantize_with_zero_point(x, scale, zero, maxq)
+        self.assertAllClose(quantized, ops.round(quantized))
         dequantized = dequantize_with_zero_point(quantized, scale, zero)
 
         # Representable dequantization range:
@@ -680,7 +689,8 @@ class ZeroPointPrimitivesTest(testing.TestCase):
         """
         scale = ops.array(0.125)
         maxq = ops.array(ops.subtract(ops.power(2, bits), 1), "float32")
-        zero = ops.array(ops.divide(maxq, 2.0))
+        # A zero point is an integer code (the symmetric one here).
+        zero = ops.array(ops.divide(ops.add(maxq, 1), 2.0))
 
         # Build dequantized grid points: x = scale * (k - zero), k in [0..maxq]
         ks = ops.arange(0, ops.add(maxq, 1))
@@ -1136,3 +1146,78 @@ class TernarizeTest(testing.TestCase):
         self.assertAllClose(scale, beta, rtol=1e-5)
         expected = np.sign(exact) * (np.abs(exact) > 0.5 * beta)
         self.assertAllClose(np.asarray(codes, "float32"), expected)
+
+
+@pytest.mark.skipif(
+    config.backend() != "torch", reason="Captures a torch CUDA graph."
+)
+class CudaGraphCaptureTest(testing.TestCase):
+    """Quantized layer calls capture in a CUDA graph.
+
+    The calls pass Python numbers to ops. A capture fails when an op copies
+    one from the host to the device.
+    """
+
+    @parameterized.named_parameters(
+        ("dense_int8", "dense", "int8", None),
+        ("dense_int4_per_channel", "dense", "int4", -1),
+        ("dense_int4_grouped", "dense", "int4", 8),
+        ("dense_ternary", "dense", "ternary", None),
+        ("dense_float8_training", "dense", "float8", None),
+        ("reversible_embedding_int4", "reversible_embedding", "int4", 8),
+    )
+    def test_quantized_call_captures(self, kind, mode, block_size):
+        skip_unless_cuda(self)
+        config = None
+        if block_size is not None:
+            config = quantizers.Int4QuantizationConfig(block_size=block_size)
+        x = ops.convert_to_tensor(
+            np.random.RandomState(0).randn(4, 16), "float32"
+        )
+        if kind == "dense":
+            layer = layers.Dense(8)
+            layer.build((None, 16))
+            # The float8 forward updates the amax history in training.
+            training = mode == "float8"
+
+            def call():
+                return layer(x, training=training)
+
+        else:
+            layer = layers.ReversibleEmbedding(32, 16)
+            layer.build((None, 4))
+            ids = ops.convert_to_tensor(np.arange(8).reshape(2, 4), "int32")
+
+            def call():
+                return layer(ids), layer(x, reverse=True)
+
+        layer.quantize(mode, config=config)
+        eager, replayed = capture_cuda_graph(call)
+        for e, r in zip(tree.flatten(eager), tree.flatten(replayed)):
+            self.assertAllClose(r, e, atol=0, rtol=0)
+
+
+class ReferenceRulesTest(testing.TestCase):
+    """Rules shared with the reference GPTQ/AWQ quantizers."""
+
+    def test_symmetric_range_is_two_sided(self):
+        # Every row spans `[-max_abs, max_abs]` around the mid-code zero
+        # point, one-signed rows included.
+        x = ops.array([[0.2, 0.5, 1.0], [-1.0, -0.4, -0.1], [-0.3, 0.6, 0.0]])
+        scale, zero, maxq = compute_quantization_parameters(
+            x, bits=4, symmetric=True, per_channel=True
+        )
+        self.assertAllClose(scale, [[2.0 / 15.0], [2.0 / 15.0], [1.2 / 15.0]])
+        self.assertAllClose(zero, [[8.0], [8.0], [8.0]])
+        self.assertEqual(float(maxq), 15.0)
+
+    def test_quantize_rounds_before_adding_the_zero_point(self):
+        # `round(x / scale) + zero`, not `round(x / scale + zero)`: the two
+        # differ on a half-way tie, and the reference rounds first.
+        q = quantize_with_zero_point(
+            ops.array([[-0.5, 0.5, 1.5]]),
+            ops.array(1.0),
+            ops.array(7.0),
+            ops.array(15.0),
+        )
+        self.assertAllClose(q, [[7.0, 7.0, 9.0]])

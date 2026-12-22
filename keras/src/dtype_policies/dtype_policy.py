@@ -1,8 +1,10 @@
 from keras.src import backend
 from keras.src import ops
 from keras.src.api_export import keras_export
+from keras.src.backend import config
 from keras.src.backend.common import global_state
 from keras.src.backend.common import is_float_dtype
+from keras.src.backend.common import is_keras_tensor
 from keras.src.backend.common import standardize_dtype
 
 
@@ -287,7 +289,7 @@ class DTypePolicy:
             if self._should_cast(x, autocast, dtype):
                 x = backend.ops.cast(x, dtype=dtype)
             return x
-        elif backend.is_keras_tensor(x):
+        elif is_keras_tensor(x):
             if self._should_cast(x, autocast, dtype):
                 x = ops.cast(x, dtype=dtype)
             return x
@@ -626,10 +628,16 @@ def set_dtype_policy(policy):
     ]
 )
 def dtype_policy():
-    """Returns the current default dtype policy object."""
+    """Returns the current default dtype policy object.
+
+    Unless set with `keras.config.set_dtype_policy()`, it uses the `floatx`
+    set with `keras.config.set_floatx()` or in `keras.json`, else
+    `"float32"`, also under `keras.config.x64_mode()` `"enable_x64"`.
+    """
     policy = global_state.get_global_attribute("dtype_policy", None)
     if policy is None:
-        policy = DTypePolicy(backend.floatx())
+        # Not `floatx()`, which is float64 in `enable_x64` even when unset.
+        policy = DTypePolicy(config._FLOATX or "float32")
         set_dtype_policy(policy)
     return policy
 

@@ -6,12 +6,16 @@ from keras.src import backend
 from keras.src import dtype_policies
 from keras.src import tree
 from keras.src.api_export import keras_export
-from keras.src.backend import KerasTensor
+from keras.src.backend import config
+from keras.src.backend.common import KerasTensor
+from keras.src.backend.common import any_symbolic_tensors
+from keras.src.backend.common import dtypes
+from keras.src.backend.common import in_symbolic_scope
 from keras.src.backend.common import remat
-from keras.src.backend.common.keras_tensor import any_symbolic_tensors
-from keras.src.backend.common.symbolic_scope import in_symbolic_scope
 from keras.src.backend.config import is_nnx_enabled
 from keras.src.ops.node import Node
+from keras.src.ops.operation_utils import broadcast_shapes
+from keras.src.ops.operation_utils import reduce_shape
 from keras.src.saving.keras_saveable import KerasSaveable
 from keras.src.utils import python_utils
 from keras.src.utils import traceback_utils
@@ -167,7 +171,7 @@ class Operation(KerasSaveable):
         to manually implement `get_config()`.
         """
         instance = super(Operation, cls).__new__(cls)
-        if backend.backend() == "jax" and is_nnx_enabled():
+        if config.backend() == "jax" and is_nnx_enabled():
             from flax import nnx
 
             try:
@@ -270,9 +274,9 @@ class Operation(KerasSaveable):
             config.update(self._auto_config.config)
             init_params = inspect.signature(self.__init__).parameters
             init_has_name = "name" in init_params
-            init_has_kwargs = (
-                "kwargs" in init_params
-                and init_params["kwargs"].kind == inspect.Parameter.VAR_KEYWORD
+            init_has_kwargs = any(
+                p.kind == inspect.Parameter.VAR_KEYWORD
+                for p in init_params.values()
             )
             if not init_has_name and not init_has_kwargs:
                 # We can't pass `name` back to `__init__`, remove it.
@@ -371,12 +375,21 @@ class Operation(KerasSaveable):
     def __repr__(self):
         return f"<Operation name={self.name}>"
 
+    # TODO: expose a public accessor for the inputs and outputs of every
+    # call. `input` and `output` can only report the first one, so callers
+    # that need the others have to keep their own references.
     @property
     def input(self):
         """Retrieves the input tensor(s) of a symbolic operation.
 
         Only returns the tensor(s) corresponding to the *first time*
         the operation was called.
+
+        Note that for a layer called more than once (a shared layer),
+        this property returns the inputs of the first call only, even
+        though the layer has several inputs. There is no public accessor
+        for the inputs of the other calls. Keep a reference to the
+        inputs used in each call instead.
 
         Returns:
             Input tensor or list of input tensors.
@@ -389,6 +402,27 @@ class Operation(KerasSaveable):
 
         Only returns the tensor(s) corresponding to the *first time*
         the operation was called.
+
+        Note that for a layer called more than once (a shared layer),
+        this property returns the output of the first call only, silently
+        ignoring the later calls. There is no public accessor for the
+        outputs of the other calls.
+
+        To access the output of a specific call, keep a reference to the
+        tensor returned by that call:
+
+        ```python
+        inputs_a = keras.Input(shape=(3,))
+        inputs_b = keras.Input(shape=(3,))
+        shared = keras.layers.Dense(2)
+
+        outputs_a = shared(inputs_a)  # First call.
+        outputs_b = shared(inputs_b)  # Second call.
+
+        # `shared.output` is `outputs_a`, the first call's output, not
+        # `outputs_b`. Use the returned tensors directly instead.
+        model = keras.Model([inputs_a, inputs_b], [outputs_a, outputs_b])
+        ```
 
         Returns:
             Output tensor or list of output tensors.
@@ -447,3 +481,147 @@ class Operation(KerasSaveable):
     def _post_untrack_variable(self, variable):
         """Can be overridden for per backend post untrack actions."""
         pass
+
+
+class ElementwiseUnaryOperation(Operation):
+    """Base class for elementwise unary operations.
+
+    Subclasses must specify `call_fn` as a class attribute.
+    Optionally, subclasses may specify `output_dtype` (e.g., `"bool"` for
+    predicates) or `promote_to_float = True` (for ops promoting integer/bool
+    inputs to floating-point). If neither is specified, the output dtype
+    matches the input tensor's dtype.
+    """
+
+    call_fn = None
+    output_dtype = None
+    preserves_sparse = False
+    promote_to_float = False
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        if cls.call_fn is None:
+            raise ValueError(f"Class '{cls.__name__}' must define `call_fn`.")
+        cls.call_fn = staticmethod(cls.call_fn)
+
+    def call(self, x):
+        return self.call_fn(x)
+
+    def compute_output_spec(self, x):
+        if self.output_dtype:
+            dtype = self.output_dtype
+        elif self.promote_to_float:
+            dtype = dtypes.promote_to_float_dtype(x.dtype)
+        else:
+            dtype = dtypes.canonicalize_dtype(x.dtype)
+        sparse = self.preserves_sparse and getattr(x, "sparse", False)
+        ragged = getattr(x, "ragged", False)
+        return KerasTensor(x.shape, dtype=dtype, sparse=sparse, ragged=ragged)
+
+
+class ElementwiseBinaryOperation(Operation):
+    """Base class for elementwise binary operations, which broadcast operands.
+
+    Subclasses must specify `call_fn` as a class attribute.
+    Optionally, subclasses may specify `output_dtype` (e.g., `"bool"` for
+    comparison ops), `promote_to_float = True` (for ops promoting integer/bool
+    inputs to floating-point), or `output_sparse_fn` (a callable
+    `(x1_sparse, x2_sparse) -> bool` computing output sparsity). If neither
+    `output_dtype` nor `promote_to_float` is specified, the output dtype is
+    inferred via `dtypes.result_type(x1.dtype, x2.dtype)`.
+    """
+
+    call_fn = None
+    output_dtype = None
+    promote_to_float = False
+    output_sparse_fn = lambda x1_sparse, x2_sparse: False
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        if cls.call_fn is None:
+            raise ValueError(f"Class '{cls.__name__}' must define `call_fn`.")
+        cls.call_fn = staticmethod(cls.call_fn)
+        cls.output_sparse_fn = staticmethod(cls.output_sparse_fn)
+
+    def call(self, x1, x2):
+        return self.call_fn(x1, x2)
+
+    def compute_output_spec(self, x1, x2):
+        x1_shape = getattr(x1, "shape", [])
+        x2_shape = getattr(x2, "shape", [])
+        output_shape = broadcast_shapes(x1_shape, x2_shape)
+        if self.output_dtype:
+            dtype = self.output_dtype
+        else:
+            dtype = dtypes.result_type(
+                getattr(x1, "dtype", type(x1)),
+                getattr(x2, "dtype", type(x2)),
+            )
+            if self.promote_to_float:
+                dtype = dtypes.promote_to_float_dtype(dtype)
+        x1_sparse = getattr(x1, "sparse", False)
+        x2_sparse = getattr(x2, "sparse", False)
+        x1_ragged = getattr(x1, "ragged", False)
+        x2_ragged = getattr(x2, "ragged", False)
+        output_ragged = x1_ragged or x2_ragged
+        output_sparse = (
+            self.output_sparse_fn(x1_sparse, x2_sparse) and not output_ragged
+        )
+        return KerasTensor(
+            output_shape,
+            dtype=dtype,
+            sparse=output_sparse,
+            ragged=output_ragged,
+        )
+
+
+class ReductionOperation(Operation):
+    """Base class for axis reduction operations.
+
+    Subclasses must specify `call_fn` as a class attribute.
+    Optionally, subclasses may specify `output_dtype` (e.g., `"bool"` for
+    predicates like `all`/`any`), `output_dtype_fn` (a callable
+    `input_dtype -> output_dtype`, e.g., `dtypes.accumulator_dtype` for
+    `sum`/`prod` or `lambda _: config.intx()` for `argmax`/`argmin`),
+    `promote_to_float = True` (for ops promoting integer/bool inputs to
+    floating-point, like `mean`/`var`/`median`), or `preserves_sparse = True`.
+    If none of `output_dtype`, `output_dtype_fn`, or `promote_to_float` is
+    specified, the output dtype is `dtypes.canonicalize_dtype(x.dtype)`.
+    """
+
+    call_fn = None
+    output_dtype = None
+    output_dtype_fn = None
+    preserves_sparse = False
+    promote_to_float = False
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        if cls.call_fn is None:
+            raise ValueError(f"Class '{cls.__name__}' must define `call_fn`.")
+        cls.call_fn = staticmethod(cls.call_fn)
+        if cls.output_dtype_fn is not None:
+            cls.output_dtype_fn = staticmethod(cls.output_dtype_fn)
+
+    def __init__(self, axis=None, keepdims=False, *, name=None):
+        super().__init__(name=name)
+        self.axis = axis
+        self.keepdims = keepdims
+
+    def call(self, x):
+        return self.call_fn(x, axis=self.axis, keepdims=self.keepdims)
+
+    def compute_output_spec(self, x):
+        output_shape = reduce_shape(
+            x.shape, axis=self.axis, keepdims=self.keepdims
+        )
+        if self.output_dtype is not None:
+            dtype = self.output_dtype
+        elif self.output_dtype_fn is not None:
+            dtype = self.output_dtype_fn(dtypes.canonicalize_dtype(x.dtype))
+        elif self.promote_to_float:
+            dtype = dtypes.promote_to_float_dtype(x.dtype)
+        else:
+            dtype = dtypes.canonicalize_dtype(x.dtype)
+        sparse = self.preserves_sparse and getattr(x, "sparse", False)
+        return KerasTensor(output_shape, dtype=dtype, sparse=sparse)

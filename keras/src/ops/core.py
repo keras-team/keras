@@ -4,11 +4,13 @@ import numpy as np
 from keras.src import backend
 from keras.src import tree
 from keras.src.api_export import keras_export
-from keras.src.backend import KerasTensor
-from keras.src.backend import any_symbolic_tensors
+from keras.src.backend.common import KerasTensor
+from keras.src.backend.common import any_symbolic_tensors
 from keras.src.backend.common import standardize_dtype
 from keras.src.backend.common.backend_utils import canonicalize_axis
 from keras.src.backend.common.backend_utils import slice_along_axis
+from keras.src.backend.common.dtypes import canonicalize_dtype
+from keras.src.ops.operation import ElementwiseUnaryOperation
 from keras.src.ops.operation import Operation
 from keras.src.saving import serialization_lib
 from keras.src.utils import traceback_utils
@@ -302,7 +304,7 @@ class Scatter(Operation):
         return backend.ops.core.scatter(indices, values, self.shape)
 
     def compute_output_spec(self, indices, values):
-        return KerasTensor(self.shape, dtype=values.dtype)
+        return KerasTensor(self.shape, dtype=canonicalize_dtype(values.dtype))
 
 
 @keras_export("keras.ops.scatter")
@@ -347,7 +349,7 @@ class ScatterUpdate(Operation):
         )
 
     def compute_output_spec(self, inputs, indices, updates):
-        return KerasTensor(inputs.shape, dtype=inputs.dtype)
+        return KerasTensor(inputs.shape, dtype=canonicalize_dtype(inputs.dtype))
 
 
 @keras_export("keras.ops.scatter_update")
@@ -464,7 +466,7 @@ class Slice(Operation):
                 final_shape.append(None)
             else:
                 final_shape.append(input_dim - start_indices[i])
-        return KerasTensor(final_shape, dtype=inputs.dtype)
+        return KerasTensor(final_shape, dtype=canonicalize_dtype(inputs.dtype))
 
 
 @keras_export("keras.ops.slice")
@@ -481,17 +483,17 @@ def slice(inputs, start_indices, shape):
     inputs = np.zeros((5, 5))
     start_indices = np.array([3, 3])
     shape = np.array([2, 2])
-    inputs = keras.ops.slice(inputs, start_indices, shape)
+    outputs = keras.ops.slice(inputs, start_indices, shape)
     ```
 
     Args:
-        inputs: A tensor, the tensor to be updated.
+        inputs: A tensor, the tensor to slice.
         start_indices: A list/tuple of shape `(inputs.ndim,)`, specifying
-            the starting indices for updating.
+            the starting index of the slice on each axis.
         shape: The full shape of the returned slice.
 
     Returns:
-        A tensor, has the same shape and dtype as `inputs`.
+        A tensor of shape `shape`, with the same dtype as `inputs`.
     """
     if any_symbolic_tensors((inputs, start_indices)):
         return Slice(shape=shape).symbolic_call(inputs, start_indices)
@@ -503,7 +505,7 @@ class SliceUpdate(Operation):
         return backend.ops.core.slice_update(inputs, start_indices, updates)
 
     def compute_output_spec(self, inputs, start_indices, updates):
-        return KerasTensor(inputs.shape, dtype=inputs.dtype)
+        return KerasTensor(inputs.shape, dtype=canonicalize_dtype(inputs.dtype))
 
 
 @keras_export("keras.ops.slice_update")
@@ -610,7 +612,8 @@ class WhileLoop(Operation):
 
     def compute_output_spec(self, loop_vars):
         return tree.map_structure(
-            lambda v: KerasTensor(v.shape, dtype=v.dtype), loop_vars
+            lambda v: KerasTensor(v.shape, dtype=canonicalize_dtype(v.dtype)),
+            loop_vars,
         )
 
 
@@ -668,12 +671,12 @@ def while_loop(
     )
 
 
-class StopGradient(Operation):
-    def call(self, variable):
-        return backend.ops.core.stop_gradient(variable)
+class StopGradient(ElementwiseUnaryOperation):
+    call_fn = backend.ops.core.stop_gradient
+    preserves_sparse = True
 
-    def compute_output_spec(self, variable):
-        return KerasTensor(variable.shape, dtype=variable.dtype)
+    def call(self, variable):
+        return self.call_fn(variable)
 
 
 @keras_export("keras.ops.stop_gradient")
@@ -716,7 +719,9 @@ class ForiLoop(Operation):
         )
 
     def compute_output_spec(self, init_val):
-        return KerasTensor(init_val.shape, dtype=init_val.dtype)
+        return KerasTensor(
+            init_val.shape, dtype=canonicalize_dtype(init_val.dtype)
+        )
 
 
 @keras_export("keras.ops.fori_loop")
@@ -771,7 +776,8 @@ class Unstack(Operation):
                 "explicitly pass the `num` argument."
             )
         output = [
-            KerasTensor(shape=output_shapes, dtype=x.dtype) for _ in range(num)
+            KerasTensor(shape=output_shapes, dtype=canonicalize_dtype(x.dtype))
+            for _ in range(num)
         ]
         return output
 
@@ -860,7 +866,7 @@ class Cast(Operation):
         return backend.ops.core.cast(x, self.dtype)
 
     def compute_output_spec(self, x):
-        return backend.KerasTensor(shape=x.shape, dtype=self.dtype)
+        return KerasTensor(shape=x.shape, dtype=self.dtype)
 
 
 @keras_export("keras.ops.cast")
@@ -894,7 +900,7 @@ class SaturateCast(Operation):
         return _saturate_cast(x, self.dtype)
 
     def compute_output_spec(self, x):
-        return backend.KerasTensor(shape=x.shape, dtype=self.dtype)
+        return KerasTensor(shape=x.shape, dtype=self.dtype)
 
 
 @keras_export("keras.ops.saturate_cast")
@@ -1003,14 +1009,16 @@ class ConvertToTensor(Operation):
         )
 
     def compute_output_spec(self, x):
-        dtype = standardize_dtype(x.dtype) if self.dtype is None else self.dtype
+        dtype = (
+            canonicalize_dtype(x.dtype) if self.dtype is None else self.dtype
+        )
         sparse = (
             False if self.sparse is not None and not self.sparse else x.sparse
         )
         ragged = (
             False if self.ragged is not None and not self.ragged else x.ragged
         )
-        return backend.KerasTensor(
+        return KerasTensor(
             shape=x.shape, dtype=dtype, sparse=sparse, ragged=ragged
         )
 

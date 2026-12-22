@@ -275,8 +275,10 @@ def get_file(
             The default `"auto"` corresponds to `["tar", "zip"]`.
             None or an empty list will return no matches found.
         cache_dir: Location to store cached files, when None it
-            defaults ether `$KERAS_HOME` if the `KERAS_HOME` environment
-            variable is set or `~/.keras/`.
+            defaults either `$KERAS_HOME` if the `KERAS_HOME` environment
+            variable is set or `~/.keras/`. The directory is created if it
+            does not exist. If it cannot be written to, files are stored
+            under a `.keras` folder in the system temp directory instead.
         force_download: If `True`, the file will always be re-downloaded
             regardless of the cache state.
 
@@ -303,6 +305,14 @@ def get_file(
         file_hash = md5_hash
         hash_algorithm = "md5"
     datadir_base = os.path.expanduser(cache_dir)
+    if not is_remote_path(datadir_base):
+        try:
+            os.makedirs(datadir_base, exist_ok=True)
+        except OSError:
+            # `cache_dir` can't be created (e.g. read-only parent), so fall
+            # through to the writability check below, which falls back to a
+            # tmp location.
+            pass
     if not os.access(datadir_base, os.W_OK):
         datadir_base = os.path.join(
             "/tmp" if os.path.isdir("/tmp") else tempfile.gettempdir(), ".keras"
@@ -329,7 +339,12 @@ def get_file(
                 "Please specify the `fname` argument."
             )
     else:
-        if os.sep in fname or (os.altsep and os.altsep in fname):
+        if (
+            os.sep in fname
+            or (os.altsep and os.altsep in fname)
+            or fname in (os.curdir, os.pardir)
+            or os.path.splitdrive(fname)[0]
+        ):
             raise ValueError(
                 "Paths are no longer accepted as the `fname` argument. "
                 "To specify the file's parent directory, use "
@@ -566,7 +581,12 @@ def join(path, *paths):
     if _is_remote_path_or_raise(path):
         if gfile.available:
             return gfile.join(path, *paths)
-        return str(epath.Path(path).joinpath(*paths))
+        res = str(epath.Path(path).joinpath(*paths))
+        # Match `gfile.join`, which preserves a trailing slash.
+        last = paths[-1] if paths else path
+        if (last == "" or str(last).endswith("/")) and not res.endswith("/"):
+            return res + "/"
+        return res
     return os.path.join(path, *paths)
 
 
@@ -602,6 +622,24 @@ def listdir(path):
     return os.listdir(path)
 
 
+def _epath_walk(top, topdown=True, onerror=None):
+    # Match `gfile.walk`, which yields `root` as a `str` rather than a `Path`.
+    for root, dirs, files in epath.Path(top).walk(
+        top_down=topdown, on_error=onerror
+    ):
+        yield str(root), dirs, files
+
+
+def walk(top, topdown=True, onerror=None, followlinks=False):
+    if _is_remote_path_or_raise(top):
+        if gfile.available:
+            return gfile.walk(top, topdown=topdown, onerror=onerror)
+        return _epath_walk(top, topdown=topdown, onerror=onerror)
+    return os.walk(
+        top, topdown=topdown, onerror=onerror, followlinks=followlinks
+    )
+
+
 def copy(src, dst):
     if _is_remote_path_or_raise(src) or _is_remote_path_or_raise(dst):
         if gfile.available:
@@ -617,3 +655,12 @@ def makedirs(path):
         # Match `gfile.makedirs`, which does not fail if `path` exists.
         return epath.Path(path).mkdir(parents=True, exist_ok=True)
     return os.makedirs(path)
+
+
+def getmtime(path):
+    """Returns the last modification time of `path`, in seconds since epoch."""
+    if _is_remote_path_or_raise(path):
+        if gfile.available:
+            return gfile.stat(path).mtime_nsec / 1e9
+        return epath.Path(path).stat().mtime
+    return os.path.getmtime(path)

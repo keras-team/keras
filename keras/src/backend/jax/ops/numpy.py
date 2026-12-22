@@ -1,9 +1,12 @@
 import builtins
 import math
+import re
+import string
 
 import jax
 import jax.experimental.sparse as jax_sparse
 import jax.numpy as jnp
+import numpy as np
 from jax import export as jax_export
 
 from keras.src.backend import config
@@ -46,40 +49,54 @@ def rot90(array, k=1, axes=(0, 1)):
 
 @sparse.elementwise_binary_union(linear=True, use_sparsify=True)
 def add(x1, x2):
-    x1 = convert_to_tensor(x1)
-    x2 = convert_to_tensor(x2)
+    if not isinstance(x1, (int, float)):
+        x1 = convert_to_tensor(x1)
+    if not isinstance(x2, (int, float)):
+        x2 = convert_to_tensor(x2)
+    dtype = dtypes.result_type(
+        getattr(x1, "dtype", type(x1)),
+        getattr(x2, "dtype", type(x2)),
+    )
+    x1 = convert_to_tensor(x1, dtype)
+    x2 = convert_to_tensor(x2, dtype)
     return jnp.add(x1, x2)
 
 
 def bartlett(x):
-    x = convert_to_tensor(x)
     return cast(jnp.bartlett(x), config.floatx())
 
 
 def hamming(x):
-    x = convert_to_tensor(x)
     return cast(jnp.hamming(x), config.floatx())
 
 
 def hanning(x):
-    x = convert_to_tensor(x)
     return cast(jnp.hanning(x), config.floatx())
 
 
 def heaviside(x1, x2):
     x1 = convert_to_tensor(x1)
     x2 = convert_to_tensor(x2)
+    dtype = dtypes.promote_to_float_dtype(
+        dtypes.result_type(x1.dtype, x2.dtype)
+    )
+    x1 = cast(x1, dtype)
+    x2 = cast(x2, dtype)
     return jnp.heaviside(x1, x2)
 
 
 def hypot(x1, x2):
     x1 = convert_to_tensor(x1)
     x2 = convert_to_tensor(x2)
+    dtype = dtypes.promote_to_float_dtype(
+        dtypes.result_type(x1.dtype, x2.dtype)
+    )
+    x1 = cast(x1, dtype)
+    x2 = cast(x2, dtype)
     return jnp.hypot(x1, x2)
 
 
 def kaiser(x, beta):
-    x = convert_to_tensor(x)
     return cast(jnp.kaiser(x, beta), config.floatx())
 
 
@@ -127,8 +144,64 @@ def bincount(x, weights=None, minlength=0, sparse=False):
 
             bincounts = list(map(bincount_fn, zip(x, weights)))
 
-        return jnp.stack(bincounts)
-    return jnp.bincount(x, weights=weights, minlength=minlength)
+        counts = jnp.stack(bincounts)
+    else:
+        counts = jnp.bincount(x, weights=weights, minlength=minlength)
+    return counts if weights is not None else cast(counts, config.intx())
+
+
+def _one_row_int8_einsum_subscripts(subscripts, x1, x2):
+    """Returns the subscripts of a one-row int8 `einsum` padded to two rows.
+
+    A one-row `einsum` is a `dot_general` of `x1` with `x2`. Each label of
+    `x1` is contracted with `x2` or is a free label of size 1, and the output
+    is the free labels of `x1` and then those of `x2`. The subscripts add two
+    leading labels, of sizes 1 and 2, to `x1` and to the output. They name
+    the labels of `x2` first, in the axis order of `x2`, and then the other
+    labels of `x1`. `jnp.einsum` sorts the contracted labels, and a sorted
+    order that differs from the axis order of `x2` makes XLA write a
+    transposed int8 copy of `x2`. Returns `None` for any other `einsum`.
+    """
+    if not isinstance(subscripts, str):
+        return None
+    match = re.fullmatch(
+        r"([a-zA-Z]+),([a-zA-Z]+)->([a-zA-Z]*)", subscripts.replace(" ", "")
+    )
+    if match is None:
+        return None
+    lhs, rhs, output = match.groups()
+    names = dict(zip(dict.fromkeys(rhs + lhs), string.ascii_letters))
+    if (
+        set(lhs).isdisjoint(rhs)
+        or len(set(lhs)) < len(lhs)
+        or len(set(rhs)) < len(rhs)
+        or len(lhs) != x1.ndim
+        or len(rhs) != x2.ndim
+        or len(names) > len(string.ascii_letters) - 2
+    ):
+        return None
+    free1 = "".join(c for c in lhs if c not in rhs)
+    free2 = "".join(c for c in rhs if c not in lhs)
+    # With this output, `jnp.einsum` adds no transpose after the dot. A
+    # transpose after a two-row int8 dot can give wrong values on XLA CPU for
+    # jax 0.9.1 to 0.11.2.
+    if output != free1 + free2:
+        return None
+    sizes2 = dict(zip(rhs, x2.shape))
+    for label, size in zip(lhs, x1.shape):
+        # A symbolic size, as in `jax.export`, keeps the unpadded `einsum`.
+        if label in free1 and not (isinstance(size, int) and size == 1):
+            return None
+        # A contracted size that differs keeps the unpadded `einsum`, so its
+        # error names the subscripts of the user.
+        if label not in free1 and size != sizes2[label]:
+            return None
+    new = string.ascii_letters[len(names) : len(names) + 2]
+    table = str.maketrans(names)
+    return (
+        f"{new}{lhs.translate(table)},{rhs.translate(table)}"
+        f"->{new}{output.translate(table)}"
+    )
 
 
 def einsum(subscripts, *operands, **kwargs):
@@ -141,6 +214,22 @@ def einsum(subscripts, *operands, **kwargs):
     else:
         preferred_element_type = None
     kwargs["preferred_element_type"] = preferred_element_type
+    if (
+        preferred_element_type == "int32"
+        and len(operands) == 2
+        and kwargs.get("out_sharding") is None
+        and _uses_cpu(operands[0])
+    ):
+        x1, x2 = operands
+        padded = _one_row_int8_einsum_subscripts(subscripts, x1, x2)
+        if padded is not None:
+            # XLA CPU runs a one-row int8 dot as an int32 dot on an int32 copy
+            # of `x2`. Two rows keep the int8 dot, so pad `x1` to two rows and
+            # keep the first row of the result. The padded `x1` has rank 3 or
+            # more: with a rank-2 `x1`, a transposed `x2` also gets the int32
+            # dot.
+            x1 = jnp.pad(x1[None, None], ((0, 0), (0, 1)) + ((0, 0),) * x1.ndim)
+            return jnp.einsum(padded, x1, x2, **kwargs)[0, 0]
     return jnp.einsum(subscripts, *operands, **kwargs)
 
 
@@ -179,6 +268,23 @@ def matmul(x1, x2):
             x1, x2, preferred_element_type=preferred_element_type
         )
 
+    if (
+        preferred_element_type == "int32"
+        and x1.ndim >= 1
+        and x2.ndim == 2
+        and math.prod(x1.shape[:-1]) == 1
+        and _uses_cpu(x1)
+    ):
+        # XLA CPU runs a one-row int8 dot as an int32 dot on an int32 copy
+        # of `x2`. Two rows keep the int8 dot, so pad `x1` to two rows and
+        # keep the first row of the result. The padded `x1` is rank 3: with
+        # a rank-2 `x1`, a transposed `x2` also gets the int32 dot.
+        outputs = jnp.matmul(
+            jnp.pad(jnp.reshape(x1, (1, 1, -1)), ((0, 0), (0, 1), (0, 0))),
+            x2,
+            preferred_element_type=preferred_element_type,
+        )
+        return jnp.reshape(outputs[:, :1], x1.shape[:-1] + x2.shape[-1:])
     return jnp.matmul(x1, x2, preferred_element_type=preferred_element_type)
 
 
@@ -225,14 +331,10 @@ def multiply(x1, x2):
 
 def mean(x, axis=None, keepdims=False):
     x = convert_to_tensor(x)
-    ori_dtype = standardize_dtype(x.dtype)
+    result_dtype = dtypes.promote_to_float_dtype(x.dtype)
     # `jnp.mean` does not handle low precision (e.g., float16) overflow
-    # correctly, so we compute with float32 and cast back to the original type.
-    compute_dtype = dtypes.result_type(x.dtype, "float32")
-    if "int" in ori_dtype or ori_dtype == "bool":
-        result_dtype = compute_dtype
-    else:
-        result_dtype = ori_dtype
+    # correctly, so we compute with float32 and cast back to the result type.
+    compute_dtype = dtypes.result_type(result_dtype, "float32")
     if isinstance(x, jax_sparse.BCOO):
         if axis is None:
             axis = tuple(range(len(x.shape)))
@@ -290,6 +392,7 @@ def abs(x):
 
 def fabs(x):
     x = convert_to_tensor(x)
+    x = cast(x, dtypes.promote_to_float_dtype(x.dtype))
     return jnp.fabs(x)
 
 
@@ -339,10 +442,7 @@ def arange(start, stop=None, step=None, dtype=None):
 @sparse.densifying_unary
 def arccos(x):
     x = convert_to_tensor(x)
-    if standardize_dtype(x.dtype) == "int64":
-        dtype = config.floatx()
-    else:
-        dtype = dtypes.result_type(x.dtype, float)
+    dtype = dtypes.promote_to_float_dtype(x.dtype)
     x = cast(x, dtype)
     return jnp.arccos(x)
 
@@ -350,10 +450,7 @@ def arccos(x):
 @sparse.densifying_unary
 def arccosh(x):
     x = convert_to_tensor(x)
-    if standardize_dtype(x.dtype) == "int64":
-        dtype = config.floatx()
-    else:
-        dtype = dtypes.result_type(x.dtype, float)
+    dtype = dtypes.promote_to_float_dtype(x.dtype)
     x = cast(x, dtype)
     return jnp.arccosh(x)
 
@@ -361,10 +458,7 @@ def arccosh(x):
 @sparse.elementwise_unary(linear=False)
 def arcsin(x):
     x = convert_to_tensor(x)
-    if standardize_dtype(x.dtype) == "int64":
-        dtype = config.floatx()
-    else:
-        dtype = dtypes.result_type(x.dtype, float)
+    dtype = dtypes.promote_to_float_dtype(x.dtype)
     x = cast(x, dtype)
     return jnp.arcsin(x)
 
@@ -372,10 +466,7 @@ def arcsin(x):
 @sparse.elementwise_unary(linear=False)
 def arcsinh(x):
     x = convert_to_tensor(x)
-    if standardize_dtype(x.dtype) == "int64":
-        dtype = config.floatx()
-    else:
-        dtype = dtypes.result_type(x.dtype, float)
+    dtype = dtypes.promote_to_float_dtype(x.dtype)
     x = cast(x, dtype)
     return jnp.arcsinh(x)
 
@@ -383,10 +474,7 @@ def arcsinh(x):
 @sparse.elementwise_unary(linear=False)
 def arctan(x):
     x = convert_to_tensor(x)
-    if standardize_dtype(x.dtype) == "int64":
-        dtype = config.floatx()
-    else:
-        dtype = dtypes.result_type(x.dtype, float)
+    dtype = dtypes.promote_to_float_dtype(x.dtype)
     x = cast(x, dtype)
     return jnp.arctan(x)
 
@@ -394,7 +482,9 @@ def arctan(x):
 def arctan2(x1, x2):
     x1 = convert_to_tensor(x1)
     x2 = convert_to_tensor(x2)
-    dtype = dtypes.result_type(x1.dtype, x2.dtype, float)
+    dtype = dtypes.promote_to_float_dtype(
+        dtypes.result_type(x1.dtype, x2.dtype)
+    )
     x1 = cast(x1, dtype)
     x2 = cast(x2, dtype)
     return jnp.arctan2(x1, x2)
@@ -403,10 +493,7 @@ def arctan2(x1, x2):
 @sparse.elementwise_unary(linear=False)
 def arctanh(x):
     x = convert_to_tensor(x)
-    if standardize_dtype(x.dtype) == "int64":
-        dtype = config.floatx()
-    else:
-        dtype = dtypes.result_type(x.dtype, float)
+    dtype = dtypes.promote_to_float_dtype(x.dtype)
     x = cast(x, dtype)
     return jnp.arctanh(x)
 
@@ -415,7 +502,7 @@ def argmax(x, axis=None, keepdims=False):
     x = convert_to_tensor(x)
     dtype = standardize_dtype(x.dtype)
     if "float" not in dtype or x.ndim == 0 or not _uses_cpu(x):
-        return jnp.argmax(x, axis=axis, keepdims=keepdims)
+        return cast(jnp.argmax(x, axis=axis, keepdims=keepdims), config.intx())
 
     # Fix the flush-to-zero (FTZ) issue based on this issue:
     # https://github.com/jax-ml/jax/issues/24280
@@ -423,14 +510,14 @@ def argmax(x, axis=None, keepdims=False):
     x = cast(x, dtype)
     is_negative_zero = (x == 0.0) & jnp.signbit(x)
     x = jnp.where(is_negative_zero, -jnp.finfo(x.dtype).tiny, x)
-    return jnp.argmax(x, axis=axis, keepdims=keepdims)
+    return cast(jnp.argmax(x, axis=axis, keepdims=keepdims), config.intx())
 
 
 def argmin(x, axis=None, keepdims=False):
     x = convert_to_tensor(x)
     dtype = standardize_dtype(x.dtype)
     if "float" not in dtype or x.ndim == 0 or not _uses_cpu(x):
-        return jnp.argmin(x, axis=axis, keepdims=keepdims)
+        return cast(jnp.argmin(x, axis=axis, keepdims=keepdims), config.intx())
 
     # Fix the flush-to-zero (FTZ) issue based on this issue:
     # https://github.com/jax-ml/jax/issues/24280
@@ -438,14 +525,14 @@ def argmin(x, axis=None, keepdims=False):
     x = cast(x, dtype)
     is_negative_zero = (x == 0.0) & jnp.signbit(x)
     x = jnp.where(is_negative_zero, -jnp.finfo(x.dtype).tiny, x)
-    return jnp.argmin(x, axis=axis, keepdims=keepdims)
+    return cast(jnp.argmin(x, axis=axis, keepdims=keepdims), config.intx())
 
 
 def argsort(x, axis=-1):
     x = convert_to_tensor(x)
     if x.ndim == 0:
-        return jnp.argsort(x, axis=None)
-    return jnp.argsort(x, axis=axis)
+        return cast(jnp.argsort(x, axis=None), config.intx())
+    return cast(jnp.argsort(x, axis=axis), config.intx())
 
 
 def array(x, dtype=None):
@@ -459,11 +546,13 @@ def view(x, dtype=None):
 
 def average(x, axis=None, weights=None):
     x = convert_to_tensor(x)
-    dtypes_to_resolve = [x.dtype, float]
+    dtypes_to_resolve = [x.dtype]
     if weights is not None:
         weights = convert_to_tensor(weights)
         dtypes_to_resolve.append(weights.dtype)
-    dtype = dtypes.result_type(*dtypes_to_resolve)
+    dtype = dtypes.promote_to_float_dtype(
+        dtypes.result_type(*dtypes_to_resolve)
+    )
     x = cast(x, dtype)
     if weights is not None:
         weights = cast(weights, dtype)
@@ -504,10 +593,6 @@ def bitwise_left_shift(x, y):
     return jnp.left_shift(x, y)
 
 
-def left_shift(x, y):
-    return bitwise_left_shift(x, y)
-
-
 def bitwise_right_shift(x, y):
     x = convert_to_tensor(x)
     if not isinstance(y, int):
@@ -515,12 +600,7 @@ def bitwise_right_shift(x, y):
     return jnp.right_shift(x, y)
 
 
-def right_shift(x, y):
-    return bitwise_right_shift(x, y)
-
-
 def blackman(x):
-    x = convert_to_tensor(x)
     return cast(jnp.blackman(x), config.floatx())
 
 
@@ -531,16 +611,16 @@ def broadcast_to(x, shape):
 
 def cbrt(x):
     x = convert_to_tensor(x)
+    float_dtype = dtypes.promote_to_float_dtype(x.dtype)
+    if float_dtype != standardize_dtype(x.dtype):
+        x = cast(x, float_dtype)
     return jnp.cbrt(x)
 
 
 @sparse.elementwise_unary(linear=False)
 def ceil(x):
     x = convert_to_tensor(x)
-    if standardize_dtype(x.dtype) == "int64":
-        dtype = config.floatx()
-    else:
-        dtype = dtypes.result_type(x.dtype, float)
+    dtype = dtypes.promote_to_float_dtype(x.dtype)
     x = cast(x, dtype)
     return jnp.ceil(x)
 
@@ -590,16 +670,18 @@ def copy(x):
 def copysign(x1, x2):
     x1 = convert_to_tensor(x1)
     x2 = convert_to_tensor(x2)
+    dtype = dtypes.promote_to_float_dtype(
+        dtypes.result_type(x1.dtype, x2.dtype)
+    )
+    x1 = cast(x1, dtype)
+    x2 = cast(x2, dtype)
     return jnp.copysign(x1, x2)
 
 
 @sparse.densifying_unary
 def cos(x):
     x = convert_to_tensor(x)
-    if standardize_dtype(x.dtype) == "int64":
-        dtype = config.floatx()
-    else:
-        dtype = dtypes.result_type(x.dtype, float)
+    dtype = dtypes.promote_to_float_dtype(x.dtype)
     x = cast(x, dtype)
     return jnp.cos(x)
 
@@ -607,16 +689,13 @@ def cos(x):
 @sparse.densifying_unary
 def cosh(x):
     x = convert_to_tensor(x)
-    if standardize_dtype(x.dtype) == "int64":
-        dtype = config.floatx()
-    else:
-        dtype = dtypes.result_type(x.dtype, float)
+    dtype = dtypes.promote_to_float_dtype(x.dtype)
     x = cast(x, dtype)
     return jnp.cosh(x)
 
 
 def count_nonzero(x, axis=None):
-    return cast(jnp.count_nonzero(x, axis=axis), "int32")
+    return cast(jnp.count_nonzero(x, axis=axis), config.intx())
 
 
 def cross(x1, x2, axisa=-1, axisb=-1, axisc=-1, axis=None):
@@ -670,21 +749,27 @@ def cross(x1, x2, axisa=-1, axisb=-1, axisc=-1, axis=None):
 
 def cumprod(x, axis=None, dtype=None):
     x = convert_to_tensor(x)
+    if dtype is None and standardize_dtype(x.dtype) == "bool":
+        dtype = config.intx()
     return jnp.cumprod(x, axis=axis, dtype=dtype)
 
 
 def cumsum(x, axis=None, dtype=None):
     x = convert_to_tensor(x)
+    if dtype is None and standardize_dtype(x.dtype) == "bool":
+        dtype = config.intx()
     return jnp.cumsum(x, axis=axis, dtype=dtype)
 
 
 def deg2rad(x):
     x = convert_to_tensor(x)
+    x = cast(x, dtypes.promote_to_float_dtype(x.dtype))
     return jnp.deg2rad(x)
 
 
 def rad2deg(x):
     x = convert_to_tensor(x)
+    x = cast(x, dtypes.promote_to_float_dtype(x.dtype))
     return jnp.rad2deg(x)
 
 
@@ -748,18 +833,14 @@ def equal(x1, x2):
 @sparse.densifying_unary
 def exp(x):
     x = convert_to_tensor(x)
-    ori_dtype = standardize_dtype(x.dtype)
-    if "int" in ori_dtype or ori_dtype == "bool":
-        x = cast(x, config.floatx())
+    x = cast(x, dtypes.promote_to_float_dtype(x.dtype))
     return jnp.exp(x)
 
 
 @sparse.densifying_unary
 def exp2(x):
     x = convert_to_tensor(x)
-    ori_dtype = standardize_dtype(x.dtype)
-    if "int" in ori_dtype or ori_dtype == "bool":
-        x = cast(x, config.floatx())
+    x = cast(x, dtypes.promote_to_float_dtype(x.dtype))
     return jnp.exp2(x)
 
 
@@ -782,9 +863,7 @@ def expand_dims(x, axis):
 @sparse.elementwise_unary(linear=False)
 def expm1(x):
     x = convert_to_tensor(x)
-    ori_dtype = standardize_dtype(x.dtype)
-    if "int" in ori_dtype or ori_dtype == "bool":
-        x = cast(x, config.floatx())
+    x = cast(x, dtypes.promote_to_float_dtype(x.dtype))
     return jnp.expm1(x)
 
 
@@ -805,10 +884,7 @@ def flipud(x):
 @sparse.elementwise_unary(linear=False)
 def floor(x):
     x = convert_to_tensor(x)
-    if standardize_dtype(x.dtype) == "int64":
-        dtype = config.floatx()
-    else:
-        dtype = dtypes.result_type(x.dtype, float)
+    dtype = dtypes.promote_to_float_dtype(x.dtype)
     x = cast(x, dtype)
     return jnp.floor(x)
 
@@ -868,12 +944,7 @@ def imag(x):
 
 def i0(x):
     x = convert_to_tensor(x)
-    dtype = standardize_dtype(x.dtype)
-    if dtype in ["int64", "float64"]:
-        dtype = "float64"
-    elif dtype not in ["bfloat16", "float16"]:
-        dtype = config.floatx()
-    x = cast(x, dtype)
+    x = cast(x, dtypes.promote_to_float_dtype(x.dtype))
     return jnp.i0(x)
 
 
@@ -929,8 +1000,16 @@ def isreal(x):
 
 
 def kron(x1, x2):
-    x1 = convert_to_tensor(x1)
-    x2 = convert_to_tensor(x2)
+    if not isinstance(x1, (int, float)):
+        x1 = convert_to_tensor(x1)
+    if not isinstance(x2, (int, float)):
+        x2 = convert_to_tensor(x2)
+    dtype = dtypes.result_type(
+        getattr(x1, "dtype", type(x1)),
+        getattr(x2, "dtype", type(x2)),
+    )
+    x1 = convert_to_tensor(x1, dtype)
+    x2 = convert_to_tensor(x2, dtype)
     return jnp.kron(x1, x2)
 
 
@@ -950,7 +1029,7 @@ def ldexp(x1, x2):
             f"Received: x2 dtype={x2.dtype}"
         )
 
-    return jnp.ldexp(x1, x2)
+    return jnp.ldexp(cast(x1, dtypes.promote_to_float_dtype(x1.dtype)), x2)
 
 
 def less(x1, x2):
@@ -982,39 +1061,37 @@ def linspace(
 @sparse.densifying_unary
 def log(x):
     x = convert_to_tensor(x)
-    if standardize_dtype(x.dtype) == "int64":
-        x = cast(x, config.floatx())
+    x = cast(x, dtypes.promote_to_float_dtype(x.dtype))
     return jnp.log(x)
 
 
 @sparse.densifying_unary
 def log10(x):
     x = convert_to_tensor(x)
-    if standardize_dtype(x.dtype) == "int64":
-        x = cast(x, config.floatx())
+    x = cast(x, dtypes.promote_to_float_dtype(x.dtype))
     return jnp.log10(x)
 
 
 @sparse.elementwise_unary(linear=False)
 def log1p(x):
     x = convert_to_tensor(x)
-    if standardize_dtype(x.dtype) == "int64":
-        x = cast(x, config.floatx())
+    x = cast(x, dtypes.promote_to_float_dtype(x.dtype))
     return jnp.log1p(x)
 
 
 @sparse.densifying_unary
 def log2(x):
     x = convert_to_tensor(x)
-    if standardize_dtype(x.dtype) == "int64":
-        x = cast(x, config.floatx())
+    x = cast(x, dtypes.promote_to_float_dtype(x.dtype))
     return jnp.log2(x)
 
 
 def logaddexp(x1, x2):
     x1 = convert_to_tensor(x1)
     x2 = convert_to_tensor(x2)
-    dtype = dtypes.result_type(x1.dtype, x2.dtype, float)
+    dtype = dtypes.promote_to_float_dtype(
+        dtypes.result_type(x1.dtype, x2.dtype)
+    )
     x1 = cast(x1, dtype)
     x2 = cast(x2, dtype)
     return jnp.logaddexp(x1, x2)
@@ -1023,7 +1100,9 @@ def logaddexp(x1, x2):
 def logaddexp2(x1, x2):
     x1 = convert_to_tensor(x1)
     x2 = convert_to_tensor(x2)
-    dtype = dtypes.result_type(x1.dtype, x2.dtype, float)
+    dtype = dtypes.promote_to_float_dtype(
+        dtypes.result_type(x1.dtype, x2.dtype)
+    )
     x1 = cast(x1, dtype)
     x2 = cast(x2, dtype)
     return jnp.logaddexp2(x1, x2)
@@ -1076,8 +1155,7 @@ def median(x, axis=None, keepdims=False):
     if isinstance(axis, list):
         axis = tuple(axis)
     x = convert_to_tensor(x)
-    if standardize_dtype(x.dtype) == "int64":
-        x = cast(x, config.floatx())
+    x = cast(x, dtypes.promote_to_float_dtype(x.dtype))
 
     result = jnp.median(x, axis=axis, keepdims=keepdims)
 
@@ -1128,21 +1206,25 @@ def moveaxis(x, source, destination):
 
 def nanargmax(x, axis=None, keepdims=False):
     x = convert_to_tensor(x)
-    return jnp.nanargmax(x, axis=axis, keepdims=keepdims)
+    return cast(jnp.nanargmax(x, axis=axis, keepdims=keepdims), config.intx())
 
 
 def nanargmin(x, axis=None, keepdims=False):
     x = convert_to_tensor(x)
-    return jnp.nanargmin(x, axis=axis, keepdims=keepdims)
+    return cast(jnp.nanargmin(x, axis=axis, keepdims=keepdims), config.intx())
 
 
 def nancumsum(x, axis=None, dtype=None):
     x = convert_to_tensor(x)
+    if dtype is None and standardize_dtype(x.dtype) == "bool":
+        dtype = config.intx()
     return jnp.nancumsum(x, axis=axis, dtype=dtype)
 
 
 def nancumprod(x, axis=None, dtype=None):
     x = convert_to_tensor(x)
+    if dtype is None and standardize_dtype(x.dtype) == "bool":
+        dtype = config.intx()
     return jnp.nancumprod(x, axis=axis, dtype=dtype)
 
 
@@ -1153,11 +1235,13 @@ def nanmax(x, axis=None, keepdims=False):
 
 def nanmean(x, axis=None, keepdims=False):
     x = convert_to_tensor(x)
+    x = cast(x, dtypes.promote_to_float_dtype(x.dtype))
     return jnp.nanmean(x, axis=axis, keepdims=keepdims)
 
 
 def nanmedian(x, axis=None, keepdims=False):
     x = convert_to_tensor(x)
+    x = cast(x, dtypes.promote_to_float_dtype(x.dtype))
     return jnp.nanmedian(x, axis=axis, keepdims=keepdims)
 
 
@@ -1168,33 +1252,39 @@ def nanmin(x, axis=None, keepdims=False):
 
 def nanpercentile(x, q, axis=None, method="linear", keepdims=False):
     x = convert_to_tensor(x)
+    x = cast(x, dtypes.promote_to_float_dtype(x.dtype))
     q = convert_to_tensor(q)
     return jnp.nanpercentile(x, q, axis=axis, method=method, keepdims=keepdims)
 
 
 def nanprod(x, axis=None, keepdims=False):
     x = convert_to_tensor(x)
-    return jnp.nanprod(x, axis=axis, keepdims=keepdims)
+    dtype = dtypes.accumulator_dtype(x.dtype)
+    return jnp.nanprod(x, axis=axis, keepdims=keepdims, dtype=dtype)
 
 
 def nanquantile(x, q, axis=None, method="linear", keepdims=False):
     x = convert_to_tensor(x)
+    x = cast(x, dtypes.promote_to_float_dtype(x.dtype))
     q = convert_to_tensor(q)
     return jnp.nanquantile(x, q, axis=axis, method=method, keepdims=keepdims)
 
 
 def nanstd(x, axis=None, keepdims=False):
     x = convert_to_tensor(x)
+    x = cast(x, dtypes.promote_to_float_dtype(x.dtype))
     return jnp.nanstd(x, axis=axis, keepdims=keepdims)
 
 
 def nansum(x, axis=None, keepdims=False):
     x = convert_to_tensor(x)
-    return jnp.nansum(x, axis=axis, keepdims=keepdims)
+    dtype = dtypes.accumulator_dtype(x.dtype)
+    return jnp.nansum(x, axis=axis, keepdims=keepdims, dtype=dtype)
 
 
 def nanvar(x, axis=None, keepdims=False):
     x = convert_to_tensor(x)
+    x = cast(x, dtypes.promote_to_float_dtype(x.dtype))
     return jnp.nanvar(x, axis=axis, keepdims=keepdims)
 
 
@@ -1208,7 +1298,7 @@ def ndim(x):
 
 
 def nonzero(x):
-    return jnp.nonzero(x)
+    return tuple(cast(indices, config.intx()) for indices in jnp.nonzero(x))
 
 
 def not_equal(x1, x2):
@@ -1245,12 +1335,14 @@ def pad(x, pad_width, mode="constant", constant_values=None):
 
 def percentile(x, q, axis=None, method="linear", keepdims=False):
     x = convert_to_tensor(x)
+    x = cast(x, dtypes.promote_to_float_dtype(x.dtype))
     q = convert_to_tensor(q)
     return jnp.percentile(x, q, axis=axis, method=method, keepdims=keepdims)
 
 
 def prod(x, axis=None, keepdims=False, dtype=None):
     x = convert_to_tensor(x)
+    dtype = dtype or dtypes.accumulator_dtype(x.dtype)
     return jnp.prod(x, axis=axis, keepdims=keepdims, dtype=dtype)
 
 
@@ -1262,8 +1354,7 @@ def ptp(x, axis=None, keepdims=False):
 def quantile(x, q, axis=None, method="linear", keepdims=False):
     x = convert_to_tensor(x)
     q = convert_to_tensor(q)
-    if standardize_dtype(x.dtype) == "int64":
-        x = cast(x, config.floatx())
+    x = cast(x, dtypes.promote_to_float_dtype(x.dtype))
 
     result = jnp.quantile(x, q, axis=axis, method=method, keepdims=keepdims)
 
@@ -1294,11 +1385,16 @@ def real(x):
 @sparse.densifying_unary
 def reciprocal(x):
     x = convert_to_tensor(x)
+    x = cast(x, dtypes.promote_to_float_dtype(x.dtype))
     return jnp.reciprocal(x)
 
 
 def repeat(x, repeats, axis=None):
     x = convert_to_tensor(x)
+    if isinstance(repeats, (list, tuple)):
+        # jnp.repeat rejects Python sequences. A NumPy array keeps the counts
+        # concrete, so the output shape is still static under jit.
+        repeats = np.asarray(repeats)
     return jnp.repeat(x, repeats, axis=axis)
 
 
@@ -1347,20 +1443,14 @@ def signbit(x):
 @sparse.elementwise_unary(linear=False)
 def sin(x):
     x = convert_to_tensor(x)
-    if standardize_dtype(x.dtype) == "int64":
-        dtype = config.floatx()
-    else:
-        dtype = dtypes.result_type(x.dtype, float)
+    dtype = dtypes.promote_to_float_dtype(x.dtype)
     x = cast(x, dtype)
     return jnp.sin(x)
 
 
 def sinc(x):
     x = convert_to_tensor(x)
-    if standardize_dtype(x.dtype) == "int64":
-        dtype = config.floatx()
-    else:
-        dtype = dtypes.result_type(x.dtype, float)
+    dtype = dtypes.promote_to_float_dtype(x.dtype)
     x = cast(x, dtype)
     return jnp.sinc(x)
 
@@ -1368,10 +1458,7 @@ def sinc(x):
 @sparse.elementwise_unary(linear=False)
 def sinh(x):
     x = convert_to_tensor(x)
-    if standardize_dtype(x.dtype) == "int64":
-        dtype = config.floatx()
-    else:
-        dtype = dtypes.result_type(x.dtype, float)
+    dtype = dtypes.promote_to_float_dtype(x.dtype)
     x = cast(x, dtype)
     return jnp.sinh(x)
 
@@ -1387,6 +1474,23 @@ def sort(x, axis=-1):
 
 def split(x, indices_or_sections, axis=0):
     x = convert_to_tensor(x)
+    if (
+        isinstance(indices_or_sections, (list, tuple))
+        or getattr(indices_or_sections, "ndim", 0) > 0
+    ):
+        # Like NumPy, wrap negative indices and clip them to the axis length.
+        # Older JAX versions turn out-of-range indices into negative sizes.
+        size = x.shape[axis]
+
+        def resolve(i):
+            if not isinstance(size, int) or not isinstance(
+                i, (int, np.integer)
+            ):
+                return i
+            i = int(i)
+            return builtins.min(builtins.max(i + size if i < 0 else i, 0), size)
+
+        indices_or_sections = [resolve(i) for i in indices_or_sections]
     return jnp.split(x, indices_or_sections, axis=axis)
 
 
@@ -1402,8 +1506,7 @@ def stack(x, axis=0):
 
 def std(x, axis=None, keepdims=False):
     x = convert_to_tensor(x)
-    if standardize_dtype(x.dtype) == "int64":
-        x = cast(x, config.floatx())
+    x = cast(x, dtypes.promote_to_float_dtype(x.dtype))
     return jnp.std(x, axis=axis, keepdims=keepdims)
 
 
@@ -1427,10 +1530,7 @@ def take_along_axis(x, indices, axis=None):
 @sparse.elementwise_unary(linear=False)
 def tan(x):
     x = convert_to_tensor(x)
-    if standardize_dtype(x.dtype) == "int64":
-        dtype = config.floatx()
-    else:
-        dtype = dtypes.result_type(x.dtype, float)
+    dtype = dtypes.promote_to_float_dtype(x.dtype)
     x = cast(x, dtype)
     return jnp.tan(x)
 
@@ -1438,10 +1538,7 @@ def tan(x):
 @sparse.elementwise_unary(linear=False)
 def tanh(x):
     x = convert_to_tensor(x)
-    if standardize_dtype(x.dtype) == "int64":
-        dtype = config.floatx()
-    else:
-        dtype = dtypes.result_type(x.dtype, float)
+    dtype = dtypes.promote_to_float_dtype(x.dtype)
     x = cast(x, dtype)
     return jnp.tanh(x)
 
@@ -1475,7 +1572,8 @@ def tile(x, repeats):
 
 def trace(x, offset=0, axis1=0, axis2=1):
     x = convert_to_tensor(x)
-    return jnp.trace(x, offset=offset, axis1=axis1, axis2=axis2)
+    dtype = dtypes.accumulator_dtype(x.dtype)
+    return jnp.trace(x, offset=offset, axis1=axis1, axis2=axis2, dtype=dtype)
 
 
 def tri(N, M=None, k=0, dtype=None):
@@ -1534,14 +1632,29 @@ def where(condition, x1=None, x2=None):
 
 @sparse.elementwise_division
 def divide(x1, x2):
-    x1 = convert_to_tensor(x1)
-    x2 = convert_to_tensor(x2)
+    if not isinstance(x1, (int, float)):
+        x1 = convert_to_tensor(x1)
+    if not isinstance(x2, (int, float)):
+        x2 = convert_to_tensor(x2)
+    dtype = dtypes.promote_to_float_dtype(
+        dtypes.result_type(
+            getattr(x1, "dtype", type(x1)),
+            getattr(x2, "dtype", type(x2)),
+        )
+    )
+    x1 = convert_to_tensor(x1, dtype)
+    x2 = convert_to_tensor(x2, dtype)
     return jnp.divide(x1, x2)
 
 
 def divide_no_nan(x1, x2):
     x1 = convert_to_tensor(x1)
     x2 = convert_to_tensor(x2)
+    dtype = dtypes.promote_to_float_dtype(
+        dtypes.result_type(x1.dtype, x2.dtype)
+    )
+    x1 = cast(x1, dtype)
+    x2 = cast(x2, dtype)
     safe_x2 = jnp.where(x2 == 0, 1, x2)
     return jnp.where(x2 == 0, 0, jnp.divide(x1, safe_x2))
 
@@ -1551,14 +1664,27 @@ def true_divide(x1, x2):
 
 
 def power(x1, x2):
-    x1 = convert_to_tensor(x1)
-    x2 = convert_to_tensor(x2)
+    if not isinstance(x1, (int, float)):
+        x1 = convert_to_tensor(x1)
+    if not isinstance(x2, (int, float)):
+        x2 = convert_to_tensor(x2)
+    dtype = dtypes.result_type(
+        getattr(x1, "dtype", type(x1)),
+        getattr(x2, "dtype", type(x2)),
+    )
+    x1 = convert_to_tensor(x1, dtype)
+    x2 = convert_to_tensor(x2, dtype)
     return jnp.power(x1, x2)
 
 
 def float_power(x1, x2):
     x1 = convert_to_tensor(x1)
     x2 = convert_to_tensor(x2)
+    dtype = dtypes.promote_to_float_dtype(
+        dtypes.result_type(x1.dtype, x2.dtype)
+    )
+    x1 = cast(x1, dtype)
+    x2 = cast(x2, dtype)
     return jnp.float_power(x1, x2)
 
 
@@ -1571,6 +1697,11 @@ def negative(x):
 def nextafter(x1, x2):
     x1 = convert_to_tensor(x1)
     x2 = convert_to_tensor(x2)
+    dtype = dtypes.promote_to_float_dtype(
+        dtypes.result_type(x1.dtype, x2.dtype)
+    )
+    x1 = cast(x1, dtype)
+    x2 = cast(x2, dtype)
     return jnp.nextafter(x1, x2)
 
 
@@ -1583,8 +1714,7 @@ def square(x):
 @sparse.elementwise_unary(linear=False)
 def sqrt(x):
     x = convert_to_tensor(x)
-    if standardize_dtype(x.dtype) == "int64":
-        x = cast(x, config.floatx())
+    x = cast(x, dtypes.promote_to_float_dtype(x.dtype))
     return jnp.sqrt(x)
 
 
@@ -1615,6 +1745,7 @@ def transpose(x, axes=None):
 
 def trapezoid(y, x=None, dx=1.0, axis=-1):
     y = convert_to_tensor(y)
+    y = cast(y, dtypes.promote_to_float_dtype(y.dtype))
     if x is not None:
         x = convert_to_tensor(x)
     dx = convert_to_tensor(dx)
@@ -1630,8 +1761,8 @@ def var(x, axis=None, keepdims=False):
     x = convert_to_tensor(x)
     # `jnp.var` does not handle low precision (e.g., float16) overflow
     # correctly, so we compute with float32 and cast back to the original type.
-    compute_dtype = dtypes.result_type(x.dtype, "float32")
-    result_dtype = dtypes.result_type(x.dtype, float)
+    result_dtype = dtypes.promote_to_float_dtype(x.dtype)
+    compute_dtype = dtypes.result_type(result_dtype, "float32")
     return cast(
         jnp.var(x, axis=axis, keepdims=keepdims, dtype=compute_dtype),
         result_dtype,
@@ -1660,7 +1791,8 @@ def sum(x, axis=None, keepdims=False):
                 broadcast_dimensions=broadcast_dimensions,
             )
         return output
-    return jnp.sum(x, axis=axis, keepdims=keepdims)
+    dtype = dtypes.accumulator_dtype(x.dtype)
+    return jnp.sum(x, axis=axis, keepdims=keepdims, dtype=dtype)
 
 
 def eye(N, M=None, k=0, dtype=None):
@@ -1682,12 +1814,18 @@ def logical_xor(x1, x2):
 
 def corrcoef(x):
     x = convert_to_tensor(x)
+    x = cast(x, dtypes.promote_to_float_dtype(x.dtype))
     return jnp.corrcoef(x)
 
 
 def correlate(x1, x2, mode="valid"):
     x1 = convert_to_tensor(x1)
     x2 = convert_to_tensor(x2)
+    dtype = dtypes.promote_to_float_dtype(
+        dtypes.result_type(x1.dtype, x2.dtype)
+    )
+    x1 = cast(x1, dtype)
+    x2 = cast(x2, dtype)
     return jnp.correlate(x1, x2, mode)
 
 
@@ -1722,7 +1860,7 @@ def unique(
     size=None,
     fill_value=None,
 ):
-    return jnp.unique(
+    output = jnp.unique(
         x,
         return_index=return_index,
         return_inverse=return_inverse,
@@ -1733,6 +1871,9 @@ def unique(
         sorted=sorted,
         fill_value=fill_value,
     )
+    if return_index or return_inverse or return_counts:
+        output = (output[0], *(cast(i, config.intx()) for i in output[1:]))
+    return output
 
 
 def dsplit(x, indices_or_sections):
@@ -1747,4 +1888,5 @@ def column_stack(xs):
 
 def cov(x):
     x = convert_to_tensor(x)
+    x = cast(x, dtypes.promote_to_float_dtype(x.dtype))
     return jnp.cov(x)

@@ -1,4 +1,3 @@
-import functools
 import os
 from collections.abc import Callable
 
@@ -7,27 +6,23 @@ import pytest
 from absl.testing import parameterized
 
 import keras
-from keras.src import backend
 from keras.src import layers
 from keras.src import models
 from keras.src import ops
-from keras.src import random
 from keras.src import saving
 from keras.src import testing
+from keras.src.backend import config
 from keras.src.backend.common import standardize_dtype
-from keras.src.quantizers.calibration_run import find_layers_in_block
-from keras.src.quantizers.gptq import GPTQCalibrator
-from keras.src.quantizers.gptq import _stable_permutation
+from keras.src.quantizers import strategy_registry
+from keras.src.quantizers.calibration_run import CalibrationRun
 from keras.src.quantizers.gptq import gptq_quantize_matrix
 from keras.src.quantizers.gptq_config import GPTQConfig
 from keras.src.quantizers.quantization_config import QuantizationConfig
+from keras.src.quantizers.quantization_test_utils import assert_calibrated
 from keras.src.quantizers.quantization_test_utils import calibrate_layer
 from keras.src.quantizers.quantization_test_utils import calibration_config
 from keras.src.quantizers.quantization_test_utils import tiny_calibration_model
 from keras.src.quantizers.quantization_test_utils import token_dataset
-from keras.src.quantizers.quantizers import compute_quantization_parameters
-from keras.src.quantizers.quantizers import dequantize_with_sz_map
-from keras.src.quantizers.quantizers import dequantize_with_zero_point
 from keras.src.quantizers.quantizers import quantize_with_zero_point
 from keras.src.testing.test_utils import named_product
 
@@ -88,18 +83,6 @@ def _hessian_calibrator(layer):
     return calibrate_layer(layer, calibration_config("gptq"), solve=False)
 
 
-def _scale_zero_fn(config, compute_dtype="float32"):
-    """The scale and zero rule `GPTQ` binds for a layer of `compute_dtype`."""
-    return functools.partial(
-        compute_quantization_parameters,
-        bits=config.weight_bits,
-        symmetric=config.symmetric,
-        per_channel=config.per_channel,
-        group_size=config.group_size,
-        compute_dtype=compute_dtype,
-    )
-
-
 @pytest.mark.requires_trainable_backend
 class GPTQTest(testing.TestCase):
     def test_initialization_with_dense_layer(self):
@@ -107,14 +90,14 @@ class GPTQTest(testing.TestCase):
 
         calibrator = _hessian_calibrator(mock_layer)
         self.assertEqual(calibrator.rows, 64)
-        self.assertEqual(calibrator.columns, 128)
+        self.assertEqual(calibrator.view.columns, 128)
         self.assertEqual(calibrator.hessian.shape, (64, 64))
 
     def test_initialization_with_einsumdense_3d(self):
         mock_layer = _get_test_layer("EinsumDense", kernel_shape=(64, 4, 32))
         calibrator = _hessian_calibrator(mock_layer)
         self.assertEqual(calibrator.rows, 64)
-        self.assertEqual(calibrator.columns, 4 * 32)
+        self.assertEqual(calibrator.view.columns, 4 * 32)
         self.assertEqual(calibrator.hessian.shape, (64, 64))
 
     def test_update_hessian(self):
@@ -153,6 +136,49 @@ class GPTQTest(testing.TestCase):
         calibrate_layer(dense, config, calibration_data)
 
         self.assertEqual(standardize_dtype(dense.kernel.dtype), "uint8")
+
+    def test_layer_without_observations_is_rounded_to_nearest(self):
+        # A layer the calibration data never reached has an all-zero
+        # Hessian. Its inputs are not dead: the kernel keeps its values.
+        dense = _get_test_layer("Dense", kernel_shape=(16, 32))
+        kernel = ops.convert_to_numpy(dense.kernel)
+        config = GPTQConfig(dataset=None, tokenizer=None, group_size=4)
+        calibrate_layer(dense, config)
+
+        strategy = strategy_registry.get_strategy("gptq")
+        quantized_weight = strategy.quantized_weight(dense)
+        dequantized = quantized_weight.dequantize("float32")
+        step = ops.convert_to_numpy(ops.max(quantized_weight.scale))
+        self.assertAllClose(dequantized, kernel, atol=step / 2 + 1e-6)
+
+    def test_problem_without_live_inputs_is_rounded_to_nearest(self):
+        # An expert that receives only zero rows has an all-zero Hessian
+        # although the layer observed samples, as does a layer whose
+        # inputs are all zero. Their inputs are not dead either: the
+        # kernel keeps its values.
+        rng = np.random.default_rng(seed=0)
+        experts = layers.EinsumDense("bec,ecd->bed", output_shape=(2, 8))
+        experts.build((None, 2, 16))
+        routed = rng.standard_normal((64, 2, 16)).astype("float32")
+        # No row reaches the second expert.
+        routed[:, 1] = 0.0
+        dense = _get_test_layer("Dense", kernel_shape=(16, 8))
+        config = GPTQConfig(dataset=None, tokenizer=None, group_size=4)
+        strategy = strategy_registry.get_strategy("gptq")
+        for layer, inputs, part in (
+            (experts, routed, 1),
+            (dense, np.zeros((64, 16), "float32"), ...),
+        ):
+            kernel = ops.convert_to_numpy(layer.kernel)
+            calibrate_layer(layer, config, inputs)
+            quantized_weight = strategy.quantized_weight(layer)
+            dequantized = ops.convert_to_numpy(
+                quantized_weight.dequantize("float32")
+            )
+            step = ops.convert_to_numpy(ops.max(quantized_weight.scale))
+            self.assertAllClose(
+                dequantized[part], kernel[part], atol=step / 2 + 1e-6
+            )
 
     def _calibrate_gptq_dense(self, kernel_shape, weight_bits, group_size):
         rng = np.random.default_rng(seed=7)
@@ -243,7 +269,6 @@ class GPTQTest(testing.TestCase):
         config = GPTQConfig(
             dataset=None, tokenizer=None, weight_bits=8, group_size=-1
         )
-        layer.quantize("gptq", config=config)
         calibrator = calibrate_layer(layer, config, solve=False)
         calibrator.hessian = ops.eye(32, dtype="float32")
         calibrator.quantize()
@@ -256,19 +281,7 @@ class GPTQTest(testing.TestCase):
         )
         self.assertAllEqual(layer.quantized_kernel, ops.cast(expected, "uint8"))
 
-    def test_unsupported_layer_error(self):
-        unsupported_layer = _get_test_layer("Unsupported", kernel_shape=None)
-        with self.assertRaisesRegex(TypeError, "Unsupported layer type"):
-            _hessian_calibrator(unsupported_layer)
-
     def test_initialization_errors(self):
-        # A 4-D einsum kernel has no 2-D calibration view.
-        four_d = layers.EinsumDense(
-            "abc,cdef->abdef", output_shape=(3, 2, 3, 2)
-        )
-        four_d.build((None, 3, 4))
-        with self.assertRaisesRegex(ValueError, "only supports 2D or 3D"):
-            _hessian_calibrator(four_d)
         # An unbuilt layer is refused by the check `Layer.quantize` runs.
         with self.assertRaisesRegex(ValueError, "did not set kernel_shape"):
             _hessian_calibrator(layers.Dense(4))
@@ -416,128 +429,116 @@ class GPTQTest(testing.TestCase):
 
         self.assertAllClose(g1.hessian, g2.hessian, rtol=1e-6, atol=1e-6)
 
-    def test_identity_hessian_matches_direct_quantization(self):
-        """Tests that the matrix quantization without error correction
-        matches the direct implementation."""
-        in_features, out_features = 16, 8
-        weights = ops.reshape(
-            ops.linspace(
-                -0.9, 1.1, in_features * out_features, dtype="float32"
-            ),
-            (in_features, out_features),
-        )
-        weights_transpose = ops.transpose(weights)
-
-        # hessian = identity => inverse Hessian is identity; no cross-feature
-        # correction (since all off-diagonal elements are zero), which means
-        # there is no interaction between different features.
-        hessian = ops.eye(in_features, dtype="float32")
-
-        quantized_weights, scale_map, zero_map, g_idx = gptq_quantize_matrix(
-            weights_transpose,
-            hessian,
-            blocksize=128,
-            group_size=1,  # per-column quantization
-            activation_order=False,
-            compute_scale_zero=_compute_scale_zero,
-        )
-
-        dequantized_weights = dequantize_with_sz_map(
-            quantized_weights, scale_map, zero_map, g_idx
-        )
-
-        # Compare function output with columnwise direct application
-        # of quantization.
-        out = ops.zeros_like(weights_transpose)
-        for j in range(ops.shape(weights_transpose)[1]):
-            column = weights_transpose[:, j : j + 1]
-            scale, zero, maxq = _compute_scale_zero(column)
-            quantized_col = quantize_with_zero_point(column, scale, zero, maxq)
-            dequantized = dequantize_with_zero_point(quantized_col, scale, zero)
-            out = ops.slice_update(
-                out, (0, j), ops.expand_dims(dequantized[:, 0], 1)
-            )
-
-        self.assertAllClose(dequantized_weights, out, atol=1e-6)
-
-    def test_activation_order_produces_equivalent_weights(self):
-        """
-        Tests that quantizing with `activation_order=True` yields the same
-        final weights as `activation_order=False`, because the internal
-        permutation should be undone.
-        """
-        # Set up shared inputs and a non-trivial permutation.
-        in_features, out_features = 8, 6
-        initial_weights = ops.array(
-            np.random.randn(in_features, out_features), "float32"
-        )
-
-        # Generate a Hessian that creates a non-trivial permutation.
-        hessian_diag = random.shuffle(
-            ops.linspace(10.0, 1.0, in_features, dtype="float32")
-        )
-        hessian_matrix = ops.diag(hessian_diag)
-
-        # Sanity check: ensure the permutation is not the identity.
-        perm = _stable_permutation(hessian_diag)
-        self.assertFalse(ops.all(ops.equal(perm, ops.arange(in_features))))
-
-        def create_and_quantize(use_activation_order):
-            layer = layers.Dense(out_features, use_bias=False)
-            layer.build((None, in_features))
-            layer.set_weights([ops.copy(initial_weights)])
-
-            config = GPTQConfig(
-                dataset=None,
-                tokenizer=None,
-                group_size=-1,
-                activation_order=use_activation_order,
-            )
-            layer.quantize("gptq", config=config)
-
-            calibrator = calibrate_layer(layer, config, solve=False)
-            calibrator.hessian = hessian_matrix
-            calibrator.quantize()
-            return layer
-
-        # Quantize two layers, one with and one without activation ordering.
-        ordered_layer = create_and_quantize(use_activation_order=True)
-        unordered_layer = create_and_quantize(use_activation_order=False)
-
-        self.assertAllClose(
-            ordered_layer.get_weights()[0],
-            unordered_layer.get_weights()[0],
-            msg="Weights should be identical as the permutation is undone.",
-        )
-
     def test_non_positive_definite_hessian_raises(self):
         """A non-positive-definite Hessian is rejected with a clear error.
 
-        `gptq_quantize_matrix` takes an already dampened Hessian, and
-        `GPTQ.quantize` guarantees positive definiteness by adding
-        `hessian_damping * mean(diag(H))` to the diagonal before calling.
-        A zero or negative diagonal entry breaks that contract, and the
+        `gptq_quantize_matrix` revives a zero diagonal entry (an input
+        that never fired) and adds `hessian_damping * mean(diag(H))` to
+        the diagonal, which keeps the Hessian of real inputs positive
+        definite. A negative diagonal entry breaks that contract, and the
         Cholesky factorization must surface it as a `ValueError` on every
         backend rather than silently propagating NaNs.
         """
         out_features, in_features = 4, 4
         weights = ops.ones((out_features, in_features), dtype="float32")
-        config = GPTQConfig(
-            dataset=None, tokenizer=None, weight_bits=4, group_size=-1
-        )
-        compute_scale_zero = _scale_zero_fn(config)
+        hessian = np.eye(in_features, dtype=np.float32)
+        hessian[2, 2] = -1.0
+        with self.assertRaisesRegex(ValueError, "Cholesky"):
+            gptq_quantize_matrix(
+                weights,
+                ops.convert_to_tensor(hessian),
+                bits=4,
+                blocksize=2,
+                group_size=-1,
+                hessian_damping=0.0,
+            )
 
-        for bad_diagonal in (0.0, -1.0):
-            hessian = np.eye(in_features, dtype=np.float32)
-            hessian[2, 2] = bad_diagonal
-            with self.assertRaisesRegex(ValueError, "Cholesky"):
-                gptq_quantize_matrix(
-                    weights,
-                    ops.convert_to_tensor(hessian),
-                    blocksize=2,
-                    group_size=-1,
-                    compute_scale_zero=compute_scale_zero,
-                )
+    def test_zero_diagonal_is_a_dead_input(self):
+        # An input with a zero Hessian diagonal never fired. The solve
+        # revives it, and its weights land on its group's zero point.
+        weights = ops.ones((4, 4), dtype="float32")
+        hessian = np.eye(4, dtype=np.float32)
+        hessian[2, 2] = 0.0
+        codes, _, zero, g_idx = gptq_quantize_matrix(
+            weights, ops.convert_to_tensor(hessian), bits=4, group_size=2
+        )
+        codes = ops.convert_to_numpy(codes)
+        zero = ops.convert_to_numpy(zero)
+        g_idx = ops.convert_to_numpy(g_idx)
+        self.assertAllEqual(codes[:, 2], zero[:, g_idx[2]])
+        self.assertTrue(np.all(codes[:, 3] != zero[:, g_idx[3]]))
+
+    def test_solve_respects_manually_assigned_hessian(self):
+        # `_solve` checks whether the Hessian has live inputs rather than
+        # `num_samples`, so a Hessian set directly on the calibrator is used
+        # instead of being replaced with identity.
+        layer = _get_test_layer("Dense", kernel_shape=(4, 4))
+        layer.kernel.assign(np.ones((4, 4), dtype="float32"))
+        config = GPTQConfig(dataset=None, tokenizer=None, group_size=2)
+        calibrator = calibrate_layer(layer, config, solve=False)
+        hessian = np.eye(4, dtype="float32")
+        hessian[2, 2] = 0.0
+        calibrator.hessian = ops.convert_to_tensor(hessian)
+        calibrator.quantize()
+
+        strategy = strategy_registry.get_strategy("gptq")
+        quantized_weight = strategy.quantized_weight(layer)
+        codes = ops.convert_to_numpy(quantized_weight.unpack())
+        zero = ops.convert_to_numpy(layer.kernel_zero)
+        g_idx = ops.convert_to_numpy(layer.g_idx).astype("int32")
+        self.assertAllEqual(codes[2, :], zero[g_idx[2], :])
+        self.assertTrue(np.all(codes[3, :] != zero[g_idx[3], :]))
+
+    @parameterized.parameters("float16", "bfloat16")
+    def test_gptq_quantize_matrix_low_precision_weights(self, dtype):
+        # Low-precision weights cast to float32 inside `gptq_quantize_matrix`
+        # match passing float32 directly on every backend.
+        rng = np.random.default_rng(seed=0)
+        weights_low = ops.cast(
+            rng.standard_normal((6, 8)).astype("float32"), dtype
+        )
+        hessian = np.eye(8, dtype="float32")
+        hessian[3, 3] = 0.0
+        hessian_tensor = ops.convert_to_tensor(hessian)
+
+        got = gptq_quantize_matrix(
+            weights_low,
+            hessian_tensor,
+            bits=4,
+            group_size=4,
+            activation_order=True,
+            blocksize=4,
+        )
+        expected = gptq_quantize_matrix(
+            ops.cast(weights_low, "float32"),
+            hessian_tensor,
+            bits=4,
+            group_size=4,
+            activation_order=True,
+            blocksize=4,
+        )
+        for g, e in zip(got, expected):
+            self.assertAllClose(g, e, atol=0, rtol=0)
+
+    def test_activation_order_sorts_by_pre_damping_diagonal(self):
+        # Small live diagonals that would collapse to the same float32 value
+        # after adding damping must keep their pre-damping order, with dead
+        # inputs last.
+        weights = ops.ones((4, 4), dtype="float32")
+        # mean(diag) = 2.5e5 -> damping = 2.5e3, so 2.5e3 + 1e-4 == 2.5e3 + 2e-4
+        # in float32, while pre-damping ordering is [0, 2, 1, 3].
+        hessian = ops.convert_to_tensor(
+            np.diag([1e6, 1e-4, 2e-4, 0.0]).astype("float32")
+        )
+        _, _, _, g_idx = gptq_quantize_matrix(
+            weights,
+            hessian,
+            bits=4,
+            group_size=2,
+            activation_order=True,
+            hessian_damping=0.01,
+        )
+        self.assertAllEqual(g_idx, [0, 1, 0, 1])
 
     def test_ill_conditioned_hessian_produces_finite_weights(self):
         """Severe ill-conditioning must not produce NaNs or infinities.
@@ -572,20 +573,16 @@ class GPTQTest(testing.TestCase):
         weights = ops.convert_to_tensor(
             rng.normal(size=(6, 4)).astype("float32")
         )
-        config = GPTQConfig(
-            dataset=None, tokenizer=None, weight_bits=W_BITS, group_size=-1
-        )
-        compute_scale_zero = _scale_zero_fn(config)
-
         # blocksize=2 puts the ill-conditioned feature at the start of the
         # second block, so the cross-block error propagation is covered too.
         for blocksize in (2, 4):
             quantized, scale, zero, _ = gptq_quantize_matrix(
                 weights,
                 ops.convert_to_tensor(hessian),
+                bits=W_BITS,
                 blocksize=blocksize,
                 group_size=-1,
-                compute_scale_zero=compute_scale_zero,
+                hessian_damping=0.0,
             )
             for name, tensor in (
                 ("quantized", quantized),
@@ -601,12 +598,12 @@ class GPTQTest(testing.TestCase):
             self.assertGreaterEqual(quantized_values.min(), 0)
             self.assertLessEqual(quantized_values.max(), 2**W_BITS - 1)
 
-    def test_find_layers_in_block_includes_layers_with_sub_layers(self):
-        """`Dense`/`EinsumDense` are collected even when they own sub-layers.
+    def test_run_covers_layers_with_sub_layers(self):
+        """`Dense`/`EinsumDense` are covered even when they own sub-layers.
 
         A `Dense` whose activation is a `Layer` owns that `Layer`, so a leaf
-        filter would wrongly hide it from calibration. `find_layers_in_block`
-        must return both such a `Dense` and a plain `Dense`.
+        filter would wrongly hide it from calibration. The run must cover
+        both such a `Dense` and a plain `Dense`, and not the activation.
         """
         block = models.Sequential(
             [
@@ -615,187 +612,22 @@ class GPTQTest(testing.TestCase):
             ]
         )
         block.build((None, 8))
-
-        found = find_layers_in_block(block)
-
-        self.assertEqual(len(found), 2)
-        for dense in block.layers:
-            self.assertIn(dense.path, found)
-            self.assertIs(found[dense.path], dense)
-
-    def test_gptq_calibration_hooks_fire_during_model_quantize(self):
-        """Calibration hooks must run during `model.quantize("gptq")`.
-
-        Regression test: `model.quantize` switches layers to their quantized
-        dtype policy before calibration, after which `Operation.__call__`
-        dispatches to `quantized_call` instead of `call`. The calibration
-        hooks used to patch `call` only, so they never fired: the Hessian
-        stayed all-zeros and GPTQ silently degenerated to plain nearest
-        rounding. Asserts the hook actually runs and accumulates a
-        non-trivial (non-diagonal) Hessian.
-        """
-        keras.utils.set_random_seed(123)
-        embed_dim = 8
-
-        block = models.Sequential(
-            [
-                layers.Dense(16, activation="relu"),
-                layers.Dense(embed_dim),
-            ]
-        )
-
-        inputs = layers.Input(shape=(SEQ_LEN,), dtype="int32")
-        embedding = layers.Embedding(VOCAB_SIZE, embed_dim)
-        x = embedding(inputs)
-        x = block(x)
-        x = layers.GlobalAveragePooling1D()(x)
-        outputs = layers.Dense(NUM_CLASSES)(x)
-        model = models.Model(inputs, outputs)
-
-        rng = np.random.default_rng(seed=7)
-        dataset = [
-            rng.integers(0, VOCAB_SIZE, size=(1, SEQ_LEN), dtype=np.int32)
-            for _ in range(4)
-        ]
-        tokenizer = _char_tokenizer(vocab_size=VOCAB_SIZE, seq_len=SEQ_LEN)
-
         config = GPTQConfig(
-            dataset=dataset,
-            tokenizer=tokenizer,
-            weight_bits=4,
-            group_size=8,
-            num_samples=4,
-            sequence_length=SEQ_LEN,
-            quantization_layer_structure={
-                "pre_block_layers": [embedding],
-                "sequential_blocks": [block],
-            },
-        )
-
-        hook_calls = [0]
-        max_off_diagonal = [0.0]
-        original_update = GPTQCalibrator.observe
-
-        def spy_update(gptq_self, inp):
-            hook_calls[0] += 1
-            result = original_update(gptq_self, inp)
-            hessian = ops.convert_to_numpy(gptq_self.hessian)
-            off_diagonal = hessian - np.diag(np.diag(hessian))
-            max_off_diagonal[0] = max(
-                max_off_diagonal[0], float(np.abs(off_diagonal).max())
-            )
-            return result
-
-        GPTQCalibrator.observe = spy_update
-        try:
-            model.quantize("gptq", config=config)
-        finally:
-            GPTQCalibrator.observe = original_update
-
-        self.assertGreater(hook_calls[0], 0)
-        # A Hessian built from real activations has non-zero off-diagonal
-        # entries; an all-zeros Hessian would be replaced by the identity
-        # (dead-feature path), silently disabling error correction.
-        self.assertGreater(max_off_diagonal[0], 0.0)
-
-    def test_gptq_calibration_runs_without_grad_tracking(self):
-        """Calibration forwards must not build autograd graphs on torch.
-
-        Per-sample activations are retained across the whole calibration
-        loop, so retained graphs previously accumulated every intermediate
-        activation of every forward pass and exhausted GPU memory on
-        models that fit comfortably otherwise.
-        """
-        if backend.backend() != "torch":
-            self.skipTest("gradient tracking is specific to torch")
-        keras.utils.set_random_seed(123)
-        vocab_size, seq_len, embed_dim = 64, 8, 8
-
-        inputs = layers.Input(shape=(seq_len,), dtype="int32")
-        embedding = layers.Embedding(vocab_size, embed_dim)
-        x = embedding(inputs)
-        block = models.Sequential([layers.Dense(embed_dim)])
-        x = block(x)
-        x = layers.GlobalAveragePooling1D()(x)
-        model = models.Model(inputs, layers.Dense(2)(x))
-
-        rng = np.random.default_rng(seed=5)
-        dataset = [
-            rng.integers(0, vocab_size, size=(1, seq_len)).astype("int32")
-            for _ in range(2)
-        ]
-        config = GPTQConfig(
-            dataset=dataset,
+            dataset=[np.zeros((1, 8), "int32")],
             tokenizer=lambda text: text,
-            weight_bits=4,
-            num_samples=2,
-            sequence_length=seq_len,
-            group_size=8,
-            quantization_layer_structure={
-                "pre_block_layers": [embedding],
-                "sequential_blocks": [block],
-            },
+            num_samples=1,
+            sequence_length=8,
         )
 
-        graph_free = [True]
-        original_update = GPTQCalibrator.observe
-
-        def spy_update(gptq_self, inp):
-            if getattr(inp, "grad_fn", None) is not None:
-                graph_free[0] = False
-            return original_update(gptq_self, inp)
-
-        GPTQCalibrator.observe = spy_update
-        try:
-            model.quantize("gptq", config=config)
-        finally:
-            GPTQCalibrator.observe = original_update
-
-        self.assertTrue(graph_free[0])
-
-    @parameterized.named_parameters(
-        ("per_channel", -1, 1),
-        ("group_gt_blocksize", 256, 2),
-        ("group_eq_blocksize", 128, 4),
-        ("group_lt_blocksize", 64, 8),
-    )
-    def test_gptq_quantize_matrix_group_param_shapes(
-        self, group_size, expected_groups
-    ):
-        """Scale/zero must have one column per quantization group.
-
-        Regression test: the per-group parameter cache was reset at every
-        processing block, so a group spanning several blocks (`group_size`
-        of -1, or larger than `blocksize`) had its params recomputed and
-        re-appended once per block, producing `[out, n_blocks]`-shaped
-        scales that could not be assigned to the layer's
-        `[out, n_groups]` variables.
-        """
-        rng = np.random.default_rng(0)
-        in_features, out_features = 512, 16
-        w = ops.convert_to_tensor(
-            rng.standard_normal((out_features, in_features)).astype("float32")
+        run = CalibrationRun(
+            strategy_registry.get_strategy("gptq"),
+            config,
+            {"pre_block_layers": [], "sequential_blocks": [block]},
         )
-        x = rng.standard_normal((2048, in_features)).astype("float32")
-        hessian = ops.convert_to_tensor(
-            (2.0 / 2048) * (x.T @ x)
-            + 0.01 * np.eye(in_features, dtype="float32")
-        )
-        config = GPTQConfig(
-            tokenizer=None, dataset=None, weight_bits=4, group_size=group_size
-        )
-        _, scale, zero, g_idx = gptq_quantize_matrix(
-            w,
-            hessian=hessian,
-            blocksize=128,
-            group_size=group_size,
-            compute_scale_zero=_scale_zero_fn(config),
-        )
-        self.assertEqual(tuple(scale.shape), (out_features, expected_groups))
-        self.assertEqual(tuple(zero.shape), (out_features, expected_groups))
-        self.assertEqual(
-            int(ops.convert_to_numpy(ops.max(g_idx))), expected_groups - 1
-        )
+
+        for dense in block.layers:
+            self.assertTrue(run.covers(dense))
+        self.assertFalse(run.covers(block.layers[0].activation))
 
     def test_gptq_model_quantize_per_channel_group_size(self):
         """`model.quantize("gptq")` with `group_size=-1` must not crash.
@@ -827,7 +659,7 @@ class GPTQTest(testing.TestCase):
         model.quantize("gptq", config=config)
 
         dense = structure["sequential_blocks"][0].layers[0]
-        self.assertFalse(dense.calibration_pending)
+        assert_calibrated(self, dense, "gptq")
         self.assertEqual(tuple(dense.kernel_scale.shape), (1, 4))
         self.assertEqual(tuple(dense.kernel_zero.shape), (1, 4))
 
@@ -861,17 +693,6 @@ class GPTQTest(testing.TestCase):
         # 2 samples x 8 tokens = 16 tokens for a 256-feature layer.
         with self.assertWarnsRegex(UserWarning, "undersampled"):
             model.quantize("gptq", config=config)
-
-
-def _compute_scale_zero(x, **_):
-    # Per-column asymmetric int4 example
-    # scale = (max-min)/maxq, zero = round(-min/scale)
-    maxq = 15.0
-    xmin = ops.min(x, axis=0, keepdims=True)
-    xmax = ops.max(x, axis=0, keepdims=True)
-    scale = ops.divide(ops.subtract(xmax, xmin), ops.add(maxq, 1e-8))
-    zero = ops.round(ops.divide(ops.negative(xmin), ops.add(scale, 1e-8)))
-    return scale, zero, maxq
 
 
 def _get_sequence_classifier():
@@ -1017,7 +838,7 @@ def _token_dataset(
 
 @pytest.mark.requires_trainable_backend
 @pytest.mark.skipif(
-    backend.backend() == "torch",
+    config.backend() == "torch",
     reason="torch gives low accuracy on CI, but works well locally",
 )
 class TestModelQuantization(testing.TestCase):
@@ -1254,8 +1075,7 @@ class TestModelQuantization(testing.TestCase):
 
         # In-structure Dense layers are quantized and calibrated.
         for dense in block.layers:
-            self.assertEqual(dense.quantization_mode, "gptq")
-            self.assertFalse(dense.calibration_pending)
+            assert_calibrated(self, dense, "gptq")
 
         # Out-of-structure layers must stay completely untouched.
         self.assertIsNone(getattr(head, "quantization_mode", None))
@@ -1282,7 +1102,7 @@ class TestModelQuantization(testing.TestCase):
 
         The activation `Layer` makes the `Dense` a non-leaf, but GPTQ must
         still discover and calibrate it: after `quantize("gptq")` the layer
-        is in `gptq` mode with its calibration no longer pending.
+        is in `gptq` mode and holds no float kernel.
         """
         keras.utils.set_random_seed(123)
         embed_dim = 8
@@ -1310,8 +1130,7 @@ class TestModelQuantization(testing.TestCase):
         model.quantize("gptq", config=config)
 
         act_dense = structure["sequential_blocks"][0].layers[0]
-        self.assertEqual(act_dense.quantization_mode, "gptq")
-        self.assertFalse(act_dense.calibration_pending)
+        assert_calibrated(self, act_dense, "gptq")
 
     def test_gptq_missing_structure_leaves_model_unmodified(self):
         """A config without a structure raises before any layer is mutated."""
@@ -1344,6 +1163,12 @@ class TestModelQuantization(testing.TestCase):
         model, structure = tiny_calibration_model(
             [
                 layers.Dense(embed_dim, activation="relu"),
+                # Gemma's `[heads, d_model, head_dim]` query projection,
+                # whose contracted axis does not lead the kernel.
+                layers.EinsumDense(
+                    "btd,ndh->btnh", output_shape=(seq_len, 2, 2)
+                ),
+                layers.Reshape((seq_len, embed_dim)),
                 layers.EinsumDense(
                     "abc,cd->abd", output_shape=(seq_len, embed_dim)
                 ),
@@ -1396,6 +1221,223 @@ class TestModelQuantization(testing.TestCase):
             getattr(restored_dense, "quantization_mode", None), "gptq"
         )
         self.assertTrue(hasattr(restored_dense, "quantized_kernel"))
-        self.assertIsNone(
-            restored_dense.quantization_config.quantization_layer_structure
+        # A calibrated layer stores no config, so no structure either.
+        self.assertIsNone(restored_dense.quantization_config)
+        # Stored by the model width: 4 rows of 4 columns packed to 2 bytes.
+        self.assertEqual(
+            tuple(restored_block.layers[1].quantized_kernel.shape), (4, 2)
         )
+
+
+def _reference_gptq(
+    weights_transpose,
+    hessian,
+    *,
+    bits,
+    blocksize,
+    damping,
+    group_size,
+    activation_order,
+    symmetric,
+    keras_codes,
+    keras_zero,
+    tie_tolerance=1e-4,
+):
+    """A NumPy port of the reference solve, in float64.
+
+    `GPTQ.fasterquant` with `Quantizer.find_params` (IST-DASLab/gptq),
+    `static_groups=False`. `hessian` is the accumulated Hessian before
+    revival and dampening. Two deliberate differences: dead inputs sort
+    last under activation ordering (the reference ranks them by the
+    revived diagonal, which on its per-sample Hessian scale is the
+    smallest entry in practice), and a symmetric range is two-sided for
+    every row (the reference keeps `[0, max]` for a row without negative
+    values).
+
+    Where `w / scale` or the asymmetric zero point `-xmin / scale` lies
+    within `tie_tolerance` of a half-way point, float noise decides the
+    rounding, so the port takes Keras's value (`keras_codes` of shape
+    `[out_features, in_features]` or `keras_zero` of shape
+    `[out_features, num_groups]`) if it is one of the two nearest, and
+    continues the solve from it.
+    """
+    maxq = 2**bits - 1
+
+    def round_with_tie(value, chosen):
+        rounded = np.round(value)
+        tie = np.abs(value - np.floor(value) - 0.5) < tie_tolerance
+        nearest = np.abs(chosen - value) < 0.5 + tie_tolerance
+        return np.where(tie & nearest, chosen, rounded)
+
+    def find_params(x, group_index):
+        xmin = np.minimum(x.min(axis=1), 0.0)
+        xmax = np.maximum(x.max(axis=1), 0.0)
+        if symmetric:
+            xmax = np.maximum(np.abs(xmin), xmax)
+            xmin = -xmax
+        both_zero = (xmin == 0) & (xmax == 0)
+        xmin = np.where(both_zero, -1.0, xmin)
+        xmax = np.where(both_zero, 1.0, xmax)
+        scale = (xmax - xmin) / maxq
+        if symmetric:
+            zero = np.full_like(scale, (maxq + 1) / 2)
+        else:
+            zero = round_with_tie(-xmin / scale, keras_zero[:, group_index])
+        return scale, zero
+
+    weights = np.asarray(weights_transpose, np.float64).copy()
+    hessian = np.asarray(hessian, np.float64).copy()
+    columns = weights.shape[1]
+    if group_size == -1:
+        group_scale, group_zero = find_params(weights, 0)
+    dead = np.diag(hessian) == 0
+    # The mean diagonal before revival, a dead input counted as 0. The
+    # reference averages the revived diagonal; on its per-sequence Hessian
+    # scale the revived 1s are negligible, so this is its value there.
+    mean_diagonal = np.mean(np.diag(hessian))
+    hessian[dead, dead] = 1.0
+    weights[:, dead] = 0.0
+    order = np.arange(columns)
+    if activation_order:
+        order = np.argsort(
+            -np.where(dead, 0.0, np.diag(hessian)), kind="stable"
+        )
+        weights = weights[:, order]
+        hessian = hessian[order][:, order]
+        inverse_order = np.argsort(order)
+    hessian[np.diag_indices(columns)] += damping * mean_diagonal
+    inverse_hessian = np.linalg.cholesky(np.linalg.inv(hessian)).T
+    codes = np.zeros_like(weights)
+    scales, zeros = [], []
+    for block_start in range(0, columns, blocksize):
+        block_end = min(block_start + blocksize, columns)
+        block = weights[:, block_start:block_end].copy()
+        block_error = np.zeros_like(block)
+        block_inverse = inverse_hessian[
+            block_start:block_end, block_start:block_end
+        ]
+        for i in range(block_end - block_start):
+            column = block_start + i
+            if group_size != -1 and column % group_size == 0:
+                group_scale, group_zero = find_params(
+                    weights[:, column : column + group_size], len(zeros)
+                )
+                scales.append(group_scale)
+                zeros.append(group_zero)
+            w = block[:, i]
+            scaled = w / group_scale
+            chosen = keras_codes[:, order[column]]
+            q = np.clip(
+                round_with_tie(scaled, chosen - group_zero) + group_zero,
+                0,
+                maxq,
+            )
+            codes[:, column] = q
+            error = (w - group_scale * (q - group_zero)) / block_inverse[i, i]
+            block[:, i:] -= np.outer(error, block_inverse[i, i:])
+            block_error[:, i] = error
+        weights[:, block_end:] -= (
+            block_error @ inverse_hessian[block_start:block_end, block_end:]
+        )
+    if group_size == -1:
+        scales, zeros = [group_scale], [group_zero]
+    g_idx = np.arange(columns) // (columns if group_size == -1 else group_size)
+    if activation_order:
+        codes = codes[:, inverse_order]
+        g_idx = g_idx[inverse_order]
+    return codes, np.stack(scales, 1), np.stack(zeros, 1), g_idx
+
+
+@pytest.mark.requires_trainable_backend
+class GPTQReferenceTest(testing.TestCase):
+    @parameterized.named_parameters(
+        ("asymmetric_per_channel", 4, -1, False, False),
+        ("asymmetric_grouped", 4, 8, False, False),
+        ("asymmetric_grouped_act_order", 4, 8, True, False),
+        ("symmetric_per_channel_8bit", 8, -1, False, True),
+        ("symmetric_grouped", 4, 8, False, True),
+        ("symmetric_grouped_act_order", 4, 8, True, True),
+        ("two_bit_grouped", 2, 16, False, False),
+        ("three_bit_grouped_act_order", 3, 8, True, False),
+        ("group_below_blocksize", 4, 4, False, False),
+        # An explicit group over every input takes its range after the
+        # dead input is zeroed, unlike `group_size=-1`.
+        ("group_of_all_inputs", 4, 32, False, False),
+        # A width the group size does not divide ends in a short group.
+        ("ragged_grouped", 4, 8, False, False, 30),
+        ("ragged_grouped_act_order", 4, 8, True, False, 30),
+    )
+    def test_solve_matches_the_reference(
+        self, bits, group_size, activation_order, symmetric, in_features=32
+    ):
+        # `gptq_quantize_matrix` reproduces the reference solve code for
+        # code on a calibrated Hessian, with an input that never fires
+        # during calibration. A symmetric group's negative extreme lands
+        # on a half-way point, where the port follows Keras's rounding.
+        rng = np.random.default_rng(0)
+        out_features, num_rows = 12, 2048
+        mixing = np.eye(in_features) + 0.3 * rng.standard_normal(
+            (in_features, in_features)
+        )
+        # Scale inputs so live Hessian diagonals sit well below 1.0, ensuring
+        # dead inputs (revived to 1.0) still sort last and do not inflate
+        # damping.
+        x = (
+            0.05 * rng.standard_normal((num_rows, in_features)) @ mixing
+        ).astype("float32")
+        x[:, 5] = 0.0
+        kernel = 0.2 * rng.standard_normal((in_features, out_features))
+        # The dead input's weights would set every row's range.
+        kernel[5] = 3.0
+        layer = layers.Dense(out_features, use_bias=False)
+        layer.build((None, in_features))
+        layer.kernel.assign(kernel)
+        config = GPTQConfig(
+            dataset=None,
+            tokenizer=None,
+            weight_bits=bits,
+            group_size=group_size,
+            activation_order=activation_order,
+            symmetric=symmetric,
+        )
+        calibrator = calibrate_layer(layer, config, x, solve=False)
+        hessian = ops.convert_to_numpy(calibrator.hessian)
+        weights_transpose = ops.convert_to_numpy(ops.transpose(layer._kernel))
+        # A block size of 8 spans several blocks of the inputs.
+        keras_codes, keras_scale, keras_zero, keras_g_idx = (
+            gptq_quantize_matrix(
+                weights_transpose,
+                hessian,
+                bits=bits,
+                symmetric=symmetric,
+                group_size=group_size,
+                activation_order=activation_order,
+                hessian_damping=config.hessian_damping,
+                blocksize=8,
+            )
+        )
+        keras_codes = ops.convert_to_numpy(keras_codes)
+        keras_zero = ops.convert_to_numpy(keras_zero)
+        # TPU executes float32 matmuls in bfloat16 by default, adding ~1e-3
+        # drift in `cholesky_inverse` and cross-block error propagation.
+        tie_tolerance = 2e-2 if testing.uses_tpu() else 1e-4
+
+        codes, scale, zero, g_idx = _reference_gptq(
+            weights_transpose,
+            hessian,
+            bits=bits,
+            blocksize=8,
+            damping=config.hessian_damping,
+            group_size=group_size,
+            activation_order=activation_order,
+            symmetric=symmetric,
+            keras_codes=keras_codes,
+            keras_zero=keras_zero,
+            tie_tolerance=tie_tolerance,
+        )
+        self.assertAllEqual(keras_codes, codes)
+        self.assertAllClose(
+            keras_scale, scale, rtol=1e-5, tpu_rtol=1e-2, atol=0
+        )
+        self.assertAllEqual(keras_zero, zero)
+        self.assertAllEqual(keras_g_idx, g_idx)

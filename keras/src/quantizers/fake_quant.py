@@ -3,8 +3,9 @@
 from keras.src import backend
 from keras.src import ops
 from keras.src.api_export import keras_export
-from keras.src.backend import KerasTensor
-from keras.src.backend import any_symbolic_tensors
+from keras.src.backend.common import KerasTensor
+from keras.src.backend.common import any_symbolic_tensors
+from keras.src.backend.common import result_type
 from keras.src.backend.common import standardize_dtype
 from keras.src.backend.common.backend_utils import canonicalize_axis
 from keras.src.ops.operation import Operation
@@ -13,7 +14,7 @@ from keras.src.ops.operation import Operation
 def adjust_and_nudge(min_range, max_range, num_bits, narrow_range):
     """Adjusts and nudges the quantization range for better accuracy."""
     # Use higher precision for the computation.
-    compute_dtype = backend.result_type(min_range.dtype, "float32")
+    compute_dtype = result_type(min_range.dtype, "float32")
     min_range = ops.cast(min_range, compute_dtype)
     max_range = ops.cast(max_range, compute_dtype)
 
@@ -117,37 +118,11 @@ def fake_quant_with_min_max_vars(
     if axis is not None:
         axis = canonicalize_axis(axis, inputs.ndim)
 
-    # Shortcut for TensorFlow backend by using `tf.quantization.fake_quant_*`
-    # apis. This is necessary to be recognizable for the TFLite converter.
-    if backend.backend() == "tensorflow":
-        import tensorflow as tf
-
-        # `tf.quantization.fake_quant_*` only supports float32.
-        dtype = standardize_dtype(inputs.dtype)
-        if axis is None:
-            outputs = tf.quantization.fake_quant_with_min_max_vars(
-                ops.cast(inputs, "float32"),
-                ops.cast(ops.reshape(min_vals, ()), "float32"),
-                ops.cast(ops.reshape(max_vals, ()), "float32"),
-                num_bits=num_bits,
-                narrow_range=narrow_range,
-            )
-            return ops.cast(outputs, dtype=dtype)
-        else:
-            # `tf.quantization.fake_quant_with_min_max_vars_per_channel` only
-            # supports the last channel for the per-channel quantization. We
-            # use `ops.swapaxes` for the pre- and post-processing.
-            last_axis = inputs.ndim - 1
-            inputs = ops.swapaxes(inputs, axis, last_axis)
-            outputs = tf.quantization.fake_quant_with_min_max_vars_per_channel(
-                ops.cast(inputs, "float32"),
-                ops.cast(min_vals, "float32"),
-                ops.cast(max_vals, "float32"),
-                num_bits=num_bits,
-                narrow_range=narrow_range,
-            )
-            outputs = ops.cast(outputs, dtype=dtype)
-            return ops.swapaxes(outputs, last_axis, axis)
+    quantizers = getattr(backend, "quantizers", None)
+    if quantizers is not None:
+        return quantizers.fake_quant_with_min_max_vars(
+            inputs, min_vals, max_vals, num_bits, narrow_range, axis
+        )
 
     @ops.custom_gradient
     def _fake_quant_with_min_max_vars_per_channel(x, min_val, max_val):
