@@ -1,7 +1,13 @@
 import numpy as np
+import pytest
+from absl.testing import parameterized
 
+from keras.src import backend
+from keras.src import callbacks
 from keras.src import layers
+from keras.src import models
 from keras.src import ops
+from keras.src import optimizers
 from keras.src import random
 from keras.src import testing
 
@@ -357,6 +363,82 @@ class RNNTest(testing.TestCase):
         self.assertAllClose(output, np.array([[90.0, 90.0]]))
         self.assertAllClose(state_1, np.array([[45.0, 45.0]]))
         self.assertAllClose(state_2, np.array([[45.0, 45.0]]))
+
+    @parameterized.named_parameters(
+        ("lstm", lambda: layers.LSTM(5, stateful=True)),
+        ("gru", lambda: layers.GRU(5, stateful=True)),
+        ("simple_rnn", lambda: layers.SimpleRNN(5, stateful=True)),
+        (
+            "bidirectional",
+            lambda: layers.Bidirectional(layers.LSTM(5, stateful=True)),
+        ),
+    )
+    @pytest.mark.requires_trainable_backend
+    def test_statefulness_in_compiled_loops(self, make_layer):
+        x = np.random.uniform(size=(4, 6, 3)).astype("float32")
+        layer = make_layer()
+        model = models.Sequential([layers.Input(batch_shape=(4, 6, 3)), layer])
+        first = ops.convert_to_numpy(model(x))
+        second = ops.convert_to_numpy(model(x))
+        self.assertNotAllClose(first, second)
+
+        layer.reset_state()
+        self.assertAllClose(model.predict(x, batch_size=4), first)
+        self.assertAllClose(model.predict(x, batch_size=4), second)
+
+        model.compile(loss="mse")
+        layer.reset_state()
+        model.evaluate(x, np.zeros_like(first), batch_size=4)
+        self.assertAllClose(model.predict(x, batch_size=4), second)
+
+        # With a learning rate of 0, a training step leaves the same states
+        # behind as a forward pass does.
+        model.compile(optimizer=optimizers.SGD(0.0), loss="mse")
+        layer.reset_state()
+        model.fit(x, np.zeros_like(first), batch_size=4, shuffle=False)
+        self.assertAllClose(model.predict(x, batch_size=4), second)
+
+    @pytest.mark.requires_trainable_backend
+    def test_reset_state_in_batch_callback(self):
+        layer = layers.LSTM(5, stateful=True)
+        model = models.Sequential([layers.Input(batch_shape=(4, 6, 3)), layer])
+        model.compile(optimizer=optimizers.SGD(0.0), loss="mse")
+
+        class ResetState(callbacks.Callback):
+            def on_train_batch_begin(self, batch, logs=None):
+                if backend.backend() == "jax":
+                    self.model.state_sync()
+                layer.reset_state()
+
+        def fit(x):
+            model.fit(
+                x,
+                np.zeros((len(x), 5)),
+                batch_size=4,
+                shuffle=False,
+                callbacks=[ResetState()],
+            )
+
+        x = np.random.uniform(size=(4, 6, 3)).astype("float32")
+        fit(x)
+        one_batch = [ops.convert_to_numpy(s) for s in layer.states]
+
+        fit(np.concatenate([x, x, x]))
+        for state, expected in zip(layer.states, one_batch):
+            self.assertAllClose(state, expected)
+
+    @pytest.mark.requires_trainable_backend
+    def test_states_are_variables_but_not_weights(self):
+        layer = layers.LSTM(5, stateful=True)
+        model = models.Sequential([layers.Input(batch_shape=(4, 6, 3)), layer])
+        self.assertLen(layer.weights, 3)
+        self.assertLen(layer.states, 2)
+        variable_ids = [id(v) for v in layer.non_trainable_variables]
+        for state in layer.states:
+            self.assertIn(id(state), variable_ids)
+        # Raises if two variables share a path.
+        model.compile(optimizer="sgd", loss="mse")
+        model.get_state_tree()
 
     def test_go_backwards(self):
         sequence = np.arange(24).reshape((2, 3, 4)).astype("float32")
