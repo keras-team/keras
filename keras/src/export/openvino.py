@@ -2,6 +2,7 @@ import warnings
 
 from keras.src import tree
 from keras.src.backend import config
+from keras.src.backend.common import standardize_shape
 from keras.src.export.export_utils import convert_spec_to_tensor
 from keras.src.export.export_utils import get_input_signature
 from keras.src.export.export_utils import make_tf_tensor_spec
@@ -76,18 +77,39 @@ def export_openvino(
     elif config.backend() == "torch":
         import torch
 
+        dynamic_shapes = _build_torch_dynamic_shapes(input_signature, torch)
+        # Use 2 for dynamic dims to avoid torch.export's 0/1 specialization.
+        replace_none_number = 2 if dynamic_shapes is not None else 1
         sample_inputs = tree.map_structure(
-            lambda x: convert_spec_to_tensor(x, replace_none_number=1),
+            lambda x: convert_spec_to_tensor(
+                x, replace_none_number=replace_none_number
+            ),
             input_signature,
         )
         sample_inputs = tuple(sample_inputs)
         if hasattr(model, "eval"):
             model.eval()
         with warnings.catch_warnings():
-            warnings.filterwarnings("ignore", category=torch.jit.TracerWarning)
-            traced = torch.jit.trace(model, sample_inputs)
-            ov_model = ov.convert_model(traced)
-            set_names(ov_model, sample_inputs)
+            warnings.filterwarnings(
+                "ignore",
+                message=r".*not properly registered as a submodule.*",
+            )
+            exported_program = torch.export.export(
+                model,
+                sample_inputs,
+                dynamic_shapes=dynamic_shapes,
+                strict=False,
+            )
+            # Lower to Core ATen ops supported by OpenVINO's FX frontend.
+            exported_program = exported_program.run_decompositions()
+        ov_inputs = [
+            ov.PartialShape(
+                [-1 if d is None else d for d in standardize_shape(spec.shape)]
+            )
+            for spec in _flatten_specs(input_signature)
+        ]
+        ov_model = ov.convert_model(exported_program, input=ov_inputs)
+        set_names(ov_model, input_signature)
     else:
         raise NotImplementedError(
             "`export_openvino` is only compatible with OpenVINO, "
@@ -98,6 +120,38 @@ def export_openvino(
 
     if actual_verbose:
         io_utils.print_msg(f"Saved OpenVINO IR at '{filepath}'.")
+
+
+def _flatten_specs(structure):
+    if isinstance(structure, dict):
+        for v in structure.values():
+            yield from _flatten_specs(v)
+    elif isinstance(structure, (list, tuple)):
+        for v in structure:
+            yield from _flatten_specs(v)
+    else:
+        yield structure
+
+
+def _build_torch_dynamic_shapes(input_signature, torch):
+    has_dynamic = False
+
+    def _spec_to_dim_dict(spec):
+        nonlocal has_dynamic
+        dims = {
+            axis: torch.export.Dim.AUTO
+            for axis, size in enumerate(standardize_shape(spec.shape))
+            if size is None
+        }
+        if dims:
+            has_dynamic = True
+            return dims
+        return None
+
+    mapped = tree.map_structure(_spec_to_dim_dict, input_signature)
+    if not has_dynamic:
+        return None
+    return {"args": tuple(mapped)}
 
 
 def collect_names(structure):

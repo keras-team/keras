@@ -121,8 +121,16 @@ class ExportOpenVINOTest(testing.TestCase):
 
         self.assertAllClose(ov_output, ref_output, atol=5e-3, rtol=5e-3)
 
-        larger_input = np.concatenate([ref_input, ref_input], axis=0)
-        compiled_model([larger_input])
+        for dynamic_input in (
+            ref_input[:1],
+            np.concatenate([ref_input, ref_input], axis=0),
+        ):
+            dynamic_output = compiled_model([dynamic_input])[
+                compiled_model.output(0)
+            ]
+            self.assertAllClose(
+                dynamic_output, model(dynamic_input), atol=5e-3, rtol=5e-3
+            )
 
     @parameterized.named_parameters(
         named_product(struct_type=["tuple", "array", "dict"])
@@ -247,3 +255,31 @@ class ExportOpenVINOTest(testing.TestCase):
         larger_input_x = np.concatenate([ref_input_x, ref_input_x], axis=0)
         larger_input_y = np.concatenate([ref_input_y, ref_input_y], axis=0)
         compiled_model([larger_input_x, larger_input_y])
+
+    def test_export_with_static_input_signature(self):
+        temp_filepath = os.path.join(self.get_temp_dir(), "exported_model.xml")
+        model = get_model("sequential")
+        batch_size = 3
+        ref_input = np.random.normal(size=(batch_size, 10)).astype("float32")
+        ref_output = model(ref_input)
+        input_signature = [
+            layers.InputSpec(shape=(batch_size, 10), dtype="float32")
+        ]
+
+        try:
+            openvino.export_openvino(
+                model, temp_filepath, input_signature=input_signature
+            )
+        except Exception as e:
+            if "XlaCallModule" in str(e):
+                self.skipTest("OpenVINO does not support XlaCallModule yet")
+            raise e
+
+        core = ov.Core()
+        ov_model = core.read_model(temp_filepath)
+        self.assertEqual(
+            ov_model.inputs[0].partial_shape, ov.PartialShape([batch_size, 10])
+        )
+        compiled_model = core.compile_model(ov_model, "CPU")
+        ov_output = compiled_model([ref_input])[compiled_model.output(0)]
+        self.assertAllClose(ov_output, ref_output, atol=5e-3, rtol=5e-3)
