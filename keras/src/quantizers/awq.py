@@ -15,17 +15,16 @@ a weight error `E` it is `mean(sum(E @ H * E, axis=1)) / 2`, and a group's
 partial output uses the group's diagonal block of `H`. The references run
 the layer on stored activations, all of them for the scale search and a
 strided sample of 512 rows for the clipping search. For a layer with `K`
-inputs the Hessian holds `K^2` floats, as GPTQ's does, more than a 512-row
-activation sample (`512 * K`) once `K > 512`; peak AWQ calibration memory
-matches GPTQ's.
+inputs the Hessian holds `K^2` floats per problem, as GPTQ's does, more
+than a 512-row activation sample (`512 * K`) once `K > 512`.
 
 Departures from the references:
 
 - They search one scale per set of layers that share an input (query, key
   and value together), score it on the output of the enclosing module and
   fold `1 / s` into the preceding operation. Keras searches each layer on
-  its own output and keeps `1 / s` in the layer as `awq_scales`, so the
-  layers need not agree.
+  its own output and keeps `s` in the layer as `awq_scales` (dividing it
+  back out during dequantization), so the layers need not agree.
 - Each block is calibrated on quantized activations (see `CalibrationRun`).
 - Each group's range is stretched to include zero (the rule of
   `compute_quantization_parameters`), where llm-awq quantizes the raw
@@ -36,6 +35,7 @@ Departures from the references:
 """
 
 from keras.src import ops
+from keras.src.backend.common import standardize_dtype
 from keras.src.quantizers.calibrator import Calibrator
 from keras.src.quantizers.quantizers import compute_quantization_parameters
 from keras.src.quantizers.quantizers import dequantize_with_sz_map
@@ -118,16 +118,53 @@ def _fake_quantize_weights(weights, group_size):
 
 
 def _output_error(weight_error, hessian):
-    """Twice the mean squared output error a weight error causes.
+    """Twice the mean squared output error per row of `weight_error`.
 
-    `weight_error` is `[out_features, in_features]`, the float weights minus
-    their reconstruction; `hessian` is `2 mean(x x^T)` over the calibration
-    rows `x`. The result is `2 mean(square(x @ weight_error^T))` over rows
-    and output features, computed without the rows. The searches only
-    compare errors, so the factor 2 does not change their choice.
+    `weight_error` is `[..., out_features, in_features]`, the float weights
+    minus their reconstruction; `hessian` is `[..., in_features, in_features]`
+    (`2 mean(x x^T)` over the calibration rows `x`). Returns
+    `[..., out_features]`, preserving any leading batch dimensions. The
+    searches only compare errors, so the factor 2 does not change their
+    choice.
     """
-    projected = ops.matmul(weight_error, ops.cast(hessian, "float32"))
-    return ops.mean(ops.sum(ops.multiply(projected, weight_error), axis=1))
+    projected = ops.matmul(weight_error, hessian)
+    return ops.sum(ops.multiply(projected, weight_error), axis=-1)
+
+
+def _scaled_hessian_blocks(hessian, awq_scales, group_size):
+    """Returns diagonal Hessian blocks scaled by `1 / s` for each group.
+
+    Extracts each group's `[group_size, group_size]` diagonal block before
+    scaling so the off-diagonal blocks of the full Hessian are never
+    materialized, and scales along the two axes separately rather than
+    forming `outer(1 / s, 1 / s)`: a dead channel with a tiny scale can
+    overflow the outer product to `inf` and produce `0 * inf = NaN`.
+    """
+    hessian = ops.convert_to_tensor(hessian)
+    if standardize_dtype(hessian.dtype) != "float32":
+        hessian = ops.cast(hessian, "float32")
+    in_features = ops.shape(hessian)[0]
+    padding = -in_features % group_size
+    if in_features <= group_size:
+        block = hessian
+        if padding:
+            block = ops.pad(block, [[0, padding], [0, padding]])
+        blocks = ops.expand_dims(block, axis=0)
+    else:
+        slices = [
+            hessian[start : start + group_size, start : start + group_size]
+            for start in range(0, in_features, group_size)
+        ]
+        if padding:
+            slices[-1] = ops.pad(slices[-1], [[0, padding], [0, padding]])
+        blocks = ops.stack(slices, axis=0)
+
+    inverse_scales = ops.reciprocal(ops.cast(awq_scales, "float32"))
+    if padding:
+        inverse_scales = ops.pad(inverse_scales, [[0, padding]])
+    inverse_scales = ops.reshape(inverse_scales, (-1, group_size))
+    blocks = ops.multiply(blocks, ops.expand_dims(inverse_scales, axis=-1))
+    return ops.multiply(blocks, ops.expand_dims(inverse_scales, axis=-2))
 
 
 def awq_search_optimal_scales(
@@ -172,6 +209,7 @@ def awq_search_optimal_scales(
     if num_grid_points <= 0:
         raise ValueError("num_grid_points must be a positive integer.")
     weights = ops.cast(weights, "float32")
+    hessian = ops.cast(hessian, "float32")
     x_stat = ops.cast(activation_magnitudes, "float32")
     w_stat = _get_weight_scale(weights, group_size)
 
@@ -193,7 +231,9 @@ def awq_search_optimal_scales(
         weights_scaled = ops.multiply(weights, scales)
         dequantized = _fake_quantize_weights(weights_scaled, group_size)
         reconstructed = ops.divide(dequantized, scales)
-        loss = _output_error(ops.subtract(weights, reconstructed), hessian)
+        loss = ops.mean(
+            _output_error(ops.subtract(weights, reconstructed), hessian)
+        )
         # Strict improvement keeps the first minimum, as in the reference.
         if best_loss is None:
             best_loss = loss
@@ -228,8 +268,7 @@ def awq_search_best_clip(weights_scaled, hessian, awq_scales, *, group_size):
         The bound of every group, `[out_features, n_groups, 1]`.
     """
     weights_scaled = ops.cast(weights_scaled, "float32")
-    out_features, in_features = ops.shape(weights_scaled)
-    awq_scales = ops.cast(awq_scales, "float32")
+    out_features, _ = ops.shape(weights_scaled)
     w_grouped = _group_view(weights_scaled, group_size)
     _, n_groups, effective_group_size = ops.shape(w_grouped)
     padded_features = n_groups * effective_group_size
@@ -237,20 +276,7 @@ def awq_search_best_clip(weights_scaled, hessian, awq_scales, *, group_size):
     # The Hessian of the scaled inputs `x / s` is `H / (s s^T)`; a group's
     # partial output only involves its diagonal block. The padding of a
     # short last group has no inputs.
-    inverse_scales = ops.reciprocal(awq_scales)
-    scaled_hessian = ops.multiply(
-        ops.cast(hessian, "float32"),
-        ops.outer(inverse_scales, inverse_scales),
-    )
-    padding = padded_features - in_features
-    if padding:
-        scaled_hessian = ops.pad(scaled_hessian, [[0, padding], [0, padding]])
-    blocks = ops.reshape(
-        scaled_hessian,
-        (n_groups, effective_group_size, n_groups, effective_group_size),
-    )
-    # [group, group, n_groups] -> [n_groups, group, group]
-    blocks = ops.transpose(ops.diagonal(blocks, axis1=0, axis2=2), (2, 0, 1))
+    blocks = _scaled_hessian_blocks(hessian, awq_scales, effective_group_size)
 
     group_max = ops.max(ops.abs(w_grouped), axis=-1, keepdims=True)
     num_shrinks = int(_CLIP_MAX_SHRINK * _CLIP_GRID_POINTS)
@@ -281,9 +307,8 @@ def awq_search_best_clip(weights_scaled, hessian, awq_scales, *, group_size):
                 batch_weights,
             )
             # Partial-output error per (channel, group).
-            error = ops.einsum(
-                "ong,ngh,onh->on", weight_error, blocks, weight_error
-            )
+            error_by_group = ops.transpose(weight_error, (1, 0, 2))
+            error = ops.transpose(_output_error(error_by_group, blocks), (1, 0))
             error = ops.expand_dims(error, axis=-1)
             if best_error is None:
                 best_error = error

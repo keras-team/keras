@@ -1129,3 +1129,22 @@ class AWQReferenceTest(testing.TestCase):
         # Keras's grid is the reference's: ten steps of 0.05 from the max.
         self.assertEqual(awq._CLIP_GRID_POINTS, 20)
         self.assertEqual(int(awq._CLIP_MAX_SHRINK * awq._CLIP_GRID_POINTS), 10)
+
+    def test_clip_search_ignores_tiny_scale_on_dead_channel(self):
+        # Forming outer(1 / s, 1 / s) overflows to inf when a dead channel
+        # has scale 1e-20, causing 0 * inf = NaN and disabling clipping.
+        # Scaling each block along its two axes separately avoids that.
+        weights_scaled = np.array([[0.0, 1.0] + [0.5] * 6], dtype="float32")
+        hessian = np.eye(8, dtype="float32")
+        hessian[0, 0] = 0.0
+        scales = np.ones(8, dtype="float32")
+        scales[0] = 1e-20
+
+        bound = awq_search_best_clip(
+            weights_scaled, hessian, scales, group_size=8
+        )
+        unit_bound = awq_search_best_clip(
+            weights_scaled, hessian, np.ones_like(scales), group_size=8
+        )
+        self.assertAllClose(bound, [[[0.95]]], atol=1e-6)
+        self.assertAllClose(bound, unit_bound, atol=1e-6)
