@@ -1028,6 +1028,32 @@ class BaseOptimizer(KerasSaveable):
             if average_var is not None:
                 var.assign(average_var)
 
+    def _swap_model_variables_with_average_value(self):
+        """Swap model variables with their moving average values.
+
+        It is overridden by TF to support tf.distribute.
+        """
+        for var, average_var in zip(
+            self._trainable_variables, self._model_variables_moving_average
+        ):
+            if average_var is None:
+                continue
+            temporary_variable = backend.ops.convert_to_numpy(var)
+            var.assign(average_var)
+            average_var.assign(temporary_variable)
+
+    def _finalize_ema_values(self):
+        """Overwrite moving average values with the model variables.
+
+        It is overridden by TF to support tf.distribute.
+        """
+        for var, average_var in zip(
+            self._trainable_variables, self._model_variables_moving_average
+        ):
+            if average_var is None:
+                continue
+            average_var.assign(var)
+
     def finalize_variable_values(self, var_list):
         """Set the final value of model's trainable variables.
 
