@@ -10,6 +10,8 @@ from absl.testing import parameterized
 
 import keras
 from keras.src import backend
+from keras.src import layers
+from keras.src import models
 from keras.src import ops
 from keras.src import testing
 from keras.src import tree
@@ -5196,9 +5198,9 @@ class NumpyTwoInputOpsCorrectnessTest(testing.TestCase):
     )
     def test_quantile_method_in_functional_model(self, method):
         x = np.array([[1.0, 2.0, 4.0, 9.0]], dtype="float32")
-        inputs = keras.Input(shape=(4,))
+        inputs = layers.Input(shape=(4,))
         outputs = knp.quantile(inputs, 0.4, axis=(1,), method=method)
-        model = keras.Model(inputs, outputs)
+        model = models.Model(inputs, outputs)
         self.assertAllClose(
             model(x), np.quantile(x, 0.4, axis=1, method=method)
         )
