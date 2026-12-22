@@ -743,6 +743,16 @@ class GetFileTest(test_case.TestCase):
             content = f.read()
         self.assertEqual(content, "Sample content")
 
+    def test_rename(self):
+        dest_path = os.path.join(self.temp_dir, "renamed_sample_file.txt")
+        with open(dest_path, "w") as f:
+            f.write("Old content")
+        file_utils.rename(self.file_path, dest_path)  # Overwrites.
+        self.assertFalse(os.path.exists(self.file_path))
+        with open(dest_path, "r") as f:
+            content = f.read()
+        self.assertEqual(content, "Sample content")
+
     def test_remove_sub_directory(self):
         parent_dir = os.path.join(self.get_temp_dir(), "parent_directory")
         child_dir = os.path.join(parent_dir, "child_directory")
@@ -962,6 +972,13 @@ class RemotePathTest(test_case.TestCase):
                     (subdir, [], ["dst.txt", "src.txt"]),
                 ],
             )
+
+            with file_utils.File(src, "w") as f:
+                f.write("renamed")
+            file_utils.rename(src, dst)  # Overwrites.
+            self.assertFalse(file_utils.exists(src))
+            with file_utils.File(dst, "r") as f:
+                self.assertEqual(f.read(), "renamed")
 
             file_utils.remove(dst)
             self.assertFalse(file_utils.exists(dst))
