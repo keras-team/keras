@@ -129,6 +129,30 @@ class EqualizationTest(testing.TestCase):
             equalized = ops.convert_to_numpy(layer(xs))
             self.assertAllInRange(equalized, 0, 255)
 
+    @parameterized.named_parameters(
+        ("channels_last", "channels_last"), ("channels_first", "channels_first")
+    )
+    def test_images_in_a_batch_are_equalized_independently(self, data_format):
+        rng = np.random.default_rng(seed=42)
+        dark = rng.integers(0, 64, size=(1, 16, 16, 3)).astype(np.float32)
+        bright = rng.integers(128, 256, size=(1, 16, 16, 3)).astype(np.float32)
+        flat = np.full((1, 16, 16, 3), 128, dtype=np.float32)
+        images = [dark, bright, flat]
+        if data_format == "channels_first":
+            images = [np.transpose(x, (0, 3, 1, 2)) for x in images]
+
+        layer = layers.Equalization(
+            value_range=(0, 255), data_format=data_format
+        )
+        batched = ops.convert_to_numpy(layer(np.concatenate(images)))
+        one_at_a_time = np.concatenate(
+            [ops.convert_to_numpy(layer(x)) for x in images]
+        )
+
+        self.assertAllClose(batched, one_at_a_time)
+        # A single-color image is left unchanged even next to other images.
+        self.assertAllClose(batched[2:], images[2])
+
     def test_tf_data_compatibility(self):
         layer = layers.Equalization(value_range=(0, 255))
         rng = np.random.default_rng(seed=42)
