@@ -303,13 +303,6 @@ class GPTQCalibrator(Calibrator):
     # than this per input feature.
     warn_tokens_per_row = 4
 
-    def __init__(self, layer, config):
-        super().__init__(layer, config)
-        # One Hessian per problem of the contraction view.
-        self.hessian = ops.zeros(
-            self._per_problem((self.rows, self.rows)), dtype="float32"
-        )
-
     @classmethod
     def undersampling_warning(cls, layers):
         """The warning for layers calibrated on too few tokens.
@@ -335,47 +328,8 @@ class GPTQCalibrator(Calibrator):
             f"feature is recommended). Examples: {examples}."
         )
 
-    def observe(self, inputs):
-        """Updates the running mean of the Hessian `2 X^T X / N`."""
-        x = self._inputs_view(inputs)
-        num_new_samples = int(ops.shape(x)[-2])
-        num_prev_samples = self.num_samples
-        total_samples = num_prev_samples + num_new_samples
-
-        # gram_matrix: [features, features], per problem
-        gram_matrix = ops.matmul(ops.swapaxes(x, -1, -2), x)
-        # Ensures numerical stability and symmetry in case of large floating
-        # point activations.
-        gram_matrix = ops.divide(
-            ops.add(gram_matrix, ops.swapaxes(gram_matrix, -1, -2)), 2.0
-        )
-
-        # Decay previous mean and add current per-sample contribution
-        # (factor 2/N)
-        if self.num_samples > 0:
-            self.hessian = ops.multiply(
-                self.hessian, ops.divide(num_prev_samples, total_samples)
-            )
-
-        self.hessian = ops.add(
-            self.hessian,
-            ops.multiply(ops.divide(2.0, total_samples), gram_matrix),
-        )
-
-        self.num_samples = total_samples
-
     def _solve(self, weights, index):
-        hessian = self._problem(self.hessian, index)
-        # A layer the calibration data never reached, or a problem that
-        # saw only zero inputs (an expert that received only zero rows),
-        # has no statistics, not dead inputs: an identity Hessian rounds
-        # it to nearest.
-        live_inputs = ops.not_equal(ops.diagonal(hessian), 0.0)
-        hessian = ops.where(
-            ops.any(live_inputs),
-            hessian,
-            ops.eye(self.rows, dtype="float32"),
-        )
+        hessian = self._problem_hessian(index)
         config = self.config
         codes, scale, zero, g_idx = gptq_quantize_matrix(
             weights,
