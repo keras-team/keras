@@ -2,12 +2,12 @@
 
 `SUPPORTED` is the written (mode, layer) table: a change to the support
 matrix is a change to this table. Every supported pair runs the same
-stages: the life cycle, LoRA, the dtype policy setter, the input
-gradient, the TF SavedModel export and `from_config` with `set_weights`.
-The reversible lookups also run the reverse call with a soft cap. The
-calibration modes refuse `quantize` on one layer, which stays float, and
-also run through `Model.quantize`. Every other pair is refused before
-the layer changes.
+stages: the life cycle (including `.keras`, `.weights.h5`, and
+`from_config` with `set_weights` round trips), LoRA, the dtype policy
+setter, the input gradient, and the TF SavedModel export. The reversible
+lookups also run the reverse call with a soft cap. The calibration modes
+refuse `quantize` on one layer, which stays float, and also run through
+`Model.quantize`. Every other pair is refused before the layer changes.
 
 The table holds the third-party layers of `quantization_test_utils`: a
 layer outside Keras that follows the quantization protocol runs every
@@ -48,6 +48,7 @@ from keras.src.quantizers.quantization_test_utils import layer_inputs
 from keras.src.quantizers.quantization_test_utils import policy_built
 from keras.src.quantizers.quantization_test_utils import tiny_calibration_model
 from keras.src.quantizers.quantization_test_utils import token_dataset
+from keras.src.quantizers.quantizers import abs_max_quantize
 from keras.src.testing import test_utils
 
 
@@ -61,53 +62,37 @@ class ModeCase:
         make_config: Returns the config to quantize with.
         max_error: The largest relative output error against the float
             layer, or `None` for no bound.
-        weight_only: Whether the forward pass is the float forward pass on
-            the dequantized weight.
-        policy_carries_config: Whether the policy name that quantization
-            gives holds every parameter of the config.
     """
 
-    def __init__(
-        self,
-        policy,
-        make_config,
-        max_error,
-        weight_only,
-        policy_carries_config=True,
-    ):
+    def __init__(self, policy, make_config, max_error):
         self.mode = policy.partition("/")[0]
         self.policy_name = f"{policy}_from_float32"
         self.make_config = make_config
         self.max_error = max_error
-        self.weight_only = weight_only
-        self.policy_carries_config = policy_carries_config
 
 
 MODES = {
-    "int8": ModeCase("int8", lambda: None, 0.05, False),
+    "int8": ModeCase("int8", lambda: None, 0.05),
     "int8_weight_only": ModeCase(
         "int8",
         lambda: Int8QuantizationConfig(activation_quantizer=None),
         0.05,
-        True,
-        policy_carries_config=False,
     ),
     "int4_per_channel": ModeCase(
-        "int4/-1", lambda: Int4QuantizationConfig(block_size=-1), 0.3, True
+        "int4/-1", lambda: Int4QuantizationConfig(block_size=-1), 0.3
     ),
     "int4_grouped": ModeCase(
-        "int4/4", lambda: Int4QuantizationConfig(block_size=4), 0.3, True
+        "int4/4", lambda: Int4QuantizationConfig(block_size=4), 0.3
     ),
-    "float8": ModeCase("float8", lambda: None, 0.2, False),
-    "ternary": ModeCase("ternary", lambda: None, None, True),
+    "float8": ModeCase("float8", lambda: None, 0.2),
+    "ternary": ModeCase("ternary", lambda: None, None),
     "gptq": ModeCase(
-        "gptq/4/4", lambda: calibration_config("gptq", group_size=4), 0.3, True
+        "gptq/4/4", lambda: calibration_config("gptq", group_size=4), 0.3
     ),
     "awq": ModeCase(
         "awq/4/4",
         lambda: calibration_config("awq", group_size=4, num_grid_points=5),
         0.3,
-        True,
     ),
 }
 
@@ -131,31 +116,38 @@ SUPPORTED = {
 }
 
 
-def _pairs(keep):
+def _pairs(keep=None, *, supported=True):
     return [
         dict(
             testcase_name=f"{mode_name}_{kind}", mode_name=mode_name, kind=kind
         )
         for mode_name in MODES
         for kind in LAYERS
-        if keep(mode_name, kind)
+        if (kind in SUPPORTED[mode_name]) == supported
+        and (keep is None or keep(mode_name, kind))
     ]
 
 
-PAIRS = _pairs(lambda m, k: k in SUPPORTED[m])
-REFUSED = _pairs(lambda m, k: k not in SUPPORTED[m])
-CALIBRATED_PAIRS = _pairs(
-    lambda m, k: k in SUPPORTED[m] and MODES[m].mode in CALIBRATION_MODES
+PAIRS = _pairs()
+REFUSED = _pairs(supported=False)
+CALIBRATED_PAIRS = _pairs(lambda m, k: MODES[m].mode in CALIBRATION_MODES)
+# `int8_weight_only` shares the `int8_from_float32` policy name with W8A8
+# `int8`, so assigning that policy string cannot select weight-only mode.
+POLICY_PAIRS = _pairs(
+    lambda m, k: (
+        MODES[m].mode not in CALIBRATION_MODES and m != "int8_weight_only"
+    )
 )
-UNCALIBRATED_PAIRS = _pairs(
-    lambda m, k: k in SUPPORTED[m] and MODES[m].mode not in CALIBRATION_MODES
+LORA_PAIRS = _pairs(
+    lambda m, k: (
+        MODES[m].mode not in ("float8", "ternary") and k != "ternary_dense"
+    )
 )
-PROJECTION_PAIRS = _pairs(
-    lambda m, k: k in SUPPORTED[m] and not LAYERS[k].is_lookup
+LORA_REFUSED_PAIRS = _pairs(
+    lambda m, k: MODES[m].mode in ("float8", "ternary") and k != "ternary_dense"
 )
-REVERSIBLE_PAIRS = _pairs(
-    lambda m, k: k in SUPPORTED[m] and k.startswith("reversible")
-)
+PROJECTION_PAIRS = _pairs(lambda m, k: not LAYERS[k].is_lookup)
+REVERSIBLE_PAIRS = _pairs(lambda m, k: k.startswith("reversible"))
 
 
 def _skip_known_gaps(test, mode_name, kind):
@@ -221,18 +213,23 @@ def _variable_table(layer):
     )
 
 
+def _int8_reference_inputs(x):
+    """Inputs rounded and dequantized with default per-row int8 abs-max."""
+    codes, scale = abs_max_quantize(x, axis=-1)
+    return ops.divide(ops.cast(codes, "float32"), scale)
+
+
 def _set_lora_factors(layer, weight_name, scale):
     rng = np.random.default_rng(1)
+    factors = []
     for factor in ("a", "b"):
         variable = getattr(layer, f"lora_{weight_name}_{factor}")
-        variable.assign(scale * rng.standard_normal(variable.shape))
-
-
-def _lora_update(layer, weight_name):
-    """The scaled LoRA update of the weight, in the weight's shape."""
-    a = _numpy(getattr(layer, f"lora_{weight_name}_a"))
-    b = _numpy(getattr(layer, f"lora_{weight_name}_b"))
-    return (layer.lora_alpha / layer.lora_rank) * (a @ b)
+        value = (scale * rng.standard_normal(variable.shape)).astype(
+            standardize_dtype(variable.dtype)
+        )
+        variable.assign(value)
+        factors.append(value)
+    return tuple(factors)
 
 
 def _dequantized(strategy, layer):
@@ -241,7 +238,7 @@ def _dequantized(strategy, layer):
 
 
 def _assert_round_trips(test, layer, x, y, name):
-    """A model of `layer` loads back from `.keras` and `.weights.h5`."""
+    """`layer` reloads from `.keras`, `.weights.h5`, and `set_weights`."""
     model = models.Sequential([layer])
     model(x)
     temp_dir = test.get_temp_dir()
@@ -256,8 +253,11 @@ def _assert_round_trips(test, layer, x, y, name):
     fresh(x)
     fresh.load_weights(path)
     test.assertAllClose(fresh(x), y)
+    from_weights = policy_built(layer)
+    from_weights.set_weights(layer.get_weights())
+    test.assertAllClose(from_weights(x), y)
     if layer.variable_serialization_spec is not None:
-        for reloaded in (loaded.layers[0], fresh.layers[0]):
+        for reloaded in (loaded.layers[0], fresh.layers[0], from_weights):
             test_utils.assert_serialized_variables_equal(test, layer, reloaded)
 
 
@@ -282,9 +282,7 @@ class QuantizationConformanceTest(testing.TestCase):
         self.assertEqual(set(SUPPORTED), set(MODES))
         self.assertEqual(set().union(*SUPPORTED.values()), set(LAYERS))
         modes = {case.mode for case in MODES.values()}
-        self.assertEqual(
-            sorted(modes), sorted(strategy_registry.registered_modes())
-        )
+        self.assertEqual(modes, set(strategy_registry.registered_modes()))
         for mode in modes:
             strategy = strategy_registry.get_strategy(mode)
             self.assertEqual(strategy.owns_weight_storage, mode != "float8")
@@ -301,7 +299,8 @@ class QuantizationConformanceTest(testing.TestCase):
         rng = np.random.default_rng(0)
         layer = build_layer(kind)
         float_shape = tuple(getattr(layer, f"_{weight_name}").shape)
-        float_weights = layer.get_weights()
+        needs_twin = case.mode != "float8" and kind != "ternary_dense"
+        float_weights = layer.get_weights() if needs_twin else None
         x = layer_inputs(kind, rng)
         y_float = _numpy(layer(x))
 
@@ -322,6 +321,7 @@ class QuantizationConformanceTest(testing.TestCase):
             self.assertIsNone(layer.inputs_quantizer)
 
         y = _numpy(layer(x))
+        self.assertEqual(y.shape, y_float.shape)
         if case.max_error is not None:
             self.assertLess(_relative_error(y, y_float), case.max_error)
         if kind == "ternary_dense":
@@ -335,14 +335,18 @@ class QuantizationConformanceTest(testing.TestCase):
             for view, value in zip(views, dequantized):
                 self.assertEqual(tuple(value.shape), view.shape)
             self.assertEqual(views[0].shape, float_shape)
-            # A lookup never quantizes its integer inputs.
-            weight_only = case.weight_only or LAYERS[kind].is_lookup
-            if weight_only and kind != "ternary_dense":
+            if needs_twin:
                 twin = build_layer(kind)
                 twin.set_weights(float_weights)
                 getattr(twin, f"_{weight_name}").assign(dequantized[0])
+                # A lookup never quantizes its integer inputs.
+                ref_x = (
+                    _int8_reference_inputs(x)
+                    if mode_name == "int8" and not LAYERS[kind].is_lookup
+                    else x
+                )
                 self.assertAllClose(
-                    y, twin(x), atol=1e-5, rtol=1e-5, tpu_atol=1e-2
+                    y, twin(ref_x), atol=1e-5, rtol=1e-5, tpu_atol=1e-2
                 )
         else:
             self.assertEqual(views, ())
@@ -369,7 +373,7 @@ class QuantizationConformanceTest(testing.TestCase):
 
         _assert_round_trips(self, layer, x, y, name)
 
-    @parameterized.named_parameters(PAIRS)
+    @parameterized.named_parameters(LORA_PAIRS)
     def test_lora(self, mode_name, kind):
         _skip_known_gaps(self, mode_name, kind)
         case = MODES[mode_name]
@@ -378,48 +382,34 @@ class QuantizationConformanceTest(testing.TestCase):
         rng = np.random.default_rng(0)
         layer = build_layer(kind)
         x = layer_inputs(kind, rng)
-        if kind == "ternary_dense":
-            self.skipTest("The layer has no LoRA.")
-        if case.mode in ("ternary", "float8"):
-            # Refused in either order, before the layer changes.
-            message = (
-                f"lora is not currently supported with {case.mode.upper()}"
-            )
-            lora_first = build_layer(kind)
-            lora_first.enable_lora(2)
-            before = _snapshot(lora_first)
-            with self.assertRaisesRegex(NotImplementedError, message):
-                _quantize(lora_first, case, x)
-            self.assertIsNone(lora_first.quantization_mode)
-            self._assert_unchanged(lora_first, before)
-            _quantize(layer, case, x)
-            before = _snapshot(layer)
-            with self.assertRaisesRegex(NotImplementedError, message):
-                layer.enable_lora(2)
-            self.assertFalse(layer.lora_enabled)
-            self._assert_unchanged(layer, before)
-            return
-
         twin = _twin(kind, layer)
         _quantize(layer, case, x)
 
-        def lora_delta(target):
-            before = _numpy(target(x))
-            target.enable_lora(2)
-            _set_lora_factors(target, weight_name, scale=0.3)
-            return _numpy(target(x)) - before
-
-        # The update rides on the quantized forward in low-rank form.
-        delta = lora_delta(layer)
+        # Use a non-unit lora_alpha / lora_rank ratio (1.5) and compare
+        # against adding the explicit update to the float twin.
+        rank, alpha = 2, 3
+        before = _numpy(layer(x))
+        layer.enable_lora(rank, lora_alpha=alpha)
+        a, b = _set_lora_factors(layer, weight_name, scale=0.3)
+        delta = _numpy(layer(x)) - before
         self.assertGreater(np.abs(delta).max(), 0)
+
+        update = (alpha / rank) * (a @ b)
+        before_twin = _numpy(twin(x))
+        getattr(twin, f"_{weight_name}").assign_add(update)
         self.assertAllClose(
-            delta, lora_delta(twin), atol=1e-5, rtol=1e-5, tpu_atol=1e-2
+            delta,
+            _numpy(twin(x)) - before_twin,
+            atol=1e-5,
+            rtol=1e-5,
+            tpu_atol=1e-2,
         )
 
         # A merged save loads into a layer without LoRA, and its weight
         # carries the update. A calibration mode rounds onto its calibrated
         # grid, which clips the update at the range of each group; this
         # update is large against a group of 4, so the save warns.
+        weight = _dequantized(strategy, layer)
         merged = policy_built(layer)
         if case.mode in CALIBRATION_MODES:
             with self.assertWarnsRegex(UserWarning, "clipped"):
@@ -428,8 +418,6 @@ class QuantizationConformanceTest(testing.TestCase):
             store = _store(layer)
         merged.load_own_variables(store)
         self.assertFalse(merged.lora_enabled)
-        weight = _dequantized(strategy, layer)
-        update = _lora_update(layer, weight_name)
         error = _dequantized(strategy, merged) - weight - update
         if case.mode in CALIBRATION_MODES:
             # The merged weight is still closer to the quantized weight
@@ -441,6 +429,30 @@ class QuantizationConformanceTest(testing.TestCase):
             step = _numpy(strategy.quantized_weights(merged)[0].step_size())
             atol = 1e-2 if testing.uses_tpu() else 1e-5
             self.assertLessEqual(np.max(np.abs(error) - 0.5 * step), atol)
+
+    @parameterized.named_parameters(LORA_REFUSED_PAIRS)
+    def test_lora_refused(self, mode_name, kind):
+        _skip_known_gaps(self, mode_name, kind)
+        case = MODES[mode_name]
+        rng = np.random.default_rng(0)
+        x = layer_inputs(kind, rng)
+        # Refused in either order, before the layer changes.
+        message = f"lora is not currently supported with {case.mode.upper()}"
+        lora_first = build_layer(kind)
+        lora_first.enable_lora(2)
+        before = _snapshot(lora_first)
+        with self.assertRaisesRegex(NotImplementedError, message):
+            _quantize(lora_first, case, x)
+        self.assertIsNone(lora_first.quantization_mode)
+        self._assert_unchanged(lora_first, before)
+
+        layer = build_layer(kind)
+        _quantize(layer, case, x)
+        before = _snapshot(layer)
+        with self.assertRaisesRegex(NotImplementedError, message):
+            layer.enable_lora(2)
+        self.assertFalse(layer.lora_enabled)
+        self._assert_unchanged(layer, before)
 
     @parameterized.named_parameters(REFUSED)
     def test_unsupported_pair_is_refused_before_any_change(
@@ -480,14 +492,18 @@ class QuantizationConformanceTest(testing.TestCase):
             table = _numpy(views[1].dequantize("float32"))
         else:
             table = _numpy(views[0].dequantize("float32")).T
-        if case.weight_only:
-            self.assertAllClose(
-                logits, hidden @ table, atol=1e-4, rtol=1e-5, tpu_atol=1e-2
-            )
-        else:
-            self.assertLess(_relative_error(logits, y_float), case.max_error)
+        ref_hidden = (
+            _numpy(_int8_reference_inputs(hidden))
+            if mode_name == "int8"
+            else hidden
+        )
+        self.assertAllClose(
+            logits, ref_hidden @ table, atol=1e-4, rtol=1e-5, tpu_atol=1e-2
+        )
+        self.assertEqual(logits.shape, y_float.shape)
+        self.assertLess(_relative_error(logits, y_float), case.max_error)
 
-    @parameterized.named_parameters(UNCALIBRATED_PAIRS)
+    @parameterized.named_parameters(POLICY_PAIRS)
     def test_policy_setter(self, mode_name, kind):
         _skip_known_gaps(self, mode_name, kind)
         case = MODES[mode_name]
@@ -513,8 +529,7 @@ class QuantizationConformanceTest(testing.TestCase):
         self.assertEqual(list(twin_store), list(store))
         for key, value in store.items():
             self.assertAllEqual(twin_store[key], value, msg=key)
-        if case.policy_carries_config:
-            self.assertAllClose(twin(x), layer(x))
+        self.assertAllClose(twin(x), layer(x))
 
     @parameterized.named_parameters(CALIBRATED_PAIRS)
     def test_policy_setter_refuses_calibration_modes(self, mode_name, kind):
@@ -575,23 +590,22 @@ class QuantizationConformanceTest(testing.TestCase):
             # the forward pass does with the inputs.
             weight = strategy.quantized_weights(layer)[0]
             reference._kernel.assign(weight.dequantize("float32"))
-            self.assertAllClose(
-                gradient,
-                gradient_of(reference),
-                atol=1e-5,
-                rtol=1e-5,
-                tpu_atol=1e-2,
+        elif case.mode == "float8":
+            # Default float8 scales are 1.0 and ±1 upstream values are exact
+            # in float8_e5m2, so only the kernel's e4m3fn rounding differs.
+            reference._kernel.assign(
+                ops.cast(
+                    ops.cast(reference._kernel, "float8_e4m3fn"), "float32"
+                )
             )
-        elif kind == "ternary_dense":
-            # The float layer's straight-through kernel is the frozen one.
-            self.assertAllClose(
-                gradient, gradient_of(reference), atol=1e-5, rtol=1e-5
-            )
-        else:
-            # float8 rounds the inputs and the kernel to 3 mantissa bits.
-            self.assertLess(
-                _relative_error(gradient, gradient_of(reference)), 0.1
-            )
+        tpu_atol = None if kind == "ternary_dense" else 1e-2
+        self.assertAllClose(
+            gradient,
+            gradient_of(reference),
+            atol=1e-5,
+            rtol=1e-5,
+            tpu_atol=tpu_atol,
+        )
 
     @parameterized.named_parameters(PAIRS)
     @pytest.mark.skipif(
@@ -613,19 +627,6 @@ class QuantizationConformanceTest(testing.TestCase):
         model.export(path, format="tf_saved_model")
         reloaded = export.TFSMLayer(path)
         self.assertAllClose(reloaded(x), y)
-
-    @parameterized.named_parameters(PAIRS)
-    def test_from_config_and_set_weights(self, mode_name, kind):
-        _skip_known_gaps(self, mode_name, kind)
-        case = MODES[mode_name]
-        rng = np.random.default_rng(0)
-        layer = build_layer(kind)
-        x = layer_inputs(kind, rng)
-        _quantize(layer, case, x)
-        new = policy_built(layer)
-        new.set_weights(layer.get_weights())
-        test_utils.assert_serialized_variables_equal(self, layer, new)
-        self.assertAllClose(new(x), layer(x))
 
     @parameterized.named_parameters(CALIBRATED_PAIRS)
     @pytest.mark.requires_trainable_backend

@@ -181,17 +181,16 @@ def tiny_transformer_classifier(
     """
     embed_dim = 32
     num_heads = 4
-    ff_dim = 32
 
     class SimpleTransformerBlock(layers.Layer):
-        def __init__(self, embed_dim, num_heads, ff_dim, **kwargs):
+        def __init__(self, **kwargs):
             super().__init__(**kwargs)
             self.att = layers.MultiHeadAttention(
                 num_heads=num_heads, key_dim=embed_dim // num_heads
             )
             self.ffn = models.Sequential(
                 [
-                    layers.Dense(ff_dim, activation="relu"),
+                    layers.Dense(embed_dim, activation="relu"),
                     layers.Dense(embed_dim),
                 ]
             )
@@ -206,7 +205,7 @@ def tiny_transformer_classifier(
 
     inputs = layers.Input(shape=(sequence_length,), dtype="int32")
     x = layers.Embedding(vocab_size, embed_dim)(inputs)
-    x = SimpleTransformerBlock(embed_dim, num_heads, ff_dim)(x)
+    x = SimpleTransformerBlock()(x)
     x = layers.GlobalAveragePooling1D(data_format="channels_last")(x)
     outputs = layers.Dense(num_classes)(x)
     return models.Model(inputs, outputs)
