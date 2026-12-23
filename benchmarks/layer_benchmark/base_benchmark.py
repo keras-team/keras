@@ -96,7 +96,7 @@ class KerasCoreBenchmarkMetricsCallback(keras.callbacks.Callback):
 
 @functools.cache
 def _environment():
-    backend = keras.backend.backend()
+    backend = keras.config.backend()
     backend_version = getattr(sys.modules.get(backend), "__version__", None)
     if backend_version is None:
         # mlx only sets __version__ on mlx.core.

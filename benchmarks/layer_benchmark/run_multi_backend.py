@@ -67,6 +67,9 @@ def main():
     backends = [b.strip() for b in args.backends.split(",") if b.strip()]
     if not backends:
         parser.error("--backends must not be empty")
+    if args.output_file:
+        output_dir = os.path.dirname(args.output_file) or "."
+        os.makedirs(output_dir, exist_ok=True)
 
     results, failed = {}, []
     for backend in backends:
