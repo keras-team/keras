@@ -106,6 +106,22 @@ def export_openvino(
                     dynamic_shapes=dynamic_shapes,
                     strict=False,
                 )
+                # Lower `aten.subtract` aliases to `aten.sub` for OpenVINO's
+                # FX frontend without decomposing native ops (e.g., SDPA,
+                # one_hot, roll).
+                default_decomps = torch.export.default_decompositions()
+                decomp_table = {
+                    op: default_decomps[op]
+                    for op in (
+                        torch.ops.aten.subtract.Tensor,
+                        torch.ops.aten.subtract.Scalar,
+                    )
+                    if op in default_decomps
+                }
+                if decomp_table:
+                    exported_program = exported_program.run_decompositions(
+                        decomp_table
+                    )
         finally:
             for layer, shapes_dict in saved_build_shapes:
                 layer._build_shapes_dict = shapes_dict
