@@ -1,6 +1,8 @@
 import re
 from collections.abc import MutableMapping
 
+import numpy as np
+
 from keras.src.api_export import keras_export
 from keras.src.optimizers.loss_scale_optimizer import LossScaleOptimizer
 from keras.src.optimizers.optimizer import Optimizer
@@ -365,6 +367,8 @@ class MultiOptimizer(Optimizer):
         self._iterations.assign_add(1)
 
     def finalize_variable_values(self, var_list):
+        if not self.built:
+            return
         optimizer_vars = [[] for _ in range(len(self._inner_optimizers))]
         for var in var_list:
             idx = self._var_to_optimizer_idx[self._var_key(var)]
@@ -383,16 +387,42 @@ class MultiOptimizer(Optimizer):
                 "optimizer weights before calling `set_weights()`."
             )
 
+        all_variables = self.variables
+        if len(weights) != len(all_variables):
+            raise ValueError(
+                "You called `set_weights(weights)` on optimizer "
+                f"'{self.name}' with a weight list of length {len(weights)}, "
+                f"but the optimizer was expecting {len(all_variables)} weights."
+            )
+        normalized_weights = []
+        for variable, weight in zip(all_variables, weights):
+            if getattr(weight, "shape", None) is None:
+                weight = np.asarray(weight)
+            weight_shape = tuple(int(d) for d in weight.shape)
+            if variable.shape != weight_shape:
+                raise ValueError(
+                    f"Optimizer variable {self._var_key(variable)} has shape "
+                    f"{variable.shape} not compatible with provided "
+                    f"weight shape {weight_shape}."
+                )
+            normalized_weights.append(weight)
+
         own_var_count = len(self._variables)
-        for i in range(own_var_count):
-            self._variables[i].assign(weights[i])
+        for variable, weight in zip(
+            self._variables, normalized_weights[:own_var_count]
+        ):
+            variable.assign(weight)
 
         idx = own_var_count
         for opt in self._inner_optimizers:
             num_opt_vars = len(opt.variables)
             if num_opt_vars > 0:
-                opt_weights = weights[idx : idx + num_opt_vars]
-                opt.set_weights(opt_weights)
+                opt_weights = normalized_weights[idx : idx + num_opt_vars]
+                if opt.built:
+                    opt.set_weights(opt_weights)
+                else:
+                    for variable, weight in zip(opt.variables, opt_weights):
+                        variable.assign(weight)
                 idx += num_opt_vars
 
     def get_config(self):
