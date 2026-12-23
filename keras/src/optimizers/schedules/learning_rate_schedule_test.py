@@ -211,6 +211,17 @@ class SqrtDecayTest(testing.TestCase):
         expected = end_lr
         self.assertAllClose(decayed_lr(step), expected, 1e-6)
 
+    @pytest.mark.skipif(backend.backend() != "jax", reason="Requires JAX JIT")
+    def test_at_and_beyond_end_under_jit(self):
+        import jax
+
+        schedule = schedules.PolynomialDecay(
+            0.01, decay_steps=1000, end_learning_rate=0.001, power=0.5
+        )
+        compiled = jax.jit(schedule)
+        self.assertAllClose(compiled(1000), 0.001)
+        self.assertAllClose(compiled(1001), 0.001)
+
     def test_halfway_with_end(self):
         step = 5
         lr = 0.05
