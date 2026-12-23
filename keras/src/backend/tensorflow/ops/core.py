@@ -265,7 +265,14 @@ def cond(pred, true_fn, false_fn):
 
 
 def vectorized_map(function, elements):
-    return tf.vectorized_map(function, elements)
+    def wrapped_function(x):
+        # `tf.vectorized_map` fails on eager tensors captured by `function`
+        # and returned as they are.
+        return tree.map_structure(
+            lambda y: y if y is None else tf.identity(y), function(x)
+        )
+
+    return tf.vectorized_map(wrapped_function, elements)
 
 
 def map(f, xs):
