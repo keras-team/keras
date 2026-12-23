@@ -253,7 +253,7 @@ def _timeseries_dataset_tf(
     # usage).
     num_seqs = end_index - start_index - (sequence_length - 1) * sampling_rate
     if targets is not None:
-        num_seqs = min(num_seqs, len(targets))
+        num_seqs = min(num_seqs, len(targets) - start_index)
     if num_seqs < 2147483647:
         index_dtype = "int32"
     else:
@@ -328,7 +328,7 @@ def _timeseries_dataset_grain(
     # Compute number of sequences and start positions
     num_seqs = end_index - start_index - (sequence_length - 1) * sampling_rate
     if targets is not None:
-        num_seqs = min(num_seqs, len(targets))
+        num_seqs = min(num_seqs, len(targets) - start_index)
 
     start_positions = np.arange(0, num_seqs, sequence_stride)
     if shuffle:
