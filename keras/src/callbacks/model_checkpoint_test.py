@@ -2,6 +2,7 @@ import os
 import warnings
 from unittest import mock
 
+import numpy as np
 import pytest
 
 from keras.src import callbacks

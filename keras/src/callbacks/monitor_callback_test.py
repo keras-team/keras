@@ -84,3 +84,43 @@ class MonitorCallbackTest(testing.TestCase):
         self.assertTrue(monitor_callback._is_improvement(0.5, None))
         self.assertFalse(monitor_callback._is_improvement(0.5, 0))
         self.assertFalse(monitor_callback._is_improvement(0.2, 0.5))
+
+    @pytest.mark.requires_trainable_backend
+    def test_monitor_op_multi_output(self):
+        inp = layers.Input(shape=(2,))
+        o1 = layers.Dense(2, activation="softmax", name="out1")(inp)
+        o2 = layers.Dense(1, name="out2")(inp)
+        model = models.Model(inp, {"out1": o1, "out2": o2})
+        model.compile(
+            optimizer="sgd",
+            loss={"out1": "sparse_categorical_crossentropy", "out2": "mse"},
+            metrics={"out1": "accuracy", "out2": "mae"},
+        )
+        x = np.ones((4, 2))
+        y = {"out1": np.array([0, 1, 0, 1]), "out2": np.zeros((4, 1))}
+
+        cases = [
+            ("loss", ops.less),
+            ("val_loss", ops.less),
+            ("out1_loss", ops.less),
+            ("val_out1_loss", ops.less),
+            ("out2_loss", ops.less),
+            ("val_out2_loss", ops.less),
+            ("out1_accuracy", ops.greater),
+            ("val_out1_accuracy", ops.greater),
+            ("out2_mae", ops.less),
+            ("val_out2_mae", ops.less),
+        ]
+        for monitor, expected_op in cases:
+            es = callbacks.EarlyStopping(
+                monitor=monitor, mode="auto", patience=1
+            )
+            model.fit(
+                x,
+                y,
+                validation_data=(x, y),
+                epochs=1,
+                callbacks=[es],
+                verbose=0,
+            )
+            self.assertEqual(es.monitor_op, expected_op)
