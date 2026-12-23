@@ -593,7 +593,13 @@ def deserialize_keras_object(
         The object described by the `config` dictionary.
     """
     safe_scope_arg = in_safe_mode()  # Enforces SafeModeScope
-    safe_mode = safe_scope_arg if safe_scope_arg is not None else safe_mode
+    if safe_scope_arg is not None:
+        safe_mode = safe_scope_arg
+    elif safe_mode is None:
+        # `None` means unspecified, not unsafe. Only an explicit
+        # `safe_mode=False` (or an ambient `SafeModeScope(False)`)
+        # disables safe mode.
+        safe_mode = True
 
     module_objects = kwargs.pop("module_objects", None)
     custom_objects = custom_objects or {}
