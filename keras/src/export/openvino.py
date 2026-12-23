@@ -2,6 +2,7 @@ import warnings
 
 from keras.src import tree
 from keras.src.backend import config
+from keras.src.backend.common import standardize_shape
 from keras.src.export.export_utils import convert_spec_to_tensor
 from keras.src.export.export_utils import get_input_signature
 from keras.src.export.export_utils import make_tf_tensor_spec
@@ -76,18 +77,42 @@ def export_openvino(
     elif config.backend() == "torch":
         import torch
 
+        dynamic_shapes = _build_torch_dynamic_shapes(input_signature, torch)
+        # Use 2 for dynamic dims to avoid torch.export's 0/1 specialization.
         sample_inputs = tree.map_structure(
-            lambda x: convert_spec_to_tensor(x, replace_none_number=1),
+            lambda x: convert_spec_to_tensor(x, replace_none_number=2),
             input_signature,
         )
         sample_inputs = tuple(sample_inputs)
         if hasattr(model, "eval"):
             model.eval()
-        with warnings.catch_warnings():
-            warnings.filterwarnings("ignore", category=torch.jit.TracerWarning)
-            traced = torch.jit.trace(model, sample_inputs)
-            ov_model = ov.convert_model(traced)
-            set_names(ov_model, sample_inputs)
+        # Snapshot `_build_shapes_dict` across layers so `torch.export.export`
+        # tracing cannot mutate key order (e.g., sorting dict input keys) and
+        # affect subsequent exports.
+        saved_build_shapes = [
+            (layer, _copy_build_shapes(layer._build_shapes_dict))
+            for layer in model._flatten_layers()
+            if getattr(layer, "_build_shapes_dict", None) is not None
+        ]
+        try:
+            with warnings.catch_warnings():
+                warnings.filterwarnings(
+                    "ignore",
+                    message=r".*not properly registered as a submodule.*",
+                )
+                exported_program = torch.export.export(
+                    model,
+                    sample_inputs,
+                    dynamic_shapes=dynamic_shapes,
+                    strict=False,
+                )
+        finally:
+            for layer, shapes_dict in saved_build_shapes:
+                layer._build_shapes_dict = shapes_dict
+        ov_model = ov.convert_model(exported_program)
+        _apply_torch_input_shapes_and_names(
+            ov_model, input_signature, exported_program, ov
+        )
     else:
         raise NotImplementedError(
             "`export_openvino` is only compatible with OpenVINO, "
@@ -98,6 +123,93 @@ def export_openvino(
 
     if actual_verbose:
         io_utils.print_msg(f"Saved OpenVINO IR at '{filepath}'.")
+
+
+def _copy_build_shapes(obj):
+    if isinstance(obj, dict):
+        return {k: _copy_build_shapes(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_copy_build_shapes(v) for v in obj]
+    if isinstance(obj, tuple):
+        if hasattr(obj, "_fields"):
+            return type(obj)(*(_copy_build_shapes(v) for v in obj))
+        return tuple(_copy_build_shapes(v) for v in obj)
+    return obj
+
+
+def _flatten_specs(structure):
+    # Preserve dict insertion order to match `torch.export` (unlike
+    # `tree.flatten`, which sorts dict keys alphabetically).
+    if isinstance(structure, dict):
+        for v in structure.values():
+            yield from _flatten_specs(v)
+    elif isinstance(structure, (list, tuple)):
+        for v in structure:
+            yield from _flatten_specs(v)
+    else:
+        yield structure
+
+
+def _build_torch_dynamic_shapes(input_signature, torch):
+    def _spec_to_dim_dict(spec):
+        return {
+            axis: torch.export.Dim.DYNAMIC
+            for axis, size in enumerate(standardize_shape(spec.shape))
+            if size is None
+        }
+
+    mapped = tree.map_structure(_spec_to_dim_dict, input_signature)
+    return {"args": tuple(mapped)}
+
+
+def _apply_torch_input_shapes_and_names(
+    ov_model, input_signature, exported_program, ov
+):
+    specs = list(_flatten_specs(input_signature))
+    names = list(collect_names(input_signature))
+
+    if len(ov_model.inputs) == len(specs):
+        matched_indices = list(range(len(specs)))
+    else:
+        # OpenVINO's FX frontend can drop unused inputs (e.g., an unused
+        # leading input), so match surviving inputs back to `input_signature`.
+        user_inputs = list(exported_program.graph_signature.user_inputs)
+        placeholder_to_idx = {name: i for i, name in enumerate(user_inputs)}
+        matched_indices = []
+        for ov_input in ov_model.inputs:
+            candidate_names = [
+                ov_input.get_node().get_friendly_name(),
+                *sorted(ov_input.get_names()),
+            ]
+            idx = None
+            for cname in candidate_names:
+                if cname in placeholder_to_idx:
+                    idx = placeholder_to_idx[cname]
+                    break
+                if cname.startswith("input") and cname[5:].isdigit():
+                    parsed = int(cname[5:])
+                    if 0 <= parsed < len(specs):
+                        idx = parsed
+                        break
+            matched_indices.append(idx)
+
+    reshape_map = {}
+    for ov_input, idx in zip(ov_model.inputs, matched_indices):
+        if idx is None:
+            continue
+        spec = specs[idx]
+        reshape_map[ov_input] = ov.PartialShape(
+            [-1 if d is None else d for d in standardize_shape(spec.shape)]
+        )
+    if reshape_map:
+        ov_model.reshape(reshape_map)
+
+    for ov_input, idx in zip(ov_model.inputs, matched_indices):
+        if idx is None:
+            continue
+        name = names[idx]
+        ov_input.get_node().set_friendly_name(name)
+        ov_input.tensor.set_names({name})
 
 
 def collect_names(structure):
