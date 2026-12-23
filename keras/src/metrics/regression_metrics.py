@@ -4,6 +4,8 @@ from keras.src import backend
 from keras.src import initializers
 from keras.src import ops
 from keras.src.api_export import keras_export
+from keras.src.backend.common import get_keras_mask
+from keras.src.losses.loss import apply_mask
 from keras.src.losses.loss import squeeze_or_expand_to_same_rank
 from keras.src.losses.losses import log_cosh
 from keras.src.losses.losses import mean_absolute_error
@@ -237,10 +239,14 @@ class RootMeanSquaredError(reduction_metrics.Mean):
         Returns:
             Update op.
         """
+        mask = get_keras_mask(y_pred)
         y_true = backend.ops.convert_to_tensor(y_true, self._dtype)
         y_pred = backend.ops.convert_to_tensor(y_pred, self._dtype)
         y_true, y_pred = squeeze_or_expand_to_same_rank(y_true, y_pred)
         error_sq = backend.ops.numpy.square(y_pred - y_true)
+        sample_weight = apply_mask(
+            sample_weight, mask, dtype=self._dtype, reduction="sum"
+        )
         return super().update_state(error_sq, sample_weight=sample_weight)
 
     def result(self):
