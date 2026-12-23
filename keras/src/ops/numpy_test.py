@@ -2856,6 +2856,15 @@ class NumpyOneInputOpsStaticShapeTest(testing.TestCase):
         y = KerasTensor((2, 3))
         self.assertEqual(knp.hstack([x, y]).shape, (2, 6))
 
+        # 1-D inputs are concatenated along the first axis.
+        x = KerasTensor((3,))
+        y = KerasTensor((2,))
+        self.assertEqual(knp.hstack([x, y]).shape, (5,))
+
+        # Scalars are promoted to 1-D.
+        x = KerasTensor(())
+        self.assertEqual(knp.hstack([x, x]).shape, (2,))
+
     def test_column_stack(self):
         # 1D tensors
         x = KerasTensor((3,))
