@@ -212,7 +212,9 @@ def stft(
             )
         win = jnp.pad(win, [[l_pad, r_pad]])
     else:
-        win = jnp.ones((sequence_length + l_pad + r_pad), dtype=x.dtype)
+        win = jnp.pad(
+            jnp.ones((sequence_length,), dtype=x.dtype), [[l_pad, r_pad]]
+        )
 
     result = jax.scipy.signal.stft(
         x,
@@ -267,7 +269,9 @@ def istft(
             )
         win = jnp.pad(win, [[l_pad, r_pad]])
     else:
-        win = jnp.ones((sequence_length + l_pad + r_pad), dtype=dtype)
+        win = jnp.pad(
+            jnp.ones((sequence_length,), dtype=dtype), [[l_pad, r_pad]]
+        )
 
     x = jax.scipy.signal.istft(
         x,
@@ -282,7 +286,7 @@ def istft(
     )[-1]
 
     # scale
-    x = x / win.sum() if window is not None else x / sequence_stride
+    x = x / win.sum()
 
     start = 0 if center is False else fft_length // 2
     if length is not None:
