@@ -127,3 +127,22 @@ class PadSequencesTest(testing.TestCase):
                 [[3, 1], [3, 2], [3, 3]],
             ],
         )
+
+    def test_pad_sequences_maxlen_zero(self):
+        a = [[1, 2], [3]]
+        for truncating in ("pre", "post"):
+            for padding in ("pre", "post"):
+                b = sequence_utils.pad_sequences(
+                    a, maxlen=0, truncating=truncating, padding=padding
+                )
+                self.assertEqual(b.shape, (2, 0))
+                self.assertEqual(b.dtype, "int32")
+
+        vec = [[[1, 1]], [[2, 1], [2, 2]]]
+        for truncating in ("pre", "post"):
+            for padding in ("pre", "post"):
+                b = sequence_utils.pad_sequences(
+                    vec, maxlen=0, truncating=truncating, padding=padding
+                )
+                self.assertEqual(b.shape, (2, 0, 2))
+                self.assertEqual(b.dtype, "int32")

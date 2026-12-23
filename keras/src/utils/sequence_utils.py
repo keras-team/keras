@@ -115,11 +115,18 @@ def pad_sequences(
         if not len(s):
             continue  # empty list/array was found
         if truncating == "pre":
-            trunc = s[-maxlen:]
+            # `-0 == 0` in Python slicing, so `s[-0:]` would keep all of `s`.
+            trunc = s[-maxlen:] if maxlen else s[:0]
         elif truncating == "post":
             trunc = s[:maxlen]
         else:
             raise ValueError(f'Truncating type "{truncating}" not understood')
+
+        if padding not in ("pre", "post"):
+            raise ValueError(f'Padding type "{padding}" not understood')
+
+        if not len(trunc):
+            continue
 
         # check `trunc` has expected shape
         trunc = np.asarray(trunc, dtype=dtype)
@@ -132,8 +139,6 @@ def pad_sequences(
 
         if padding == "post":
             x[idx, : len(trunc)] = trunc
-        elif padding == "pre":
-            x[idx, -len(trunc) :] = trunc
         else:
-            raise ValueError(f'Padding type "{padding}" not understood')
+            x[idx, -len(trunc) :] = trunc
     return x
