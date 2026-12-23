@@ -1578,10 +1578,6 @@ class SparseCategoricalCrossentropyTest(testing.TestCase):
             )
             self.assertAllClose(output, expected.sum() / 16.0)
 
-    @pytest.mark.skipif(
-        config.backend() != "torch",
-        reason="Channels-first axis only supported on Torch.",
-    )
     def test_squeezes_singleton_class_dim_on_user_axis(self):
         y_true = np.random.randint(0, 2, size=(2, 1, 4, 4)).astype("float32")
         y_pred = np.random.random((2, 2, 4, 4)).astype("float32")
