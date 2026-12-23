@@ -73,10 +73,7 @@ def export_openvino(
         inputs = tree.map_structure(make_tf_tensor_spec, input_signature)
         decorated_fn = get_concrete_fn(model, inputs, **kwargs)
         ov_model = ov.convert_model(decorated_fn)
-        # tf.function / tf.nest flattens dict inputs in sorted key order,
-        # unlike Torch which preserves dict insertion order, so sort keys here
-        # to keep OpenVINO input names aligned with the converted model inputs.
-        set_names(ov_model, inputs, sort_dict_keys=True)
+        set_names(ov_model, inputs)
     elif config.backend() == "torch":
         import torch
 
@@ -108,16 +105,6 @@ def export_openvino(
                     sample_inputs,
                     dynamic_shapes=dynamic_shapes,
                     strict=False,
-                )
-                # Lower to Core ATen ops supported by OpenVINO's FX frontend,
-                # while keeping scaled_dot_product_attention undecomposed so
-                # OpenVINO maps it to its native ScaledDotProductAttention op.
-                decomp_table = dict(torch.export.default_decompositions())
-                decomp_table.pop(
-                    torch.ops.aten.scaled_dot_product_attention.default, None
-                )
-                exported_program = exported_program.run_decompositions(
-                    decomp_table
                 )
         finally:
             for layer, shapes_dict in saved_build_shapes:
@@ -225,19 +212,16 @@ def _apply_torch_input_shapes_and_names(
         ov_input.tensor.set_names({name})
 
 
-def collect_names(structure, sort_dict_keys=False):
+def collect_names(structure):
     if isinstance(structure, dict):
-        items = (
-            sorted(structure.items()) if sort_dict_keys else structure.items()
-        )
-        for k, v in items:
+        for k, v in structure.items():
             if isinstance(v, (dict, list, tuple)):
-                yield from collect_names(v, sort_dict_keys=sort_dict_keys)
+                yield from collect_names(v)
             else:
                 yield k
     elif isinstance(structure, (list, tuple)):
         for v in structure:
-            yield from collect_names(v, sort_dict_keys=sort_dict_keys)
+            yield from collect_names(v)
     else:
         if hasattr(structure, "name") and structure.name:
             yield structure.name
@@ -245,8 +229,8 @@ def collect_names(structure, sort_dict_keys=False):
             yield "input"
 
 
-def set_names(model, inputs, sort_dict_keys=False):
-    names = list(collect_names(inputs, sort_dict_keys=sort_dict_keys))
+def set_names(model, inputs):
+    names = list(collect_names(inputs))
     for ov_input, name in zip(model.inputs, names):
         ov_input.get_node().set_friendly_name(name)
         ov_input.tensor.set_names({name})

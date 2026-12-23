@@ -181,12 +181,7 @@ class ExportOpenVINOTest(testing.TestCase):
         compiled_model = core.compile_model(ov_model, "CPU")
 
         if isinstance(ref_input, dict):
-            keys = (
-                sorted(ref_input.keys())
-                if config.backend() in ("tensorflow", "jax")
-                else ref_input.keys()
-            )
-            ov_inputs = [ref_input[key] for key in keys]
+            ov_inputs = [ref_input[key] for key in ref_input.keys()]
         else:
             ov_inputs = list(ref_input)
 
@@ -241,12 +236,9 @@ class ExportOpenVINOTest(testing.TestCase):
             lambda x: np.concatenate([x, x], axis=0), ref_input
         )
         if isinstance(bigger_ref_input, dict):
-            bigger_keys = (
-                sorted(bigger_ref_input.keys())
-                if config.backend() in ("tensorflow", "jax")
-                else bigger_ref_input.keys()
-            )
-            bigger_ov_inputs = [bigger_ref_input[key] for key in bigger_keys]
+            bigger_ov_inputs = [
+                bigger_ref_input[key] for key in bigger_ref_input.keys()
+            ]
         else:
             bigger_ov_inputs = list(bigger_ref_input)
         compiled_model(bigger_ov_inputs)
@@ -376,6 +368,8 @@ class ExportOpenVINOTest(testing.TestCase):
         op_types = {op.get_type_name() for op in ov_model.get_ordered_ops()}
         self.assertIn("ScaledDotProductAttention", op_types)
 
-        compiled_model = core.compile_model(ov_model, "CPU")
+        compiled_model = core.compile_model(
+            ov_model, "CPU", {"INFERENCE_PRECISION_HINT": "f32"}
+        )
         ov_output = compiled_model([ref_input])[compiled_model.output(0)]
         self.assertAllClose(ov_output, ref_output, atol=5e-3, rtol=5e-3)
