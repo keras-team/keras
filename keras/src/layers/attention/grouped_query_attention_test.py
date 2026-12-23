@@ -672,6 +672,19 @@ class GroupedQueryAttentionTest(testing.TestCase):
         ):
             layer(query=query, value=value, return_attention_scores=True)
 
+    def test_flash_attention_explicit_false_overrides_global(self):
+        enable_flash_attention()
+        try:
+            layer = layers.GroupedQueryAttention(
+                head_dim=2,
+                num_query_heads=2,
+                num_key_value_heads=2,
+                flash_attention=False,
+            )
+            self.assertFalse(layer._flash_attention)
+        finally:
+            disable_flash_attention()
+
     def test_numpy_integer_sliding_window(self):
         layer = layers.GroupedQueryAttention(
             head_dim=2,
