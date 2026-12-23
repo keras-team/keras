@@ -33,6 +33,30 @@ def _bf16_exact(shape):
     return (np.round(np.random.random(shape) * 256.0) / 256.0).astype("float32")
 
 
+def _patch_coverage(length, size, stride, dilation_rate, padding):
+    """Number of patch elements `extract_patches` reads from each pixel.
+
+    Computed along one spatial dim; the count for a pixel is the product
+    over the dims. With `padding="valid"` the result only spans the extent
+    covered by the patches, which can be shorter than `length`.
+    """
+    effective_size = (size - 1) * dilation_rate + 1
+    if padding == "same":
+        grid = -(-length // stride)
+        pad = max((grid - 1) * stride + effective_size - length, 0) // 2
+    else:
+        grid = (length - effective_size) // stride + 1
+        pad = 0
+        length = (grid - 1) * stride + effective_size
+    coverage = np.zeros(length, dtype="float32")
+    for g in range(grid):
+        for tap in range(size):
+            pixel = g * stride + tap * dilation_rate - pad
+            if 0 <= pixel < length:
+                coverage[pixel] += 1
+    return coverage
+
+
 class ImageOpsDynamicShapeTest(testing.TestCase):
     def setUp(self):
         super().setUp()
@@ -882,6 +906,95 @@ class ImageOpsStaticShapeTest(testing.TestCase):
                     KerasTensor([1, 4, 4, 75]), size=(5, 5), strides=strides
                 )
 
+    def test_reconstruct_patches_dilation_shapes(self):
+        # A 3x3 patch at dilation 2 spans (3 - 1) * 2 + 1 = 5 pixels, so 16
+        # patches at stride 1 cover 15 + 5 = 20.
+        patches = KerasTensor([2, 16, 16, 27])
+        out = kimage.reconstruct_patches(
+            patches, size=(3, 3), strides=1, dilation_rate=2
+        )
+        self.assertEqual(out.shape, (2, 20, 20, 3))
+        out = kimage.reconstruct_patches(
+            patches,
+            size=(3, 3),
+            output_size=(20, 20),
+            strides=1,
+            dilation_rate=2,
+        )
+        self.assertEqual(out.shape, (2, 20, 20, 3))
+        # Per-dim dilation with strides > 1: (7 * 2 + 5, 7 * 2 + 7).
+        out = kimage.reconstruct_patches(
+            KerasTensor([2, 8, 8, 27]),
+            size=(3, 3),
+            strides=(2, 2),
+            dilation_rate=(2, 3),
+        )
+        self.assertEqual(out.shape, (2, 19, 21, 3))
+        # same: the valid output_size range only depends on the stride.
+        out = kimage.reconstruct_patches(
+            KerasTensor([2, 10, 10, 27]),
+            size=(3, 3),
+            output_size=(20, 19),
+            strides=2,
+            padding="same",
+            dilation_rate=3,
+        )
+        self.assertEqual(out.shape, (2, 20, 19, 3))
+        # Unknown grid dims stay unknown.
+        out = kimage.reconstruct_patches(
+            KerasTensor([2, None, 16, 27]),
+            size=(3, 3),
+            strides=1,
+            dilation_rate=2,
+        )
+        self.assertEqual(out.shape, (2, None, 20, 3))
+        # 3D.
+        out = kimage.reconstruct_patches(
+            KerasTensor([1, 5, 5, 5, 54]),
+            size=(3, 3, 3),
+            strides=1,
+            dilation_rate=2,
+        )
+        self.assertEqual(out.shape, (1, 9, 9, 9, 2))
+
+    def test_reconstruct_patches_dilation_output_size_checks(self):
+        # padding="valid" checks output_size against the dilated extent:
+        # (18, 18) would be right for dilation 1 but not for dilation 2.
+        for patches in (
+            np.zeros((1, 16, 16, 27), dtype="float32"),
+            KerasTensor([1, 16, 16, 27]),
+        ):
+            with self.assertRaisesRegex(
+                ValueError, "requires output_size.*dilation_rate=2"
+            ):
+                kimage.reconstruct_patches(
+                    patches,
+                    size=(3, 3),
+                    output_size=(18, 18),
+                    strides=1,
+                    dilation_rate=2,
+                )
+
+    def test_reconstruct_patches_invalid_dilation_rate(self):
+        patches = np.zeros((1, 4, 4, 75), dtype="float32")
+        for dilation_rate in [(2, 2, 2), (0, 2), -1]:
+            with self.assertRaisesRegex(ValueError, "Invalid `dilation_rate`"):
+                kimage.reconstruct_patches(
+                    patches, size=(5, 5), dilation_rate=dilation_rate
+                )
+            with self.assertRaisesRegex(ValueError, "Invalid `dilation_rate`"):
+                kimage.reconstruct_patches(
+                    KerasTensor([1, 4, 4, 75]),
+                    size=(5, 5),
+                    dilation_rate=dilation_rate,
+                )
+        with self.assertRaisesRegex(ValueError, "Invalid `dilation_rate`"):
+            kimage.reconstruct_patches(
+                np.zeros((1, 2, 2, 2, 27), dtype="float32"),
+                size=(3, 3, 3),
+                dilation_rate=(2, 2),
+            )
+
     def test_reconstruct_patches_invalid_reduction(self):
         patches = np.zeros((1, 4, 4, 75), dtype="float32")
         with self.assertRaisesRegex(ValueError, "Invalid `reduction`"):
@@ -926,6 +1039,11 @@ class ImageOpsStaticShapeTest(testing.TestCase):
         self.assertEqual(config["strides"], (5, 5))
         self.assertEqual(config["padding"], "valid")
         self.assertEqual(config["reduction"], "mean")
+        self.assertEqual(config["dilation_rate"], (1, 1))
+        op = kimage.ReconstructPatches(size=(3, 3), strides=1, dilation_rate=2)
+        out = op(np.zeros((1, 16, 16, 27), dtype="float32"))
+        self.assertEqual(tuple(out.shape), (1, 20, 20, 3))
+        self.assertEqual(op.get_config()["dilation_rate"], (2, 2))
 
     def test_map_coordinates(self):
         input = KerasTensor([20, 20, 3])
@@ -3177,22 +3295,22 @@ class ImageOpsCorrectnessTest(testing.TestCase):
         # Under tf.function with unknown spatial dims the patch grid is
         # made of tensors, so the `padding="same"` crop offset is computed
         # with backend ops instead of Python ints. Must match eager exactly.
-        for shape, size, strides in [
-            ((2, 19, 23, 3), (5, 5), (2, 3)),
-            ((1, 7, 10, 6, 1), (3, 4, 2), (2, 3, 1)),
+        for shape, size, strides, dilation_rate in [
+            ((2, 19, 23, 3), (5, 5), (2, 3), (1, 1)),
+            ((1, 7, 10, 6, 1), (3, 4, 2), (2, 3, 1), (1, 1, 1)),
+            ((2, 17, 19, 2), (3, 2), (1, 1), (2, 3)),
+            ((1, 7, 10, 6, 1), (2, 3, 2), (1, 1, 1), (3, 2, 2)),
         ]:
             n = len(size)
             x = _bf16_exact(shape)
-            extract = (
-                kimage.extract_patches if n == 2 else kimage.extract_patches_3d
-            )
-            patches = extract(x, size=size, strides=strides, padding="same")
             kwargs = dict(
                 size=size,
-                output_size=shape[1 : n + 1],
                 strides=strides,
+                dilation_rate=dilation_rate,
                 padding="same",
             )
+            patches = kimage.extract_patches(x, **kwargs)
+            kwargs["output_size"] = shape[1 : n + 1]
             signature = [
                 tf.TensorSpec([None] * (n + 1) + [patches.shape[-1]], "float32")
             ]
@@ -3204,6 +3322,113 @@ class ImageOpsCorrectnessTest(testing.TestCase):
             out = reconstruct(tf.convert_to_tensor(patches))
             self.assertEqual(tuple(out.shape), shape)
             self.assertAllClose(out, x, atol=1e-6)
+
+    def test_reconstruct_patches_run_time_output_size(self):
+        # `output_size` entries may be scalar tensors, on both the tiled
+        # fast path (strides=None) and the conv_transpose path.
+        x = _bf16_exact((2, 13, 14, 3))
+        output_size = tuple(backend.ops.convert_to_tensor(o) for o in (13, 14))
+        for strides in (None, (2, 2)):
+            patches = kimage.extract_patches(
+                x, size=(3, 3), strides=strides, padding="same"
+            )
+            out = kimage.reconstruct_patches(
+                patches,
+                size=(3, 3),
+                output_size=output_size,
+                strides=strides,
+                padding="same",
+            )
+            self.assertEqual(tuple(out.shape), x.shape)
+            self.assertAllClose(out, x, atol=1e-6)
+
+    @pytest.mark.skipif(
+        config.backend() != "tensorflow",
+        reason="Dynamic shapes only exist in TensorFlow graph mode.",
+    )
+    def test_reconstruct_patches_run_time_sizes_tf_function(self):
+        # Under tf.function with unknown spatial dims the sizes are only
+        # known at run time: `padding="valid"` infers `output_size` from
+        # the run-time grid and `padding="same"` takes scalar tensors.
+        for shape, size, strides, dilation_rate in [
+            # Tiled fast path, overlapping, dilated.
+            ((2, 12, 15, 3), (3, 3), None, (1, 1)),
+            ((2, 19, 23, 3), (5, 5), (2, 3), (1, 1)),
+            ((2, 17, 19, 2), (3, 2), (1, 1), (2, 3)),
+            # 3D.
+            ((1, 6, 9, 6, 1), (3, 3, 2), None, (1, 1, 1)),
+            ((1, 7, 10, 6, 1), (2, 3, 2), (1, 1, 1), (3, 2, 2)),
+        ]:
+            n = len(size)
+            x = _bf16_exact(shape)
+            kwargs = dict(
+                size=size, strides=strides, dilation_rate=dilation_rate
+            )
+            signature = [
+                tf.TensorSpec([None] * (n + 1) + [shape[-1]], "float32")
+            ]
+
+            @tf.function(input_signature=signature)
+            def round_trip_valid(images):
+                patches = kimage.extract_patches(
+                    images, padding="valid", **kwargs
+                )
+                return kimage.reconstruct_patches(
+                    patches, padding="valid", **kwargs
+                )
+
+            @tf.function(input_signature=signature)
+            def round_trip_same(images):
+                patches = kimage.extract_patches(
+                    images, padding="same", **kwargs
+                )
+                output_size = tuple(tf.shape(images)[i + 1] for i in range(n))
+                return kimage.reconstruct_patches(
+                    patches, output_size=output_size, padding="same", **kwargs
+                )
+
+            for round_trip in (round_trip_valid, round_trip_same):
+                out = round_trip(tf.convert_to_tensor(x))
+                self.assertEqual(tuple(out.shape), shape)
+                self.assertAllClose(out, x, atol=1e-6)
+
+    @pytest.mark.skipif(
+        config.backend() != "tensorflow",
+        reason="Dynamic shapes only exist in TensorFlow graph mode.",
+    )
+    def test_reconstruct_patches_run_time_sizes_static_grid_tf_function(self):
+        # Scalar-tensor `output_size` entries cannot be checked against
+        # the grid at trace time, even when the grid itself is static.
+        x = _bf16_exact((2, 13, 14, 3))
+        for strides in (None, (2, 2)):
+
+            @tf.function
+            def round_trip(images):
+                patches = kimage.extract_patches(
+                    images, size=(3, 3), strides=strides, padding="same"
+                )
+                return kimage.reconstruct_patches(
+                    patches,
+                    size=(3, 3),
+                    output_size=(tf.shape(images)[1], tf.shape(images)[2]),
+                    strides=strides,
+                    padding="same",
+                )
+
+            self.assertAllClose(round_trip(tf.constant(x)), x, atol=1e-6)
+
+        # The operation reports unknown output dims for an unknown grid,
+        # so it must also run when the grid is only known at run time.
+        op = kimage.ReconstructPatches(size=(3, 3))
+        out = op.symbolic_call(KerasTensor([None, None, None, 27]))
+        self.assertEqual(out.shape, (None, None, None, 3))
+        x = _bf16_exact((2, 12, 15, 3))
+        patches = kimage.extract_patches(x, size=(3, 3))
+        run = tf.function(
+            lambda p: op(p),
+            input_signature=[tf.TensorSpec([None, None, None, 27], "float32")],
+        )
+        self.assertAllClose(run(tf.convert_to_tensor(patches)), x, atol=1e-6)
 
     def test_reconstruct_patches_overlapping_sum(self):
         # reduction="sum" adds overlapping values: on an all-ones image it
@@ -3330,6 +3555,109 @@ class ImageOpsCorrectnessTest(testing.TestCase):
         coverage = np.array([1, 2, 3, 3, 2, 1])
         counts = np.outer(coverage, coverage)[None, :, :, None]
         self.assertAllClose(out, x * counts)
+
+    def test_reconstruct_patches_dilation(self):
+        # Dilated patches round-trip exactly with reduction="mean" on every
+        # pixel that a patch read. Pixels that none read (possible with
+        # strides > 1) come back as zeros, and reduction="sum" returns the
+        # image times the number of reads.
+        for shape, size, strides, dilation_rate, padding in [
+            ((2, 20, 20, 3), (3, 3), (1, 1), (2, 2), "valid"),
+            ((2, 17, 19, 2), (3, 2), (1, 1), (2, 3), "same"),
+            # strides > 1 with dilation_rate > 1 skips pixels.
+            ((2, 21, 22, 3), (3, 3), (2, 2), (2, 2), "valid"),
+            ((2, 19, 23, 1), (2, 3), (3, 2), (3, 2), "same"),
+            # strides == size is only the tiled fast path without dilation.
+            ((2, 18, 18, 2), (3, 3), (3, 3), (2, 2), "valid"),
+            # 3D.
+            ((2, 9, 9, 9, 2), (3, 3, 3), (1, 1, 1), (2, 2, 2), "valid"),
+            ((1, 7, 10, 6, 1), (2, 3, 2), (1, 2, 1), (3, 2, 2), "same"),
+        ]:
+            n = len(size)
+            x = _bf16_exact(shape)
+            kwargs = dict(
+                size=size,
+                strides=strides,
+                dilation_rate=dilation_rate,
+                padding=padding,
+            )
+            patches = kimage.extract_patches(x, **kwargs)
+            if padding == "same":
+                kwargs["output_size"] = shape[1 : n + 1]
+
+            counts = np.ones((), dtype="float32")
+            for i in range(n):
+                coverage = _patch_coverage(
+                    shape[i + 1], size[i], strides[i], dilation_rate[i], padding
+                )
+                counts = counts[..., None] * coverage
+            expected = x[(slice(None), *[slice(0, o) for o in counts.shape])]
+            counts = counts[None, ..., None]
+
+            out = kimage.reconstruct_patches(patches, **kwargs)
+            self.assertEqual(tuple(out.shape), expected.shape)
+            self.assertAllClose(out, expected * (counts > 0), atol=1e-6)
+            out = kimage.reconstruct_patches(patches, reduction="sum", **kwargs)
+            self.assertAllClose(out, expected * counts, atol=1e-5)
+
+    def test_reconstruct_patches_dilation_unsampled_pixels(self):
+        # size 2 at strides 2 and dilation 2 reads pixels 0, 2, 4 and 6 of
+        # each dim: 3 patches span 7 pixels and the odd ones were never
+        # extracted, so they come back as zeros.
+        x = _bf16_exact((2, 8, 8, 3))
+        patches = kimage.extract_patches(
+            x, size=(2, 2), strides=(2, 2), dilation_rate=2
+        )
+        self.assertEqual(tuple(patches.shape), (2, 3, 3, 12))
+        mask = np.array([1, 0, 1, 0, 1, 0, 1], dtype="float32")
+        mask = np.outer(mask, mask)[None, :, :, None]
+        out = kimage.reconstruct_patches(
+            patches, size=(2, 2), strides=2, dilation_rate=2
+        )
+        self.assertEqual(tuple(out.shape), (2, 7, 7, 3))
+        self.assertAllClose(out, x[:, :7, :7] * mask, atol=1e-6)
+
+    def test_reconstruct_patches_dilation_variants(self):
+        # Unbatched input with an int `dilation_rate`.
+        x = _bf16_exact((13, 13, 2))
+        patches = kimage.extract_patches(
+            x, size=(3, 3), strides=(1, 1), dilation_rate=2
+        )
+        out = kimage.reconstruct_patches(
+            patches, size=(3, 3), strides=1, dilation_rate=2
+        )
+        self.assertEqual(tuple(out.shape), x.shape)
+        self.assertAllClose(out, x, atol=1e-6)
+
+        # channels_first: patches are extracted in channels_last and
+        # transposed, as in test_reconstruct_patches_channels_first.
+        x = _bf16_exact((2, 13, 13, 3))
+        patches = kimage.extract_patches(
+            x, size=(3, 3), strides=(1, 1), dilation_rate=2
+        )
+        out = kimage.reconstruct_patches(
+            knp.transpose(patches, (0, 3, 1, 2)),
+            size=(3, 3),
+            strides=1,
+            dilation_rate=2,
+            data_format="channels_first",
+        )
+        self.assertEqual(tuple(out.shape), (2, 3, 13, 13))
+        self.assertAllClose(out, np.transpose(x, (0, 3, 1, 2)), atol=1e-6)
+
+        v = _bf16_exact((1, 7, 7, 7, 2))
+        patches = kimage.extract_patches_3d(
+            v, size=(2, 2, 2), strides=(1, 1, 1), dilation_rate=(2, 2, 2)
+        )
+        out = kimage.reconstruct_patches(
+            knp.transpose(patches, (0, 4, 1, 2, 3)),
+            size=(2, 2, 2),
+            strides=1,
+            dilation_rate=2,
+            data_format="channels_first",
+        )
+        self.assertEqual(tuple(out.shape), (1, 2, 7, 7, 7))
+        self.assertAllClose(out, np.transpose(v, (0, 4, 1, 2, 3)), atol=1e-6)
 
 
 class ImageOpsDtypeTest(testing.TestCase):
