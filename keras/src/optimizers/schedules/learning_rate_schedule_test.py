@@ -137,6 +137,40 @@ class PiecewiseConstantDecayTest(testing.TestCase):
         x_int64.assign(4)
         self.assertAllClose(decayed_lr(x_int64), 0.7, 1e-6)
 
+    def test_vector_step(self):
+        # Vector steps must broadcast across every range, including the
+        # exact boundary values (boundaries are inclusive on the right).
+        decayed_lr = schedules.PiecewiseConstantDecay(
+            [100.0, 110.0], [1.0, 0.5, 0.1]
+        )
+        steps = backend.ops.convert_to_tensor(
+            [0.0, 99.0, 100.0, 101.0, 110.0, 111.0, 150.0]
+        )
+        expected = np.array([1.0, 1.0, 1.0, 0.5, 0.5, 0.1, 0.1])
+        result = decayed_lr(steps)
+        self.assertEqual(tuple(result.shape), (7,))
+        self.assertAllClose(result, expected, 1e-6)
+
+    def test_vector_step_multiple_ranges(self):
+        # More than two boundaries so the middle-range loop runs repeatedly.
+        decayed_lr = schedules.PiecewiseConstantDecay(
+            [100, 110, 120], [1.0, 0.1, 0.01, 0.001]
+        )
+        steps = backend.ops.convert_to_tensor(
+            [-999.0, 100.0, 105.0, 110.0, 115.0, 120.0, 999.0]
+        )
+        expected = np.array([1.0, 1.0, 0.1, 0.1, 0.01, 0.01, 0.001])
+        self.assertAllClose(decayed_lr(steps), expected, 1e-6)
+
+    def test_vector_step_int(self):
+        # Integer vector step; boundaries are cast to the step dtype.
+        decayed_lr = schedules.PiecewiseConstantDecay(
+            [1, 2, 3], [0.4, 0.5, 0.6, 0.7]
+        )
+        steps = backend.ops.convert_to_tensor([0, 1, 2, 3, 4], dtype="int32")
+        expected = np.array([0.4, 0.4, 0.5, 0.6, 0.7])
+        self.assertAllClose(decayed_lr(steps), expected, 1e-6)
+
 
 class LinearDecayTest(testing.TestCase):
     def test_config(self):
