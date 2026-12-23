@@ -575,6 +575,9 @@ def functional_from_config(cls, config, custom_objects=None):
     Returns:
         An instance of `cls`.
     """
+    # Work on a copy so the caller's config is left untouched.
+    config = config.copy()
+
     # Layer instances created during
     # the graph reconstruction process
     created_layers = {}

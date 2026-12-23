@@ -1,3 +1,5 @@
+import copy
+
 import numpy as np
 
 from keras.src import layers
@@ -329,3 +331,14 @@ class StackedRNNTest(testing.TestCase):
         stacked_rnn = layers.RNN(rnn_cells)
         output = stacked_rnn(sequence, mask=mask)
         self.assertAllClose(output, np.array([[0.7793], [0.5998]]), atol=1e-4)
+
+    def test_from_config_does_not_modify_config(self):
+        cells = layers.StackedRNNCells(
+            [layers.SimpleRNNCell(4), layers.SimpleRNNCell(4)]
+        )
+        config = cells.get_config()
+        expected = copy.deepcopy(config)
+        layers.StackedRNNCells.from_config(config)
+        self.assertEqual(config, expected)
+        # The same config can be used again.
+        layers.StackedRNNCells.from_config(config)
