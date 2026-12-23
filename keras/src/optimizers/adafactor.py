@@ -96,14 +96,15 @@ class Adafactor(optimizer.Optimizer):
         self._c = []
         self._v = []
         for var in var_list:
+            var_name = var.path.replace("/", "_")
             if len(var.shape) < 2:
                 # Don't factor if variable is of dimension < 2, but we still
                 # need to create dummy variables as placeholder.
                 self._r.append(
-                    backend.Variable(0, name=var.name, trainable=False)
+                    backend.Variable(0, name=f"{var_name}_row", trainable=False)
                 )
                 self._c.append(
-                    backend.Variable(0, name=var.name, trainable=False)
+                    backend.Variable(0, name=f"{var_name}_col", trainable=False)
                 )
             elif self._overwrite_variable_with_gradient(var):
                 self._r.append(None)
@@ -116,14 +117,14 @@ class Adafactor(optimizer.Optimizer):
                     self.add_variable(
                         shape=r_shape,
                         dtype=var.dtype,
-                        name=var.name,
+                        name=f"{var_name}_row",
                     )
                 )
                 self._c.append(
                     self.add_variable(
                         shape=c_shape,
                         dtype=var.dtype,
-                        name=var.name,
+                        name=f"{var_name}_col",
                     )
                 )
 
