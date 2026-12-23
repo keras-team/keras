@@ -49,6 +49,8 @@ class SwapEMAWeights(Callback):
         self.swap_on_epoch = swap_on_epoch
 
         self._ema_weights_in_model = False
+        self._wrapped_optimizer = None
+        self._orig_finalize_variable_values = None
 
     def _apply_to_ema_optimizers(self, fn):
         if hasattr(self.model.optimizer, "inner_optimizer"):
@@ -94,6 +96,42 @@ class SwapEMAWeights(Callback):
     def _finalize_ema_values(self):
         self._apply_to_ema_optimizers(lambda opt: opt._finalize_ema_values())
 
+    def on_train_begin(self, logs=None):
+        self._ema_weights_in_model = False
+        optimizer = getattr(self.model, "optimizer", None)
+        if (
+            optimizer is not None
+            and hasattr(optimizer, "finalize_variable_values")
+            and not getattr(
+                optimizer.finalize_variable_values,
+                "_is_swap_ema_wrapper",
+                False,
+            )
+        ):
+            orig_finalize = optimizer.finalize_variable_values
+            self._wrapped_optimizer = optimizer
+            self._orig_finalize_variable_values = orig_finalize
+
+            def finalize_wrapper(var_list):
+                if self._ema_weights_in_model:
+                    self._finalize_ema_values()
+                return orig_finalize(var_list)
+
+            finalize_wrapper._is_swap_ema_wrapper = True
+            optimizer.finalize_variable_values = finalize_wrapper
+
+    def on_train_end(self, logs=None):
+        if (
+            self._wrapped_optimizer is not None
+            and self._orig_finalize_variable_values is not None
+        ):
+            self._wrapped_optimizer.finalize_variable_values = (
+                self._orig_finalize_variable_values
+            )
+        self._wrapped_optimizer = None
+        self._orig_finalize_variable_values = None
+        self._ema_weights_in_model = False
+
     def on_epoch_begin(self, epoch, logs=None):
         if self.swap_on_epoch and self._ema_weights_in_model:
             self._swap_variables()
@@ -103,12 +141,6 @@ class SwapEMAWeights(Callback):
         if self.swap_on_epoch and not self._ema_weights_in_model:
             self._swap_variables()
             self._ema_weights_in_model = True
-            # We need to recover EMA weights from the previously swapped weights
-            # in the last epoch. This is because, at the end of the fitting,
-            # `finalize_variable_values` will be called to assign
-            # `_model_variables_moving_average` to `trainable_variables`.
-            if epoch == self.params["epochs"] - 1:
-                self._finalize_ema_values()
 
     def on_test_begin(self, logs=None):
         if not self._ema_weights_in_model:
