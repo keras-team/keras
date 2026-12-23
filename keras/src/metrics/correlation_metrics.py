@@ -23,11 +23,15 @@ def pearson_correlation(y_true, y_pred, axis=-1):
     Returns:
         Pearson Correlation Coefficient tensor.
 
+    Note: Pearson correlation is undefined for a row with zero variance in
+    `y_true` or `y_pred`. Such a row gives 0, not NaN, so in a running mean
+    (as in `PearsonCorrelation`) it moves the mean toward 0.
+
     Example:
 
     >>> y_true = [[0, 1, 0.5], [1, 1, 0.2]]
     >>> y_pred = [[0.1, 0.9, 0.5], [1, 0.9, 0.2]]
-    >>> loss = keras.losses.concordance_correlation(
+    >>> loss = keras.metrics.pearson_correlation(
     ...     y_true, y_pred, axis=-1
     ... ).numpy()
     [1.         0.99339927]
@@ -39,10 +43,23 @@ def pearson_correlation(y_true, y_pred, axis=-1):
     y_true_norm = y_true - ops.mean(y_true, axis=axis, keepdims=True)
     y_pred_norm = y_pred - ops.mean(y_pred, axis=axis, keepdims=True)
 
-    y_true_norm = y_true_norm / ops.std(y_true_norm, axis=axis, keepdims=True)
-    y_pred_norm = y_pred_norm / ops.std(y_pred_norm, axis=axis, keepdims=True)
+    y_true_std = ops.std(y_true_norm, axis=axis, keepdims=True)
+    y_pred_std = ops.std(y_pred_norm, axis=axis, keepdims=True)
 
-    return ops.mean(y_true_norm * y_pred_norm, axis=axis)
+    # Pearson correlation is undefined for a constant row (zero std).
+    # Return 0 for that row instead of NaN, so that one constant row does
+    # not make the running mean of `PearsonCorrelation` NaN.
+    is_degenerate = ops.logical_or(
+        ops.equal(y_true_std, 0.0), ops.equal(y_pred_std, 0.0)
+    )
+    safe_y_true_std = ops.where(ops.equal(y_true_std, 0.0), 1.0, y_true_std)
+    safe_y_pred_std = ops.where(ops.equal(y_pred_std, 0.0), 1.0, y_pred_std)
+
+    y_true_norm = y_true_norm / safe_y_true_std
+    y_pred_norm = y_pred_norm / safe_y_pred_std
+
+    result = ops.mean(y_true_norm * y_pred_norm, axis=axis)
+    return ops.where(ops.squeeze(is_degenerate, axis=axis), 0.0, result)
 
 
 @keras_export("keras.metrics.concordance_correlation")
@@ -104,6 +121,9 @@ class PearsonCorrelation(reduction_metrics.MeanMetricWrapper):
     This metric is widely used in regression tasks where the strength of the
     linear relationship between predictions and true labels is an
     important evaluation criterion.
+
+    Note: a row with zero variance in `y_true` or `y_pred` gives 0, not NaN,
+    so such a row moves the running mean toward 0.
 
     Args:
         name: (Optional) string name of the metric instance.
