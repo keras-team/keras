@@ -382,7 +382,7 @@ class JaxLayer(Layer):
         This is needed because `jax2tf` only supports positional arguments and
         `functools.partial` only supports setting positional arguments starting
         from the left. Our use case is the `training` argument which is
-        typically the righmost argument.
+        typically the rightmost argument.
 
         Args:
           fn: the function to wrap.
