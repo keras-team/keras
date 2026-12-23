@@ -128,13 +128,20 @@ def tf_encode_categorical_inputs(
         )
 
     binary_output = output_mode in ("multi_hot", "one_hot")
+    if inputs.dtype not in (tf.int32, tf.int64):
+        inputs = tf.cast(inputs, "int64")
+    count_dtype = tf.as_dtype(dtype)
+    if count_dtype not in (tf.int32, tf.int64, tf.float32, tf.float64):
+        count_dtype = tf.float32
+    if count_weights is not None:
+        count_weights = tf.cast(count_weights, count_dtype)
     if sparse:
         bincounts = sparse_bincount(
-            inputs, depth, binary_output, dtype, count_weights
+            inputs, depth, binary_output, count_dtype, count_weights
         )
     else:
         bincounts = dense_bincount(
-            inputs, depth, binary_output, dtype, count_weights
+            inputs, depth, binary_output, count_dtype, count_weights
         )
 
     bincounts = tf.cast(bincounts, dtype)
