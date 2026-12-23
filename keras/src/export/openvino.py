@@ -73,43 +73,59 @@ def export_openvino(
         inputs = tree.map_structure(make_tf_tensor_spec, input_signature)
         decorated_fn = get_concrete_fn(model, inputs, **kwargs)
         ov_model = ov.convert_model(decorated_fn)
-        set_names(ov_model, inputs)
+        # tf.function / tf.nest flattens dict inputs in sorted key order,
+        # unlike Torch which preserves dict insertion order, so sort keys here
+        # to keep OpenVINO input names aligned with the converted model inputs.
+        set_names(ov_model, inputs, sort_dict_keys=True)
     elif config.backend() == "torch":
         import torch
 
         dynamic_shapes = _build_torch_dynamic_shapes(input_signature, torch)
         # Use 2 for dynamic dims to avoid torch.export's 0/1 specialization.
-        replace_none_number = 2 if dynamic_shapes is not None else 1
         sample_inputs = tree.map_structure(
-            lambda x: convert_spec_to_tensor(
-                x, replace_none_number=replace_none_number
-            ),
+            lambda x: convert_spec_to_tensor(x, replace_none_number=2),
             input_signature,
         )
         sample_inputs = tuple(sample_inputs)
         if hasattr(model, "eval"):
             model.eval()
-        with warnings.catch_warnings():
-            warnings.filterwarnings(
-                "ignore",
-                message=r".*not properly registered as a submodule.*",
-            )
-            exported_program = torch.export.export(
-                model,
-                sample_inputs,
-                dynamic_shapes=dynamic_shapes,
-                strict=False,
-            )
-            # Lower to Core ATen ops supported by OpenVINO's FX frontend.
-            exported_program = exported_program.run_decompositions()
-        ov_inputs = [
-            ov.PartialShape(
-                [-1 if d is None else d for d in standardize_shape(spec.shape)]
-            )
-            for spec in _flatten_specs(input_signature)
+        # Snapshot `_build_shapes_dict` across layers so `torch.export.export`
+        # tracing cannot mutate key order (e.g., sorting dict input keys) and
+        # affect subsequent exports.
+        saved_build_shapes = [
+            (layer, _copy_build_shapes(layer._build_shapes_dict))
+            for layer in model._flatten_layers()
+            if getattr(layer, "_build_shapes_dict", None) is not None
         ]
-        ov_model = ov.convert_model(exported_program, input=ov_inputs)
-        set_names(ov_model, input_signature)
+        try:
+            with warnings.catch_warnings():
+                warnings.filterwarnings(
+                    "ignore",
+                    message=r".*not properly registered as a submodule.*",
+                )
+                exported_program = torch.export.export(
+                    model,
+                    sample_inputs,
+                    dynamic_shapes=dynamic_shapes,
+                    strict=False,
+                )
+                # Lower to Core ATen ops supported by OpenVINO's FX frontend,
+                # while keeping scaled_dot_product_attention undecomposed so
+                # OpenVINO maps it to its native ScaledDotProductAttention op.
+                decomp_table = dict(torch.export.default_decompositions())
+                decomp_table.pop(
+                    torch.ops.aten.scaled_dot_product_attention.default, None
+                )
+                exported_program = exported_program.run_decompositions(
+                    decomp_table
+                )
+        finally:
+            for layer, shapes_dict in saved_build_shapes:
+                layer._build_shapes_dict = shapes_dict
+        ov_model = ov.convert_model(exported_program)
+        _apply_torch_input_shapes_and_names(
+            ov_model, input_signature, exported_program, ov
+        )
     else:
         raise NotImplementedError(
             "`export_openvino` is only compatible with OpenVINO, "
@@ -122,7 +138,21 @@ def export_openvino(
         io_utils.print_msg(f"Saved OpenVINO IR at '{filepath}'.")
 
 
+def _copy_build_shapes(obj):
+    if isinstance(obj, dict):
+        return {k: _copy_build_shapes(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_copy_build_shapes(v) for v in obj]
+    if isinstance(obj, tuple):
+        if hasattr(obj, "_fields"):
+            return type(obj)(*(_copy_build_shapes(v) for v in obj))
+        return tuple(_copy_build_shapes(v) for v in obj)
+    return obj
+
+
 def _flatten_specs(structure):
+    # Preserve dict insertion order to match `torch.export` (unlike
+    # `tree.flatten`, which sorts dict keys alphabetically).
     if isinstance(structure, dict):
         for v in structure.values():
             yield from _flatten_specs(v)
@@ -134,36 +164,80 @@ def _flatten_specs(structure):
 
 
 def _build_torch_dynamic_shapes(input_signature, torch):
-    has_dynamic = False
-
     def _spec_to_dim_dict(spec):
-        nonlocal has_dynamic
-        dims = {
-            axis: torch.export.Dim.AUTO
+        return {
+            axis: torch.export.Dim.DYNAMIC
             for axis, size in enumerate(standardize_shape(spec.shape))
             if size is None
         }
-        if dims:
-            has_dynamic = True
-            return dims
-        return None
 
     mapped = tree.map_structure(_spec_to_dim_dict, input_signature)
-    if not has_dynamic:
-        return None
     return {"args": tuple(mapped)}
 
 
-def collect_names(structure):
+def _apply_torch_input_shapes_and_names(
+    ov_model, input_signature, exported_program, ov
+):
+    specs = list(_flatten_specs(input_signature))
+    names = list(collect_names(input_signature))
+
+    if len(ov_model.inputs) == len(specs):
+        matched_indices = list(range(len(specs)))
+    else:
+        # OpenVINO's FX frontend can drop unused inputs (e.g., an unused
+        # leading input), so match surviving inputs back to `input_signature`.
+        user_inputs = list(exported_program.graph_signature.user_inputs)
+        placeholder_to_idx = {name: i for i, name in enumerate(user_inputs)}
+        matched_indices = []
+        for ov_input in ov_model.inputs:
+            candidate_names = [
+                ov_input.get_node().get_friendly_name(),
+                *sorted(ov_input.get_names()),
+            ]
+            idx = None
+            for cname in candidate_names:
+                if cname in placeholder_to_idx:
+                    idx = placeholder_to_idx[cname]
+                    break
+                if cname.startswith("input") and cname[5:].isdigit():
+                    parsed = int(cname[5:])
+                    if 0 <= parsed < len(specs):
+                        idx = parsed
+                        break
+            matched_indices.append(idx)
+
+    reshape_map = {}
+    for ov_input, idx in zip(ov_model.inputs, matched_indices):
+        if idx is None:
+            continue
+        spec = specs[idx]
+        reshape_map[ov_input] = ov.PartialShape(
+            [-1 if d is None else d for d in standardize_shape(spec.shape)]
+        )
+    if reshape_map:
+        ov_model.reshape(reshape_map)
+
+    for ov_input, idx in zip(ov_model.inputs, matched_indices):
+        if idx is None:
+            continue
+        name = names[idx]
+        ov_input.get_node().set_friendly_name(name)
+        ov_input.tensor.set_names({name})
+
+
+def collect_names(structure, sort_dict_keys=False):
     if isinstance(structure, dict):
-        for k, v in structure.items():
+        items = (
+            sorted(structure.items()) if sort_dict_keys else structure.items()
+        )
+        for k, v in items:
             if isinstance(v, (dict, list, tuple)):
-                yield from collect_names(v)
+                yield from collect_names(v, sort_dict_keys=sort_dict_keys)
             else:
                 yield k
     elif isinstance(structure, (list, tuple)):
         for v in structure:
-            yield from collect_names(v)
+            yield from collect_names(v, sort_dict_keys=sort_dict_keys)
     else:
         if hasattr(structure, "name") and structure.name:
             yield structure.name
@@ -171,8 +245,8 @@ def collect_names(structure):
             yield "input"
 
 
-def set_names(model, inputs):
-    names = list(collect_names(inputs))
+def set_names(model, inputs, sort_dict_keys=False):
+    names = list(collect_names(inputs, sort_dict_keys=sort_dict_keys))
     for ov_input, name in zip(model.inputs, names):
         ov_input.get_node().set_friendly_name(name)
         ov_input.tensor.set_names({name})
