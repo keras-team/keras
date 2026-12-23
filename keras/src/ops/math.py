@@ -325,9 +325,8 @@ def in_top_k(targets, predictions, k):
     ... [[0.1, 0.4, 0.6, 0.9, 0.5],
     ...  [0.1, 0.7, 0.9, 0.8, 0.3],
     ...  [0.1, 0.6, 0.9, 0.9, 0.5]])
-    >>> result = keras.ops.in_top_k(targets, predictions, k=3)
-    >>> keras.ops.convert_to_numpy(result).tolist()
-    [True, False, True]
+    >>> keras.ops.in_top_k(targets, predictions, k=3)
+    array([ True, False,  True], dtype=bool)
     """
     if any_symbolic_tensors((targets, predictions)):
         return InTopK(k).symbolic_call(targets, predictions)
