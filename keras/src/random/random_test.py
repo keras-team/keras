@@ -113,7 +113,12 @@ class RandomCorrectnessTest(testing.TestCase):
         self.assertEqual(res.shape, tuple(shape))
         self.assertEqual(res.shape, np_res.shape)
         self.assertLessEqual(ops.max(res), mean + 2 * stddev)
-        self.assertGreaterEqual(ops.max(res), mean - 2 * stddev)
+        self.assertGreaterEqual(ops.min(res), mean - 2 * stddev)
+
+    def test_truncated_normal_large_bounds(self):
+        res = random.truncated_normal((1_000_000,), mean=1.5, stddev=0.5, seed=0)
+        self.assertGreaterEqual(float(ops.min(res)), 1.5 - 2 * 0.5)
+        self.assertLessEqual(float(ops.max(res)), 1.5 + 2 * 0.5)
 
     def test_dropout(self):
         x = ops.ones((10, 10))
