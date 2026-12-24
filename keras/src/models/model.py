@@ -148,7 +148,7 @@ class Model(Trainer, Layer):
             return Functional.__new__(Functional, *args, **kwargs)
         obj = super().__new__(cls)
         # `Layer.__new__` records this too, but it gets no arguments here.
-        obj._autocast_disabled_by_caller = not kwargs.get("autocast", True)
+        obj._autocast_set_by_caller = "autocast" in kwargs
         return typing.cast(cls, obj)
 
     def __init__(self, *args, **kwargs):

@@ -1646,6 +1646,18 @@ class LayerTest(testing.TestCase):
 
         self.assertNotIn("autocast", layers.Dense(2).get_config())
 
+    def test_serialize_autocast_overrides_subclass_default(self):
+        class AutocastOffByDefault(layers.Layer):
+            def __init__(self, autocast=False, **kwargs):
+                super().__init__(autocast=autocast, **kwargs)
+
+            def get_config(self):
+                return super().get_config()
+
+        layer = AutocastOffByDefault(autocast=True)
+        restored = AutocastOffByDefault.from_config(layer.get_config())
+        self.assertTrue(restored.autocast)
+
     def test_serialize_autocast_set_by_subclass(self):
         class NoAutocast(layers.Layer):
             def __init__(self, units, **kwargs):
