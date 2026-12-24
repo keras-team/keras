@@ -106,10 +106,7 @@ def _convert_to_numpy(structure):
 
 
 def _normalize_name(name):
-    normalized = name.split(":")[0]
-    if normalized.startswith("serving_default_"):
-        normalized = normalized[len("serving_default_") :]
-    return normalized
+    return name.split(":")[0].removeprefix("serving_default_")
 
 
 def _set_interpreter_inputs(interpreter, inputs):
