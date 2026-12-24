@@ -146,7 +146,10 @@ class Model(Trainer, Layer):
             from keras.src.models.functional import Functional
 
             return Functional.__new__(Functional, *args, **kwargs)
-        return typing.cast(cls, super().__new__(cls))
+        obj = super().__new__(cls)
+        # `Layer.__new__` records this too, but it gets no arguments here.
+        obj._autocast_disabled_by_caller = not kwargs.get("autocast", True)
+        return typing.cast(cls, obj)
 
     def __init__(self, *args, **kwargs):
         Trainer.__init__(self)
