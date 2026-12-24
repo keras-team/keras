@@ -437,7 +437,7 @@ def any(x, axis=None, keepdims=False):
 
 
 def append(x1, x2, axis=None):
-    x1, x2 = convert_to_tensor(x1), convert_to_tensor(x2)
+    x1, x2, _ = convert_to_tensors_of_same_dtype(x1, x2)
     if axis is None:
         return torch.cat((x1.flatten(), x2.flatten()))
     return torch.cat((x1, x2), dim=axis)
@@ -1732,7 +1732,7 @@ def ones_like(x, dtype=None):
 
 
 def outer(x1, x2):
-    x1, x2 = convert_to_tensor(x1), convert_to_tensor(x2)
+    x1, x2, _ = convert_to_tensors_of_same_dtype(x1, x2)
     return torch.outer(x1.flatten(), x2.flatten())
 
 
@@ -2280,8 +2280,7 @@ def vectorize(pyfunc, *, excluded=None, signature=None):
 def where(condition, x1=None, x2=None):
     condition = convert_to_tensor(condition, dtype=bool)
     if x1 is not None and x2 is not None:
-        x1 = convert_to_tensor(x1)
-        x2 = convert_to_tensor(x2)
+        x1, x2, _ = convert_to_tensors_of_same_dtype(x1, x2)
         return torch.where(condition, x1, x2)
     else:
         # `torch.where(condition)` returns a tuple of tensors.
