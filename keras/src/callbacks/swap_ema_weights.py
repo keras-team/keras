@@ -1,7 +1,4 @@
-from keras.src import backend
-from keras.src import ops
 from keras.src.api_export import keras_export
-from keras.src.backend import config
 from keras.src.callbacks.callback import Callback
 
 
@@ -53,68 +50,7 @@ class SwapEMAWeights(Callback):
 
         self._ema_weights_in_model = False
 
-    def _tf_swap_variables(self, optimizer):
-        variables = optimizer._trainable_variables
-        for var, average_var in zip(
-            variables,
-            optimizer._model_variables_moving_average,
-        ):
-            if isinstance(var, backend.Variable):
-                var = var.value
-            if isinstance(average_var, backend.Variable):
-                average_var = average_var.value
-            # swap using addition to prevent variable creation
-            optimizer._distribution_strategy.extended.update(
-                var,
-                lambda a, b: a.assign_add(b),
-                args=(average_var,),
-            )
-            optimizer._distribution_strategy.extended.update(
-                var,
-                lambda a, b: b.assign(a - b),
-                args=(average_var,),
-            )
-            optimizer._distribution_strategy.extended.update(
-                var,
-                lambda a, b: a.assign(a - b),
-                args=(average_var,),
-            )
-
-    def _backend_swap_variables(self, optimizer):
-        variables = optimizer._trainable_variables
-        for var, average_var in zip(
-            variables,
-            optimizer._model_variables_moving_average,
-        ):
-            temporary_variable = ops.convert_to_numpy(var)
-            var.assign(average_var)
-            average_var.assign(temporary_variable)
-
-    def _tf_finalize_ema_values(self, optimizer):
-        variables = optimizer._trainable_variables
-        for var, average_var in zip(
-            variables,
-            optimizer._model_variables_moving_average,
-        ):
-            if isinstance(var, backend.Variable):
-                var = var.value
-            if isinstance(average_var, backend.Variable):
-                average_var = average_var.value
-            optimizer._distribution_strategy.extended.update(
-                average_var,
-                lambda a, b: a.assign(b),
-                args=(var,),
-            )
-
-    def _backend_finalize_ema_values(self, optimizer):
-        variables = optimizer._trainable_variables
-        for var, average_var in zip(
-            variables,
-            optimizer._model_variables_moving_average,
-        ):
-            average_var.assign(var)
-
-    def _apply_to_ema_optimizers(self, tf_fn, backend_fn):
+    def _apply_to_ema_optimizers(self, fn):
         if hasattr(self.model.optimizer, "inner_optimizer"):
             # LossScaleOptimizer
             optimizer = self.model.optimizer.inner_optimizer
@@ -140,10 +76,7 @@ class SwapEMAWeights(Callback):
                             "`use_ema=True` is set on the optimizer. "
                             f"Received: use_ema={opt.use_ema}"
                         )
-                    if config.backend() == "tensorflow":
-                        tf_fn(opt)
-                    else:
-                        backend_fn(opt)
+                    fn(opt)
         else:
             if not hasattr(optimizer, "_model_variables_moving_average"):
                 raise ValueError(
@@ -151,20 +84,15 @@ class SwapEMAWeights(Callback):
                     "`use_ema=True` is set on the optimizer. "
                     f"Received: use_ema={optimizer.use_ema}"
                 )
-            if config.backend() == "tensorflow":
-                tf_fn(optimizer)
-            else:
-                backend_fn(optimizer)
+            fn(optimizer)
 
     def _swap_variables(self):
         self._apply_to_ema_optimizers(
-            self._tf_swap_variables, self._backend_swap_variables
+            lambda opt: opt._swap_model_variables_with_average_value()
         )
 
     def _finalize_ema_values(self):
-        self._apply_to_ema_optimizers(
-            self._tf_finalize_ema_values, self._backend_finalize_ema_values
-        )
+        self._apply_to_ema_optimizers(lambda opt: opt._finalize_ema_values())
 
     def on_epoch_begin(self, epoch, logs=None):
         if self.swap_on_epoch and self._ema_weights_in_model:

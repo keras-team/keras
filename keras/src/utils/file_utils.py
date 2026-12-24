@@ -648,6 +648,20 @@ def copy(src, dst):
     return shutil.copy(src, dst)
 
 
+def rename(src, dst):
+    """Renames `src` to `dst`, replacing `dst` if it already exists.
+
+    For local paths this uses `os.replace`, which is atomic when `src` and
+    `dst` are on the same filesystem. For remote paths, atomicity depends on
+    the underlying filesystem.
+    """
+    if _is_remote_path_or_raise(src) or _is_remote_path_or_raise(dst):
+        if gfile.available:
+            return gfile.rename(src, dst, overwrite=True)
+        return epath.Path(src).replace(dst)
+    return os.replace(src, dst)
+
+
 def makedirs(path):
     if _is_remote_path_or_raise(path):
         if gfile.available:

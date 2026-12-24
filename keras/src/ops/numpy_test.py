@@ -4656,7 +4656,7 @@ class NumpyTwoInputOpsCorrectnessTest(testing.TestCase):
         start = np.array(0.3, dtype="float32")
         stop = np.array(1.4, dtype="float32")
         self.assertAllEqual(
-            knp.logspace(start, stop, 3)[-1], np.power(10, stop)
+            knp.logspace(start, stop, 3)[-1], knp.power(10, stop)
         )
 
     def test_maximum(self):
@@ -7327,7 +7327,10 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
         x = np.array([np.nan, -2.0, 0.0, 3.0], dtype="float32")
         self.assertAllClose(knp.sign(x), np.sign(x))
 
-    def test_signbit(self):
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_signbit(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = np.array([[0.0, -0.0, -1.1e-45], [1.1e-38, 2, -1]])
         self.assertAllClose(knp.signbit(x), np.signbit(x))
         self.assertAllClose(knp.Signbit()(x), np.signbit(x))
@@ -12846,8 +12849,12 @@ class NumpyDtypeTest(testing.TestCase):
             expected_dtype,
         )
 
-    @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
-    def test_signbit(self, dtype):
+    @parameterized.named_parameters(
+        named_product(BACKEND_AGNOSTIC_OPS, dtype=ALL_DTYPES)
+    )
+    def test_signbit(self, backend_agnostic_ops, dtype):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         import jax.numpy as jnp
 
         x = knp.ones((), dtype=dtype)
