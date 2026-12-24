@@ -230,7 +230,7 @@ class BaseTrainer:
         self.predict_function = None
 
         self._compile_config = serialization_lib.SerializableDict(
-            optimizer=optimizer,
+            optimizer=self.optimizer,
             loss=loss,
             loss_weights=loss_weights,
             metrics=metrics,
