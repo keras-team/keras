@@ -124,6 +124,29 @@ class OptimizerTest(testing.TestCase):
             [[1.71, 2.71], [3.71, 4.71]],
         )
 
+    @parameterized.parameters(None, 3)
+    def test_ema_with_gradient_accumulation(self, overwrite_frequency):
+        variable = backend.Variable([5.0])
+        grad = backend.ops.convert_to_tensor([1.0])
+        optimizer = optimizers.SGD(
+            learning_rate=1.0,
+            use_ema=True,
+            ema_momentum=0.5,
+            ema_overwrite_frequency=overwrite_frequency,
+            gradient_accumulation_steps=2,
+        )
+        optimizer.apply_gradients([(grad, variable)])
+        self.assertAllClose(optimizer._model_variables_moving_average[0], [5.0])
+        for _ in range(4):
+            optimizer.apply_gradients([(grad, variable)])
+        # The fifth batch has not completed an optimizer step.
+        self.assertAllClose(variable, [3.0])
+        self.assertAllClose(optimizer._model_variables_moving_average[0], [3.5])
+        optimizer.apply_gradients([(grad, variable)])
+        self.assertAllClose(variable, [2.75 if overwrite_frequency else 2.0])
+        optimizer.finalize_variable_values([variable])
+        self.assertAllClose(variable, [2.75])
+
     @pytest.mark.requires_trainable_backend
     def test_ema_with_model_fit(self):
         x_train = np.ones((1, 1)).astype("float32")
