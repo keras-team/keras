@@ -437,7 +437,7 @@ def any(x, axis=None, keepdims=False):
 
 
 def append(x1, x2, axis=None):
-    x1, x2 = convert_to_tensor(x1), convert_to_tensor(x2)
+    x1, x2, _ = convert_to_tensors_of_same_dtype(x1, x2)
     if axis is None:
         return torch.cat((x1.flatten(), x2.flatten()))
     return torch.cat((x1, x2), dim=axis)
@@ -1732,7 +1732,7 @@ def ones_like(x, dtype=None):
 
 
 def outer(x1, x2):
-    x1, x2 = convert_to_tensor(x1), convert_to_tensor(x2)
+    x1, x2, _ = convert_to_tensors_of_same_dtype(x1, x2)
     return torch.outer(x1.flatten(), x2.flatten())
 
 
