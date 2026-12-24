@@ -931,7 +931,7 @@ def _restore_quantized_policy(saveable, store):
     policy_name = store.metadata.get(_QUANTIZED_POLICY_KEY)
     if policy_name is None or not getattr(saveable, "built", False):
         return
-    if saveable.quantization_mode is not None:
+    if getattr(saveable, "quantization_mode", None) is not None:
         return
     saveable.dtype_policy = policy_name
 
@@ -1435,7 +1435,7 @@ class H5IOStore:
         if attrs is None:
             return {}
         return {
-            key: value.decode() if isinstance(value, bytes) else value
+            key: value.decode() if hasattr(value, "decode") else value
             for key, value in attrs.items()
         }
 
