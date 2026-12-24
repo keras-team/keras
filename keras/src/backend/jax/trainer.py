@@ -11,6 +11,8 @@ from keras.src import tree
 from keras.src.backend import config
 from keras.src.backend import distribution_lib as jax_distribution_lib
 from keras.src.backend.common import StatelessScope
+from keras.src.backend.common.masking import get_keras_mask
+from keras.src.backend.common.masking import set_keras_mask
 from keras.src.backend.config import is_nnx_enabled
 from keras.src.distribution import distribution_lib
 from keras.src.trainers import trainer as base_trainer
@@ -184,9 +186,13 @@ class Trainer(base_trainer.BaseTrainer):
             mapping = list(zip(self.optimizer.variables, optimizer_variables))
             with StatelessScope(state_mapping=mapping):
                 loss = self.optimizer.scale_loss(loss)
+        # Arrays returned from `jax.value_and_grad` lose their `_keras_mask`
+        # attribute, so return the masks separately.
+        y_pred_masks = [get_keras_mask(t) for t in tree.flatten(y_pred)]
         return loss, (
             unscaled_loss,
             y_pred,
+            y_pred_masks,
             non_trainable_variables,
             metrics_variables,
         )
@@ -237,9 +243,16 @@ class Trainer(base_trainer.BaseTrainer):
             training=True,
             optimizer_variables=optimizer_variables,
         )
-        (unscaled_loss, y_pred, non_trainable_variables, metrics_variables) = (
-            aux
-        )
+        (
+            unscaled_loss,
+            y_pred,
+            y_pred_masks,
+            non_trainable_variables,
+            metrics_variables,
+        ) = aux
+        for t, mask in zip(tree.flatten(y_pred), y_pred_masks):
+            if mask is not None:
+                set_keras_mask(t, mask)
 
         (
             trainable_variables,
@@ -276,9 +289,13 @@ class Trainer(base_trainer.BaseTrainer):
             sample_weight,
             training=False,
         )
-        (unscaled_loss, y_pred, non_trainable_variables, metrics_variables) = (
-            aux
-        )
+        (
+            unscaled_loss,
+            y_pred,
+            _,
+            non_trainable_variables,
+            metrics_variables,
+        ) = aux
 
         logs, metrics_variables = self._update_metrics_variables(
             metrics_variables, unscaled_loss, x, y, y_pred, sample_weight
