@@ -30,6 +30,15 @@ class LossScaleOptimizerTest(testing.TestCase):
         optimizer = LossScaleOptimizer(inner_optimizer)
         self.run_class_serialization_test(optimizer)
 
+    def test_set_weights_restores_inner_optimizer(self):
+        variables = [backend.Variable([1.0, 2.0])]
+        optimizer = LossScaleOptimizer(SGD(momentum=0.9))
+        optimizer.build(variables)
+        weights = [np.ones_like(v.numpy()) for v in optimizer.variables]
+        optimizer.set_weights(weights)
+        for variable, expected in zip(optimizer.variables, weights):
+            self.assertAllClose(variable, expected)
+
     def test_apply_with_no_vars(self):
         self._skip_test_for_stateless(False)
 

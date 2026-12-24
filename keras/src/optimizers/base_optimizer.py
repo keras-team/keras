@@ -747,7 +747,7 @@ class BaseOptimizer(KerasSaveable):
                 "`optimizer.build(trainable_variables)` to create the "
                 "optimizer weights before calling `set_weights()`."
             )
-        for variable, weight in zip(self._variables, weights):
+        for variable, weight in zip(self.variables, weights):
             if variable.shape != weight.shape:
                 raise ValueError(
                     f"Optimizer variable {self._var_key(variable)} has shape "
