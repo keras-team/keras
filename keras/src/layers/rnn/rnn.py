@@ -338,7 +338,7 @@ class RNN(Layer):
 
     def reset_state(self):
         if self.states is not None:
-            for v in self.states:
+            for v in tree.flatten(self.states):
                 # Do not read `v.value`, the JAX trainer clears it during `fit`.
                 v.assign(ops.zeros(v.shape, dtype=v.dtype))
 

@@ -372,6 +372,13 @@ class RNNTest(testing.TestCase):
             "bidirectional",
             lambda: layers.Bidirectional(layers.LSTM(5, stateful=True)),
         ),
+        (
+            "stacked",
+            lambda: layers.RNN(
+                layers.StackedRNNCells([layers.LSTMCell(4), layers.GRUCell(3)]),
+                stateful=True,
+            ),
+        ),
     )
     @pytest.mark.requires_trainable_backend
     def test_statefulness_in_compiled_loops(self, make_layer):
