@@ -1737,6 +1737,52 @@ class SavingBattleTest(testing.TestCase):
 
         self.assertAllClose(model.predict(x), new_model.predict(x))
 
+    @parameterized.named_parameters(
+        ("int8", "int8"),
+        ("int4", "int4"),
+        ("float8", "float8"),
+    )
+    def test_load_model_restores_quantized_nested_sublayers(self, mode):
+        # `MultiHeadAttention` builds its `EinsumDense` sublayers, and
+        # `LayerWithNestedLayers` creates its `Dense` in `__init__`. Neither
+        # parent records the sublayers' quantized dtype policies in its
+        # config, so `load_model` must take them from the weights file.
+        inputs = keras.Input((4, 8))
+        x = keras.layers.MultiHeadAttention(num_heads=2, key_dim=4)(
+            inputs, inputs
+        )
+        outputs = LayerWithNestedLayers(name="nested")(x)
+        model = keras.Model(inputs, outputs)
+        model.quantize(mode)
+        x = np.random.random((2, 4, 8)).astype("float32")
+        temp_filepath = os.path.join(self.get_temp_dir(), "quantized.keras")
+        model.save(temp_filepath)
+
+        new_model = saving_lib.load_model(temp_filepath)
+
+        for layer, new_layer in zip(
+            model._flatten_layers(), new_model._flatten_layers()
+        ):
+            self.assertEqual(
+                layer.dtype_policy.name, new_layer.dtype_policy.name
+            )
+        self.assertAllClose(model(x), new_model(x))
+
+    def test_load_weights_does_not_quantize_float_model(self):
+        model = keras.Sequential(
+            [keras.Input((4,)), LayerWithNestedLayers(name="nested")]
+        )
+        model.quantize("int8")
+        temp_filepath = os.path.join(self.get_temp_dir(), "q.weights.h5")
+        model.save_weights(temp_filepath)
+        float_model = keras.Sequential(
+            [keras.Input((4,)), LayerWithNestedLayers(name="nested")]
+        )
+
+        with self.assertRaisesRegex(ValueError, "expected 2 variables"):
+            float_model.load_weights(temp_filepath)
+        self.assertIsNone(float_model.layers[0].dense.quantization_mode)
+
 
 class SavingH5IOStoreTest(testing.TestCase):
     def test_h5_io_store_basics(self):
