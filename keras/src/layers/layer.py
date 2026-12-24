@@ -263,6 +263,9 @@ class Layer(BackendLayer, Operation):
             obj._lock_state()
 
         obj.build = build_wrapper
+        # Only what the caller passed: a subclass that sets `autocast` itself
+        # sets it again when it is rebuilt from its config.
+        obj._autocast_set_by_caller = "autocast" in kwargs
 
         return obj
 
@@ -2140,6 +2143,8 @@ class Layer(BackendLayer, Operation):
             config["activity_regularizer"] = regularizers.serialize(
                 self.activity_regularizer
             )
+        if self._autocast_set_by_caller:
+            config["autocast"] = self.autocast
         return {**base_config, **config}
 
     def _open_name_scope(self):

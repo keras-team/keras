@@ -1637,6 +1637,44 @@ class LayerTest(testing.TestCase):
         config = layer.get_config()
         self.assertNotIn("activity_regularizer", config)
 
+    def test_serialize_autocast(self):
+        layer = layers.Dense(2, autocast=False, dtype="mixed_float16")
+        for _ in range(2):
+            layer = layers.Dense.from_config(layer.get_config())
+            self.assertFalse(layer.autocast)
+            self.assertDType(layer(np.ones((1, 3), "float32")), "float32")
+
+        self.assertNotIn("autocast", layers.Dense(2).get_config())
+
+    def test_serialize_autocast_overrides_subclass_default(self):
+        class AutocastOffByDefault(layers.Layer):
+            def __init__(self, autocast=False, **kwargs):
+                super().__init__(autocast=autocast, **kwargs)
+
+            def get_config(self):
+                return super().get_config()
+
+        layer = AutocastOffByDefault(autocast=True)
+        restored = AutocastOffByDefault.from_config(layer.get_config())
+        self.assertTrue(restored.autocast)
+
+    def test_serialize_autocast_set_by_subclass(self):
+        class NoAutocast(layers.Layer):
+            def __init__(self, units, **kwargs):
+                super().__init__(**kwargs, autocast=False)
+                self.units = units
+
+            def get_config(self):
+                return {**super().get_config(), "units": self.units}
+
+        layer = NoAutocast(2)
+        self.assertNotIn("autocast", layer.get_config())
+        self.assertFalse(NoAutocast.from_config(layer.get_config()).autocast)
+
+        layer = layers.LayerNormalization()
+        self.assertFalse(layer.autocast)
+        self.assertNotIn("autocast", layer.get_config())
+
     def test_custom_layer_add_weight_in_init_name(self):
         class TrainingLayer(layers.Layer):
             def __init__(self):
