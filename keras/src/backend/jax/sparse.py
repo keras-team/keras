@@ -235,9 +235,10 @@ def elementwise_binary_union(linear, use_sparsify):
                             unique_indices=True,
                         )
                     else:
-                        ValueError(
+                        raise ValueError(
                             "Unsupported sparse format: "
-                            f"{x1.__class__} and {x2.__class__}"
+                            f"{x1.__class__.__name__} and "
+                            f"{x2.__class__.__name__}"
                         )
                 else:
                     # x1 is sparse, x2 is dense, densify x2.
@@ -319,7 +320,9 @@ def elementwise_division(func):
                         )
                     return sparse_func(x1, x2)
             else:
-                raise ValueError(f"Unsupported sparse format: {x1.__class__}")
+                raise ValueError(
+                    f"Unsupported sparse format: {x1.__class__.__name__}"
+                )
         elif isinstance(x2, jax_sparse.JAXSparse):
             # x1 is dense, x2 is sparse, densify x2
             x2 = x2.todense()
