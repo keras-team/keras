@@ -1,3 +1,5 @@
+from unittest import mock
+
 import numpy as np
 import pytest
 from absl.testing import parameterized
@@ -633,6 +635,23 @@ class GroupedQueryAttentionTest(testing.TestCase):
             )
             self.assertAllClose(output, expected_output, atol=1e-2)
             self.assertAllClose(scores, expected_score, atol=1e-2)
+
+    def test_flash_attention_false_overrides_global_config(self):
+        enable_flash_attention()
+        layer = layers.GroupedQueryAttention(
+            head_dim=2,
+            num_query_heads=2,
+            num_key_value_heads=2,
+            flash_attention=False,
+        )
+        x = np.ones((2, 4, 8))
+        with mock.patch.object(
+            backend.ops.nn,
+            "dot_product_attention",
+            wraps=backend.ops.nn.dot_product_attention,
+        ) as attention:
+            layer(x, x)
+        self.assertIs(attention.call_args.kwargs["flash_attention"], False)
 
     def test_flash_attention_with_errors(self):
         if config.backend() in ("numpy", "tensorflow"):
