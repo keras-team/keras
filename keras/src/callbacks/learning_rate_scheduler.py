@@ -61,7 +61,20 @@ class LearningRateScheduler(Callback):
         except TypeError:  # Support for old API for backward compatibility
             learning_rate = self.schedule(epoch)
 
-        if not isinstance(learning_rate, (float, np.float32, np.float64)):
+        if backend.ops.is_tensor(learning_rate):
+            learning_rate_np = backend.ops.convert_to_numpy(learning_rate)
+            if learning_rate_np.ndim == 0 and (
+                np.issubdtype(learning_rate_np.dtype, np.floating)
+                or learning_rate_np.dtype.name == "bfloat16"
+            ):
+                learning_rate = float(learning_rate_np)
+        elif isinstance(learning_rate, np.generic) and (
+            isinstance(learning_rate, np.floating)
+            or learning_rate.dtype.name == "bfloat16"
+        ):
+            learning_rate = float(learning_rate)
+
+        if not isinstance(learning_rate, float):
             raise ValueError(
                 "The output of the `schedule` function should be a float. "
                 f"Got: {learning_rate}"

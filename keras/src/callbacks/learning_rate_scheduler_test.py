@@ -1,7 +1,9 @@
+import numpy as np
 import pytest
 
 from keras.src import callbacks
 from keras.src import layers
+from keras.src import ops
 from keras.src import optimizers
 from keras.src import testing
 from keras.src.models import Sequential
@@ -124,3 +126,65 @@ class LearningRateSchedulerTest(testing.TestCase):
         self.assertTrue("learning_rate" in history.history)
         self.assertEqual(type(history.history["learning_rate"][0]), float)
         self.assertEqual(history.history["learning_rate"][0], 0.5)
+
+    @pytest.mark.requires_trainable_backend
+    def test_schedule_returning_scalar_tensor(self):
+        lr_scheduler = callbacks.LearningRateScheduler(
+            lambda epoch, lr: lr * ops.exp(-0.1)
+        )
+        initial_lr = 0.01
+        self.model.compile(
+            loss="mse",
+            optimizer=optimizers.SGD(initial_lr),
+        )
+
+        history = self.model.fit(
+            self.x_train,
+            self.y_train,
+            callbacks=[lr_scheduler],
+            epochs=2,
+        )
+
+        expected = initial_lr * float(np.exp(-0.2))
+        self.assertAllClose(
+            self.model.optimizer.learning_rate.value, expected, atol=1e-6
+        )
+        self.assertEqual(type(history.history["learning_rate"][0]), float)
+
+    def test_schedule_returning_numpy_float_and_scalar_tensor(self):
+        class _DummyOptimizer:
+            def __init__(self, lr):
+                self.learning_rate = lr
+
+        for value in (
+            np.float16(0.25),
+            np.float32(0.25),
+            np.float64(0.25),
+            ops.convert_to_tensor(0.25, dtype="float32"),
+        ):
+            opt = _DummyOptimizer(0.5)
+            cb = callbacks.LearningRateScheduler(lambda epoch, lr, v=value: v)
+            updated = cb._update_optimizer_lr(opt, 0)
+            self.assertIs(type(updated), float)
+            self.assertAllClose(opt.learning_rate, 0.25)
+
+    def test_schedule_rejects_non_scalar_or_non_float_tensor(self):
+        class _DummyOptimizer:
+            def __init__(self, lr):
+                self.learning_rate = lr
+
+        for bad_value in (
+            ops.convert_to_tensor([0.1, 0.2], dtype="float32"),
+            ops.convert_to_tensor(1, dtype="int32"),
+            "0.1",
+            1,
+        ):
+            opt = _DummyOptimizer(0.5)
+            cb = callbacks.LearningRateScheduler(
+                lambda epoch, lr, v=bad_value: v
+            )
+            with self.assertRaisesRegex(
+                ValueError,
+                "The output of the `schedule` function should be a float.",
+            ):
+                cb._update_optimizer_lr(opt, 0)
