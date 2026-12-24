@@ -291,6 +291,49 @@ class LayerTest(testing.TestCase):
             self.assertAllClose(actual_grads[1], expected_grads[1])
             self.assertAllClose(actual_grads[2], expected_grads[2])
 
+    @parameterized.parameters("full", "list_of_layers", "larger_than")
+    @pytest.mark.skipif(config.backend() != "jax", reason="JAX-specific test")
+    def test_remat_stateful_layers_fit_matches_plain_model(self, mode):
+        def build_model(use_remat):
+            with RematScope(
+                mode=mode,
+                layer_names=["dropout", "batch_norm"],
+                output_size_threshold=0,
+            ):
+                dropout = layers.Dropout(0.3, seed=1, name="dropout")
+                batch_norm = layers.BatchNormalization(name="batch_norm")
+            if not use_remat:
+                dropout = layers.Dropout(0.3, seed=1, name="dropout")
+                batch_norm = layers.BatchNormalization(name="batch_norm")
+            inputs = Input((4,))
+            x = batch_norm(dropout(layers.Dense(8)(inputs)))
+            model = models.Model(inputs, layers.Dense(1)(x))
+            model.compile(optimizer="sgd", loss="mse")
+            return model
+
+        plain = build_model(use_remat=False)
+        rematerialized = build_model(use_remat=True)
+        rematerialized.set_weights(plain.get_weights())
+        x = np.random.random((8, 4)).astype("float32")
+        y = np.random.random((8, 1)).astype("float32")
+        for model in (plain, rematerialized):
+            model.fit(x, y, batch_size=4, shuffle=False, epochs=2, verbose=0)
+        for expected, actual in zip(
+            plain.get_weights(), rematerialized.get_weights()
+        ):
+            self.assertAllClose(expected, actual, atol=1e-5)
+        self.assertNotAllClose(
+            rematerialized.get_layer("batch_norm").moving_mean, 0.0
+        )
+
+    @pytest.mark.skipif(config.backend() != "jax", reason="JAX-specific test")
+    def test_remat_stateful_layer_eager_call(self):
+        with RematScope(mode="full"):
+            batch_norm = layers.BatchNormalization()
+        inputs = np.random.random((4, 3)).astype("float32") + 1.0
+        batch_norm(inputs, training=True)
+        self.assertNotAllClose(batch_norm.moving_mean, 0.0)
+
     def test_quantized_layer_with_remat(self):
         """Test rematerialization on a quantized layer."""
         mock_remat = MockRemat()
