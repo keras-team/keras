@@ -222,6 +222,42 @@ class PyDatasetAdapterTest(data_adapter_test_base.DataAdapterTest):
         else:
             self.assertAllClose(sample_order, expected_order)
 
+    def test_finite_workers_restart_after_symbolic_build(self):
+        x = np.arange(20).reshape(-1, 1)
+        dataset = ExamplePyDataset(
+            x, x, batch_size=1, workers=2, max_queue_size=2
+        )
+        adapter = py_dataset_adapter.PyDatasetAdapter(dataset)
+        # A symbolic build reads one batch before resetting the iterator.
+        next(adapter.get_numpy_iterator())
+        adapter.on_epoch_end()
+        adapter.on_epoch_begin()
+        batches = [batch for batch, _ in adapter.get_numpy_iterator()]
+        adapter.on_epoch_end()
+        self.assertAllEqual(np.concatenate(batches), x)
+
+    @parameterized.parameters(False, True)
+    def test_finite_workers_resume_after_partial_epoch(self, shuffle):
+        x = np.arange(20).reshape(-1, 1)
+
+        def collect(workers):
+            dataset = ExamplePyDataset(
+                x, x, batch_size=1, workers=workers, max_queue_size=2
+            )
+            adapter = py_dataset_adapter.PyDatasetAdapter(
+                dataset, shuffle=shuffle
+            )
+            iterator = adapter.get_numpy_iterator()
+            batches = []
+            # With steps_per_epoch=5, four epochs share one iterator.
+            for _ in range(4):
+                adapter.on_epoch_begin()
+                batches.extend(next(iterator)[0] for _ in range(5))
+                adapter.on_epoch_end()
+            return np.concatenate(batches)
+
+        self.assertAllEqual(collect(2), collect(1))
+
     # TODO: test sample weights
     # TODO: test inference mode (single output)
 
