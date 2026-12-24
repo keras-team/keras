@@ -76,6 +76,16 @@ def pad_sequences(
     """
     if not hasattr(sequences, "__len__"):
         raise ValueError("`sequences` must be iterable.")
+    if truncating not in ("pre", "post"):
+        raise ValueError(
+            f"Truncating type '{truncating}' not understood. "
+            "Expected 'pre' or 'post'."
+        )
+    if padding not in ("pre", "post"):
+        raise ValueError(
+            f"Padding type '{padding}' not understood. "
+            "Expected 'pre' or 'post'."
+        )
     num_samples = len(sequences)
 
     lengths = []
@@ -111,15 +121,15 @@ def pad_sequences(
         )
 
     x = np.full((num_samples, maxlen) + sample_shape, value, dtype=dtype)
+    if maxlen == 0:
+        return x
     for idx, s in enumerate(sequences):
         if not len(s):
             continue  # empty list/array was found
         if truncating == "pre":
             trunc = s[-maxlen:]
-        elif truncating == "post":
-            trunc = s[:maxlen]
         else:
-            raise ValueError(f'Truncating type "{truncating}" not understood')
+            trunc = s[:maxlen]
 
         # check `trunc` has expected shape
         trunc = np.asarray(trunc, dtype=dtype)
@@ -132,8 +142,6 @@ def pad_sequences(
 
         if padding == "post":
             x[idx, : len(trunc)] = trunc
-        elif padding == "pre":
-            x[idx, -len(trunc) :] = trunc
         else:
-            raise ValueError(f'Padding type "{padding}" not understood')
+            x[idx, -len(trunc) :] = trunc
     return x
