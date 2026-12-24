@@ -77,9 +77,15 @@ def pad_sequences(
     if not hasattr(sequences, "__len__"):
         raise ValueError("`sequences` must be iterable.")
     if truncating not in ("pre", "post"):
-        raise ValueError(f'Truncating type "{truncating}" not understood')
+        raise ValueError(
+            f"Truncating type '{truncating}' not understood. "
+            "Expected 'pre' or 'post'."
+        )
     if padding not in ("pre", "post"):
-        raise ValueError(f'Padding type "{padding}" not understood')
+        raise ValueError(
+            f"Padding type '{padding}' not understood. "
+            "Expected 'pre' or 'post'."
+        )
     num_samples = len(sequences)
 
     lengths = []

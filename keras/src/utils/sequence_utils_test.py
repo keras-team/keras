@@ -1,3 +1,5 @@
+from absl.testing import parameterized
+
 from keras.src import testing
 from keras.src.utils import sequence_utils
 
@@ -128,21 +130,38 @@ class PadSequencesTest(testing.TestCase):
             ],
         )
 
-    def test_pad_sequences_maxlen_zero(self):
+    @parameterized.parameters(
+        ("pre", "pre"),
+        ("pre", "post"),
+        ("post", "pre"),
+        ("post", "post"),
+    )
+    def test_pad_sequences_maxlen_zero(self, truncating, padding):
         a = [[1, 2], [3]]
-        for truncating in ("pre", "post"):
-            for padding in ("pre", "post"):
-                b = sequence_utils.pad_sequences(
-                    a, maxlen=0, truncating=truncating, padding=padding
-                )
-                self.assertEqual(b.shape, (2, 0))
-                self.assertEqual(b.dtype, "int32")
+        b = sequence_utils.pad_sequences(
+            a, maxlen=0, truncating=truncating, padding=padding
+        )
+        self.assertEqual(b.shape, (2, 0))
+        self.assertEqual(b.dtype, "int32")
 
         vec = [[[1, 1]], [[2, 1], [2, 2]]]
-        for truncating in ("pre", "post"):
-            for padding in ("pre", "post"):
-                b = sequence_utils.pad_sequences(
-                    vec, maxlen=0, truncating=truncating, padding=padding
-                )
-                self.assertEqual(b.shape, (2, 0, 2))
-                self.assertEqual(b.dtype, "int32")
+        b = sequence_utils.pad_sequences(
+            vec, maxlen=0, truncating=truncating, padding=padding
+        )
+        self.assertEqual(b.shape, (2, 0, 2))
+        self.assertEqual(b.dtype, "int32")
+
+    @parameterized.parameters(
+        ("invalid", "pre", "Truncating type 'invalid' not understood."),
+        ("pre", "invalid", "Padding type 'invalid' not understood."),
+    )
+    def test_pad_sequences_invalid_args(
+        self, truncating, padding, error_pattern
+    ):
+        with self.assertRaisesRegex(
+            ValueError,
+            f"{error_pattern} Expected 'pre' or 'post'.",
+        ):
+            sequence_utils.pad_sequences(
+                [[1, 2]], maxlen=0, truncating=truncating, padding=padding
+            )
