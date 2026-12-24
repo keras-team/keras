@@ -251,8 +251,7 @@ def _upload_model_to_hf(model, hf_path):
         )
 
     original_hf_path = hf_path
-    if hf_path.startswith("hf://"):
-        hf_path = hf_path[5:]
+    hf_path = hf_path.removeprefix("hf://")
     if hf_path.count("/") > 1:
         raise ValueError(
             "Invalid `hf_path` argument: expected `namespace/model_name`"

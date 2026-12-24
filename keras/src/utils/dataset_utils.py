@@ -735,9 +735,7 @@ def index_directory(
         for subdir in sorted(file_utils.listdir(directory)):
             if file_utils.isdir(file_utils.join(directory, subdir)):
                 if not subdir.startswith("."):
-                    if subdir.endswith("/"):
-                        subdir = subdir[:-1]
-                    subdirs.append(subdir)
+                    subdirs.append(subdir.removesuffix("/"))
         if class_names is not None:
             if not set(class_names).issubset(set(subdirs)):
                 raise ValueError(
