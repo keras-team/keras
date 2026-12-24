@@ -1,10 +1,15 @@
 import math
 
 from keras.src.backend import config as backend_config
+from keras.src.backend.common.dtypes import result_type
 from keras.src.layers.preprocessing.data_layer import DataLayer
+from keras.src.layers.preprocessing.image_preprocessing.bounding_boxes.bounding_box import (  # noqa: E501
+    BoundingBox,
+)
 from keras.src.layers.preprocessing.image_preprocessing.bounding_boxes.validation import (  # noqa: E501
     densify_bounding_boxes,
 )
+from keras.src.utils import backend_utils
 
 
 class BaseImagePreprocessingLayer(DataLayer):
@@ -79,6 +84,72 @@ class BaseImagePreprocessingLayer(DataLayer):
         training=True,
     ):
         raise NotImplementedError()
+
+    def _transform_bounding_boxes_with_affine(
+        self, bounding_boxes, matrix, height, width, dtype="float32"
+    ):
+        box_utils = BoundingBox()
+        if backend_utils.in_tf_graph():
+            box_utils.backend.set_backend("tensorflow")
+        else:
+            box_utils.backend = self.backend
+        ops = box_utils.backend.ops
+        matrix = ops.convert_to_tensor(matrix)
+        affine_dtype = result_type(matrix.dtype, dtype, "float32")
+        matrix = ops.cast(matrix, affine_dtype)
+        matrix = ops.numpy.reshape(matrix, [-1, 1, 8])
+        a, b, tx, c, d, ty, _, _ = ops.numpy.split(matrix, 8, axis=-1)
+
+        boxes = box_utils.convert_format(
+            bounding_boxes["boxes"],
+            source=self.bounding_box_format,
+            target="xyxy",
+            height=height,
+            width=width,
+            dtype=affine_dtype,
+        )
+        # Box edges use continuous coordinates, offset from pixel indices.
+        left, top, right, bottom = ops.numpy.split(boxes - 0.5, 4, axis=-1)
+        x = ops.numpy.concatenate([left, left, right, right], axis=-1) - tx
+        y = ops.numpy.concatenate([top, bottom, top, bottom], axis=-1) - ty
+
+        # Image sampling maps output pixels back to input pixels. Invert
+        # that mapping for the box corners, then return to edge coordinates.
+        # A singular transform collapses the box, which clipping invalidates.
+        determinant = a * d - b * c
+        x_out = ops.numpy.divide_no_nan(d * x - b * y, determinant) + 0.5
+        y_out = ops.numpy.divide_no_nan(a * y - c * x, determinant) + 0.5
+        x_min, x_max = self._corner_coordinate_bounds(x_out, ops.numpy)
+        y_min, y_max = self._corner_coordinate_bounds(y_out, ops.numpy)
+        bounding_boxes = box_utils.clip_to_image_size(
+            {
+                **bounding_boxes,
+                "boxes": ops.numpy.concatenate(
+                    [x_min, y_min, x_max, y_max], axis=-1
+                ),
+            },
+            height=height,
+            width=width,
+        )
+        return box_utils.convert_format(
+            bounding_boxes,
+            source="xyxy",
+            target=self.bounding_box_format,
+            height=height,
+            width=width,
+            dtype=dtype,
+        )
+
+    @staticmethod
+    def _corner_coordinate_bounds(coordinates, numpy_ops):
+        # Elementwise bounds also work when the batch contains zero boxes.
+        first, second, third, fourth = numpy_ops.split(coordinates, 4, axis=-1)
+        minimum = numpy_ops.minimum
+        maximum = numpy_ops.maximum
+        return (
+            minimum(minimum(first, second), minimum(third, fourth)),
+            maximum(maximum(first, second), maximum(third, fourth)),
+        )
 
     def transform_segmentation_masks(
         self, segmentation_masks, transformation, training=True
