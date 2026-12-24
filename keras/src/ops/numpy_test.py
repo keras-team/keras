@@ -7324,6 +7324,11 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(knp.sign(x), np.sign(x))
         self.assertAllClose(knp.Sign()(x), np.sign(x))
 
+        if backend.SUPPORTS_COMPLEX_DTYPES:
+            x = np.array([0, 3 + 4j], dtype="complex64")
+            y = np.sign(x) if config.backend() == "numpy" else [0, 0.6 + 0.8j]
+            self.assertAllClose(knp.sign(x), y)
+
         x = np.array([np.nan, -2.0, 0.0, 3.0], dtype="float32")
         self.assertAllClose(knp.sign(x), np.sign(x))
 
