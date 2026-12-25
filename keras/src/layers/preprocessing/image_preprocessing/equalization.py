@@ -96,17 +96,12 @@ class Equalization(BaseImagePreprocessingLayer):
         flat_indices = self.backend.ops.numpy.reshape(indices, [-1])
 
         # `bincount` has a data dependent output shape, so it cannot be traced.
-        histogram = self.backend.ops.numpy.zeros(nbins, dtype="int32")
-        for i in range(nbins):
-            matches = self.backend.ops.cast(
-                self.backend.ops.numpy.equal(flat_indices, i), "int32"
-            )
-            bin_count = self.backend.ops.numpy.sum(matches)
-            one_hot = self.backend.ops.cast(
-                self.backend.ops.numpy.arange(nbins) == i, "int32"
-            )
-            histogram = histogram + (bin_count * one_hot)
-        return histogram
+        return self.backend.ops.scatter_update(
+            self.backend.ops.numpy.zeros((nbins,), dtype="int32"),
+            self.backend.ops.numpy.expand_dims(flat_indices, -1),
+            self.backend.ops.numpy.ones_like(flat_indices, dtype="int32"),
+            reduction="add",
+        )
 
     def _scale_values(self, values, source_range, target_range):
         source_min, source_max = source_range
