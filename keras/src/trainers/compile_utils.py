@@ -617,7 +617,6 @@ class CompileLoss(losses_module.Loss):
             self.output_names
             and isinstance(loss_weights, dict)
             and not isinstance(y_pred, dict)
-            and not tree.is_nested(loss)
         ):
             if set(self.output_names) == set(loss_weights.keys()):
                 loss_weights = [

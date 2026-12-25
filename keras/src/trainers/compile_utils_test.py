@@ -741,6 +741,16 @@ class TestCompileLoss(testing.TestCase):
         compile_loss.build(y_true_list, y_pred_list)
         self.assertAllClose(compile_loss(y_true_list, y_pred_list), 10.0)
 
+        # List of losses + dict loss_weights follows `output_names` order,
+        # not the sorted key order.
+        compile_loss = CompileLoss(
+            loss=["mse", "mse"],
+            output_names=["b", "a"],
+            loss_weights={"a": 1.0, "b": 0.0},
+        )
+        compile_loss.build(y_true_list, y_pred_list)
+        self.assertAllClose(compile_loss(y_true_list, y_pred_list), 16.0)
+
         # Mismatched number of weights still raises
         compile_loss = CompileLoss(
             loss="mse",
