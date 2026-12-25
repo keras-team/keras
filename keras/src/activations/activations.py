@@ -524,7 +524,7 @@ def hard_sigmoid(x):
 
     The hard sigmoid activation is defined as:
 
-    - `0` if `if x <= -3`
+    - `0` if `x <= -3`
     - `1` if `x >= 3`
     - `(x/6) + 0.5` if `-3 < x < 3`
 
@@ -581,9 +581,9 @@ def hard_silu(x):
 
     It is defined as:
 
-    - `0` if `if x < -3`
-    - `x` if `x > 3`
-    - `x * (x + 3) / 6` if `-3 <= x <= 3`
+    - `0` if `x <= -3`
+    - `x` if `x >= 3`
+    - `x * (x + 3) / 6` if `-3 < x < 3`
 
     It's a faster, piecewise linear approximation of the silu activation.
 
