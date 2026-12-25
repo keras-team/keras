@@ -191,3 +191,53 @@ class MetricWrapperTest(testing.TestCase):
         metric.update_state(y, res)
         result = metric.result()
         self.assertEqual(result, 1.0)
+
+
+class ReduceToSamplewiseMaskTest(testing.TestCase):
+    """reduce_to_samplewise_values must apply masks even when sample_weight=None.
+
+    Regression for: https://github.com/keras-team/keras/issues/24686
+    The mask block was nested inside `if sample_weight is not None`, so Keras
+    masks attached to values (e.g. from ignore_class or mask_zero) were silently
+    dropped when no explicit sample_weight was supplied.
+    """
+
+    def test_mask_applied_without_sample_weight(self):
+        """Sum with mask_zero=True must skip masked tokens regardless of sample_weight."""
+        emb = layers.Embedding(
+            input_dim=3,
+            output_dim=1,
+            mask_zero=True,
+            embeddings_initializer="ones",
+        )
+        masked = emb(np.array([[0, 1, 2]], dtype="int32"))  # token 0 masked
+
+        sum_no_weight = float(metrics.Sum()(masked))
+        sum_unit_weight = float(
+            metrics.Sum()(
+                masked,
+                sample_weight=np.ones((1, 3), dtype="float32"),
+            )
+        )
+        # Both must skip the masked token (index 0); result is 2.0 not 3.0.
+        self.assertAllClose(sum_no_weight, sum_unit_weight, atol=1e-5)
+        self.assertAllClose(sum_no_weight, 2.0, atol=1e-5)
+
+    def test_sparse_categorical_crossentropy_ignore_class_unweighted_matches_loss(
+        self,
+    ):
+        """Metric result with no sample_weight must equal the loss value."""
+        import keras
+
+        y_true = np.array([0, 1, 2])
+        y_pred = np.array(
+            [[0.8, 0.1, 0.1], [0.05, 0.95, 0.0], [0.1, 0.8, 0.1]],
+            dtype="float32",
+        )
+        loss_fn = keras.losses.SparseCategoricalCrossentropy(ignore_class=0)
+        metric_fn = metrics.SparseCategoricalCrossentropy(ignore_class=0)
+
+        loss_val = float(loss_fn(y_true, y_pred))
+        metric_val = float(metric_fn(y_true, y_pred))
+        # After fix: metric with no sample_weight matches the loss.
+        self.assertAllClose(metric_val, loss_val, atol=1e-5)

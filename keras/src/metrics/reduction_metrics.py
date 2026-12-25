@@ -17,10 +17,19 @@ def reduce_to_samplewise_values(values, sample_weight, reduce_fn, dtype):
             sample_weight, dtype=dtype
         )
 
-        if mask is not None:
-            sample_weight = losses.loss.apply_mask(
-                sample_weight, mask, dtype=dtype, reduction="sum"
-            )
+    # Apply the Keras mask to sample_weight regardless of whether
+    # sample_weight was supplied.  Previously this block was nested inside
+    # `if sample_weight is not None`, so masks attached to `values` (e.g.
+    # from `ignore_class` or `mask_zero`) were silently dropped whenever
+    # the caller passed no explicit sample_weight, causing metrics like
+    # SparseCategoricalCrossentropy(ignore_class=...) to divide by the
+    # full element count instead of the unmasked count.
+    if mask is not None:
+        sample_weight = losses.loss.apply_mask(
+            sample_weight, mask, dtype=dtype, reduction="sum"
+        )
+
+    if sample_weight is not None:
         # Update dimensions of weights to match with values if possible.
         values, sample_weight = losses.loss.squeeze_or_expand_to_same_rank(
             values, sample_weight
