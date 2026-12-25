@@ -155,6 +155,12 @@ def timeseries_dataset_from_array(
                 f"data. Received: start_index={start_index}, for data "
                 f"of length {len(data)}"
             )
+        if targets is not None and start_index >= len(targets):
+            raise ValueError(
+                "`start_index` must be lower than the length of the "
+                f"targets. Received: start_index={start_index}, for targets "
+                f"of length {len(targets)}"
+            )
     if end_index:
         if start_index and end_index <= start_index:
             raise ValueError(

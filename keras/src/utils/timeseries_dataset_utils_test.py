@@ -254,6 +254,10 @@ class TimeseriesDatasetTest(testing.TestCase):
             _ = timeseries_dataset_utils.timeseries_dataset_from_array(
                 np.arange(10), None, 3, start_index=11
             )
+        with self.assertRaisesRegex(ValueError, "`start_index` must be "):
+            _ = timeseries_dataset_utils.timeseries_dataset_from_array(
+                np.arange(10), np.arange(5), 3, start_index=5
+            )
         # bad end index
         with self.assertRaisesRegex(ValueError, "`end_index` must be "):
             _ = timeseries_dataset_utils.timeseries_dataset_from_array(
