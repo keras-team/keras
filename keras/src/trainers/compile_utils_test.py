@@ -693,6 +693,65 @@ class TestCompileLoss(testing.TestCase):
         self.assertEqual(a_loss_mean.result(), 4)
         self.assertEqual(b_loss_mean.result(), 4)
 
+    def test_single_loss_with_per_output_weights(self):
+        y_true_list = [
+            np.array([[1.0, 2.0]], dtype="float32"),
+            np.array([[1.0, 2.0]], dtype="float32"),
+        ]
+        y_pred_list = [
+            np.array([[3.0, 4.0]], dtype="float32"),
+            np.array([[5.0, 6.0]], dtype="float32"),
+        ]
+
+        # List outputs + list loss_weights
+        compile_loss = CompileLoss(
+            loss="mse",
+            output_names=["a", "b"],
+            loss_weights=[1.0, 0.0],
+        )
+        compile_loss.build(y_true_list, y_pred_list)
+        self.assertAllClose(compile_loss(y_true_list, y_pred_list), 4.0)
+
+        # List outputs + dict loss_weights
+        compile_loss = CompileLoss(
+            loss="mse",
+            output_names=["a", "b"],
+            loss_weights={"a": 0.0, "b": 1.0},
+        )
+        compile_loss.build(y_true_list, y_pred_list)
+        self.assertAllClose(compile_loss(y_true_list, y_pred_list), 16.0)
+
+        # Dict outputs + dict loss_weights
+        y_true_dict = {"a": y_true_list[0], "b": y_true_list[1]}
+        y_pred_dict = {"a": y_pred_list[0], "b": y_pred_list[1]}
+        compile_loss = CompileLoss(
+            loss="mse",
+            output_names=["a", "b"],
+            loss_weights={"a": 1.0, "b": 0.5},
+        )
+        compile_loss.build(y_true_dict, y_pred_dict)
+        self.assertAllClose(compile_loss(y_true_dict, y_pred_dict), 12.0)
+
+        # List outputs + scalar loss_weights
+        compile_loss = CompileLoss(
+            loss="mse",
+            output_names=["a", "b"],
+            loss_weights=0.5,
+        )
+        compile_loss.build(y_true_list, y_pred_list)
+        self.assertAllClose(compile_loss(y_true_list, y_pred_list), 10.0)
+
+        # Mismatched number of weights still raises
+        compile_loss = CompileLoss(
+            loss="mse",
+            output_names=["a", "b"],
+            loss_weights=[1.0, 0.5, 0.25],
+        )
+        with self.assertRaisesRegex(
+            ValueError, "must match the number of losses"
+        ):
+            compile_loss.build(y_true_list, y_pred_list)
+
     def test_struct_loss_invalid_weights(self):
         y_true = {
             "a": {
