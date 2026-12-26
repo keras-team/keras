@@ -4467,6 +4467,10 @@ def _isneginf(x):
     ):
         return backend.ops.numpy.isneginf(x)
     x = backend.ops.convert_to_tensor(x)
+    if "complex" in standardize_dtype(x.dtype):
+        raise ValueError(
+            f"isneginf does not support complex inputs. Received: x.dtype={x.dtype}"
+        )
     if not is_float_dtype(x.dtype):
         return backend.ops.numpy.zeros_like(x, dtype="bool")
     neg_inf = backend.ops.cast(float("-inf"), x.dtype)
@@ -4476,6 +4480,14 @@ def _isneginf(x):
 class Isneginf(ElementwiseUnaryOperation):
     call_fn = _isneginf
     output_dtype = "bool"
+
+    def compute_output_spec(self, x):
+        dtype = standardize_dtype(getattr(x, "dtype", type(x)))
+        if "complex" in dtype:
+            raise ValueError(
+                f"isneginf does not support complex inputs. Received: x.dtype={dtype}"
+            )
+        return super().compute_output_spec(x)
 
 
 @keras_export(["keras.ops.isneginf", "keras.ops.numpy.isneginf"])
@@ -4499,6 +4511,10 @@ def _isposinf(x):
     ):
         return backend.ops.numpy.isposinf(x)
     x = backend.ops.convert_to_tensor(x)
+    if "complex" in standardize_dtype(x.dtype):
+        raise ValueError(
+            f"isposinf does not support complex inputs. Received: x.dtype={x.dtype}"
+        )
     if not is_float_dtype(x.dtype):
         return backend.ops.numpy.zeros_like(x, dtype="bool")
     pos_inf = backend.ops.cast(float("inf"), x.dtype)
@@ -4508,6 +4524,14 @@ def _isposinf(x):
 class Isposinf(ElementwiseUnaryOperation):
     call_fn = _isposinf
     output_dtype = "bool"
+
+    def compute_output_spec(self, x):
+        dtype = standardize_dtype(getattr(x, "dtype", type(x)))
+        if "complex" in dtype:
+            raise ValueError(
+                f"isposinf does not support complex inputs. Received: x.dtype={dtype}"
+            )
+        return super().compute_output_spec(x)
 
 
 @keras_export(["keras.ops.isposinf", "keras.ops.numpy.isposinf"])
