@@ -1876,7 +1876,7 @@ def isneginf(x):
     if dtype_as_dtype.is_complex:
         raise ValueError(
             "isneginf does not support complex inputs. "
-            f"Received: x.dtype={x.dtype.name}"
+            f"Received: x.dtype={x.dtype}"
         )
     if dtype_as_dtype.is_integer or not dtype_as_dtype.is_numeric:
         return tf.zeros_like(x, dtype=tf.bool)
