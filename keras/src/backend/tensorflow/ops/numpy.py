@@ -1889,7 +1889,8 @@ def isposinf(x):
     dtype = standardize_dtype(x.dtype)
     if "complex" in dtype:
         raise ValueError(
-            f"isposinf does not support complex inputs. Received: x.dtype={dtype}"
+            "isposinf does not support complex inputs. "
+            f"Received: x.dtype={dtype}"
         )
     dtype_as_dtype = tf.as_dtype(x.dtype)
     if dtype_as_dtype.is_integer or not dtype_as_dtype.is_numeric:

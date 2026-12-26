@@ -4462,16 +4462,17 @@ def isnan(x):
 
 
 def _isneginf(x):
-    if not config._use_backend_agnostic_ops() and hasattr(
-        backend.ops.numpy, "isneginf"
-    ):
-        return backend.ops.numpy.isneginf(x)
     x = backend.ops.convert_to_tensor(x)
     dtype = standardize_dtype(x.dtype)
     if "complex" in dtype:
         raise ValueError(
-            f"isneginf does not support complex inputs. Received: x.dtype={dtype}"
+            "isneginf does not support complex inputs. "
+            f"Received: x.dtype={dtype}"
         )
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "isneginf"
+    ):
+        return backend.ops.numpy.isneginf(x)
     if not is_float_dtype(x.dtype):
         return backend.ops.numpy.zeros_like(x, dtype="bool")
     neg_inf = backend.ops.cast(float("-inf"), x.dtype)
@@ -4486,7 +4487,8 @@ class Isneginf(ElementwiseUnaryOperation):
         dtype = standardize_dtype(getattr(x, "dtype", type(x)))
         if "complex" in dtype:
             raise ValueError(
-                f"isneginf does not support complex inputs. Received: x.dtype={dtype}"
+                "isneginf does not support complex inputs. "
+                f"Received: x.dtype={dtype}"
             )
         return super().compute_output_spec(x)
 
@@ -4507,16 +4509,17 @@ def isneginf(x):
 
 
 def _isposinf(x):
-    if not config._use_backend_agnostic_ops() and hasattr(
-        backend.ops.numpy, "isposinf"
-    ):
-        return backend.ops.numpy.isposinf(x)
     x = backend.ops.convert_to_tensor(x)
     dtype = standardize_dtype(x.dtype)
     if "complex" in dtype:
         raise ValueError(
-            f"isposinf does not support complex inputs. Received: x.dtype={dtype}"
+            "isposinf does not support complex inputs. "
+            f"Received: x.dtype={dtype}"
         )
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "isposinf"
+    ):
+        return backend.ops.numpy.isposinf(x)
     if not is_float_dtype(x.dtype):
         return backend.ops.numpy.zeros_like(x, dtype="bool")
     pos_inf = backend.ops.cast(float("inf"), x.dtype)
@@ -4531,7 +4534,8 @@ class Isposinf(ElementwiseUnaryOperation):
         dtype = standardize_dtype(getattr(x, "dtype", type(x)))
         if "complex" in dtype:
             raise ValueError(
-                f"isposinf does not support complex inputs. Received: x.dtype={dtype}"
+                "isposinf does not support complex inputs. "
+                f"Received: x.dtype={dtype}"
             )
         return super().compute_output_spec(x)
 
