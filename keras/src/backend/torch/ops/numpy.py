@@ -1212,11 +1212,23 @@ def isnan(x):
 
 def isneginf(x):
     x = convert_to_tensor(x)
+    dtype = standardize_dtype(x.dtype)
+    if "complex" in dtype:
+        raise ValueError(
+            "isneginf does not support complex inputs. "
+            f"Received: x.dtype={dtype}"
+        )
     return torch.isneginf(x)
 
 
 def isposinf(x):
     x = convert_to_tensor(x)
+    dtype = standardize_dtype(x.dtype)
+    if "complex" in dtype:
+        raise ValueError(
+            "isposinf does not support complex inputs. "
+            f"Received: x.dtype={dtype}"
+        )
     return torch.isposinf(x)
 
 

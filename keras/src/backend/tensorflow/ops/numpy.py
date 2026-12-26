@@ -1872,12 +1872,13 @@ def isnan(x):
 
 def isneginf(x):
     x = convert_to_tensor(x)
-    dtype_as_dtype = tf.as_dtype(x.dtype)
-    if dtype_as_dtype.is_complex:
+    dtype = standardize_dtype(x.dtype)
+    if "complex" in dtype:
         raise ValueError(
             "isneginf does not support complex inputs. "
-            f"Received: x.dtype={x.dtype}"
+            f"Received: x.dtype={dtype}"
         )
+    dtype_as_dtype = tf.as_dtype(x.dtype)
     if dtype_as_dtype.is_integer or not dtype_as_dtype.is_numeric:
         return tf.zeros_like(x, dtype=tf.bool)
     return tf.math.equal(x, -tf.constant(float("inf"), dtype=x.dtype))
@@ -1885,11 +1886,12 @@ def isneginf(x):
 
 def isposinf(x):
     x = convert_to_tensor(x)
-    dtype_as_dtype = tf.as_dtype(x.dtype)
-    if dtype_as_dtype.is_complex:
+    dtype = standardize_dtype(x.dtype)
+    if "complex" in dtype:
         raise ValueError(
-            f"isposinf does not support complex inputs. Received: x.dtype={x.dtype}"
+            f"isposinf does not support complex inputs. Received: x.dtype={dtype}"
         )
+    dtype_as_dtype = tf.as_dtype(x.dtype)
     if dtype_as_dtype.is_integer or not dtype_as_dtype.is_numeric:
         return tf.zeros_like(x, dtype=tf.bool)
     return tf.math.equal(x, tf.constant(float("inf"), dtype=x.dtype))

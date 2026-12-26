@@ -6671,15 +6671,92 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(knp.isfinite(x), np.isfinite(x))
         self.assertAllClose(knp.Isfinite()(x), np.isfinite(x))
 
+    @pytest.mark.skipif(
+        not backend.SUPPORTS_COMPLEX_DTYPES,
+        reason=f"{config.backend()} backend doesn't support complex dtypes.",
+    )
+    def test_isfinite_complex(self):
+        for dtype in (np.complex64, np.complex128):
+            x = np.array(
+                [
+                    [1 + 2j, complex(np.inf, 2), complex(1, np.inf)],
+                    [complex(np.nan, 1), complex(1, np.nan), complex(np.inf, np.nan)],
+                    [0 + 0j, -1 - 2j, complex(-np.inf, 3)],
+                ],
+                dtype=dtype,
+            )
+            expected = np.isfinite(x)
+            self.assertAllEqual(knp.isfinite(x), expected)
+            self.assertAllEqual(knp.Isfinite()(x), expected)
+            self.assertEqual(
+                standardize_dtype(knp.isfinite(x).dtype), "bool"
+            )
+            self.assertEqual(tuple(knp.isfinite(x).shape), tuple(x.shape))
+
+            kt = KerasTensor(x.shape, dtype=dtype.__name__)
+            out = knp.isfinite(kt)
+            self.assertEqual(tuple(out.shape), tuple(x.shape))
+            self.assertEqual(standardize_dtype(out.dtype), "bool")
+
     def test_isinf(self):
         x = np.array([[1, 2, np.inf], [np.nan, np.nan, np.nan]])
         self.assertAllClose(knp.isinf(x), np.isinf(x))
         self.assertAllClose(knp.Isinf()(x), np.isinf(x))
 
+    @pytest.mark.skipif(
+        not backend.SUPPORTS_COMPLEX_DTYPES,
+        reason=f"{config.backend()} backend doesn't support complex dtypes.",
+    )
+    def test_isinf_complex(self):
+        for dtype in (np.complex64, np.complex128):
+            x = np.array(
+                [
+                    [1 + 2j, complex(np.inf, 2), complex(1, np.inf)],
+                    [complex(np.nan, 1), complex(1, np.nan), complex(np.inf, np.nan)],
+                    [0 + 0j, -1 - 2j, complex(-np.inf, 3)],
+                ],
+                dtype=dtype,
+            )
+            expected = np.isinf(x)
+            self.assertAllEqual(knp.isinf(x), expected)
+            self.assertAllEqual(knp.Isinf()(x), expected)
+            self.assertEqual(standardize_dtype(knp.isinf(x).dtype), "bool")
+            self.assertEqual(tuple(knp.isinf(x).shape), tuple(x.shape))
+
+            kt = KerasTensor(x.shape, dtype=dtype.__name__)
+            out = knp.isinf(kt)
+            self.assertEqual(tuple(out.shape), tuple(x.shape))
+            self.assertEqual(standardize_dtype(out.dtype), "bool")
+
     def test_isnan(self):
         x = np.array([[1, 2, np.inf], [np.nan, np.nan, np.nan]])
         self.assertAllClose(knp.isnan(x), np.isnan(x))
         self.assertAllClose(knp.Isnan()(x), np.isnan(x))
+
+    @pytest.mark.skipif(
+        not backend.SUPPORTS_COMPLEX_DTYPES,
+        reason=f"{config.backend()} backend doesn't support complex dtypes.",
+    )
+    def test_isnan_complex(self):
+        for dtype in (np.complex64, np.complex128):
+            x = np.array(
+                [
+                    [1 + 2j, complex(np.inf, 2), complex(1, np.inf)],
+                    [complex(np.nan, 1), complex(1, np.nan), complex(np.inf, np.nan)],
+                    [0 + 0j, -1 - 2j, complex(-np.inf, 3)],
+                ],
+                dtype=dtype,
+            )
+            expected = np.isnan(x)
+            self.assertAllEqual(knp.isnan(x), expected)
+            self.assertAllEqual(knp.Isnan()(x), expected)
+            self.assertEqual(standardize_dtype(knp.isnan(x).dtype), "bool")
+            self.assertEqual(tuple(knp.isnan(x).shape), tuple(x.shape))
+
+            kt = KerasTensor(x.shape, dtype=dtype.__name__)
+            out = knp.isnan(kt)
+            self.assertEqual(tuple(out.shape), tuple(x.shape))
+            self.assertEqual(standardize_dtype(out.dtype), "bool")
 
     @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
     def test_isneginf(self, backend_agnostic_ops):
@@ -6692,6 +6769,37 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(knp.Isneginf()(x), np.isneginf(x))
 
     @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    @pytest.mark.skipif(
+        not backend.SUPPORTS_COMPLEX_DTYPES,
+        reason=f"{config.backend()} backend doesn't support complex dtypes.",
+    )
+    def test_isneginf_complex_raises(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
+        for dtype in (np.complex64, np.complex128):
+            x = np.array([1 + 2j, 3 - 4j], dtype=dtype)
+            with self.assertRaises(ValueError) as ctx:
+                knp.isneginf(x)
+            self.assertIn(
+                standardize_dtype(backend.ops.convert_to_tensor(x).dtype),
+                str(ctx.exception),
+            )
+
+            kt = KerasTensor(x.shape, dtype=dtype.__name__)
+            with self.assertRaises(ValueError) as ctx:
+                knp.isneginf(kt)
+            self.assertIn(
+                dtype.__name__,
+                str(ctx.exception),
+            )
+
+            with self.assertRaises(ValueError):
+                knp.Isneginf()(kt)
+
+            with self.assertRaises(ValueError):
+                knp.isneginf(complex(1, 2))
+
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
     def test_isposinf(self, backend_agnostic_ops):
         config._set_use_backend_agnostic_ops(backend_agnostic_ops)
         self.addCleanup(config._set_use_backend_agnostic_ops, False)
@@ -6700,6 +6808,37 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
         )
         self.assertAllClose(knp.isposinf(x), np.isposinf(x))
         self.assertAllClose(knp.Isposinf()(x), np.isposinf(x))
+
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    @pytest.mark.skipif(
+        not backend.SUPPORTS_COMPLEX_DTYPES,
+        reason=f"{config.backend()} backend doesn't support complex dtypes.",
+    )
+    def test_isposinf_complex_raises(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
+        for dtype in (np.complex64, np.complex128):
+            x = np.array([1 + 2j, 3 - 4j], dtype=dtype)
+            with self.assertRaises(ValueError) as ctx:
+                knp.isposinf(x)
+            self.assertIn(
+                standardize_dtype(backend.ops.convert_to_tensor(x).dtype),
+                str(ctx.exception),
+            )
+
+            kt = KerasTensor(x.shape, dtype=dtype.__name__)
+            with self.assertRaises(ValueError) as ctx:
+                knp.isposinf(kt)
+            self.assertIn(
+                dtype.__name__,
+                str(ctx.exception),
+            )
+
+            with self.assertRaises(ValueError):
+                knp.Isposinf()(kt)
+
+            with self.assertRaises(ValueError):
+                knp.isposinf(complex(1, 2))
 
     @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
     @pytest.mark.skipif(

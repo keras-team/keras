@@ -4467,9 +4467,10 @@ def _isneginf(x):
     ):
         return backend.ops.numpy.isneginf(x)
     x = backend.ops.convert_to_tensor(x)
-    if "complex" in standardize_dtype(x.dtype):
+    dtype = standardize_dtype(x.dtype)
+    if "complex" in dtype:
         raise ValueError(
-            f"isneginf does not support complex inputs. Received: x.dtype={x.dtype}"
+            f"isneginf does not support complex inputs. Received: x.dtype={dtype}"
         )
     if not is_float_dtype(x.dtype):
         return backend.ops.numpy.zeros_like(x, dtype="bool")
@@ -4511,9 +4512,10 @@ def _isposinf(x):
     ):
         return backend.ops.numpy.isposinf(x)
     x = backend.ops.convert_to_tensor(x)
-    if "complex" in standardize_dtype(x.dtype):
+    dtype = standardize_dtype(x.dtype)
+    if "complex" in dtype:
         raise ValueError(
-            f"isposinf does not support complex inputs. Received: x.dtype={x.dtype}"
+            f"isposinf does not support complex inputs. Received: x.dtype={dtype}"
         )
     if not is_float_dtype(x.dtype):
         return backend.ops.numpy.zeros_like(x, dtype="bool")
