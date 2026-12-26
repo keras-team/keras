@@ -4485,7 +4485,7 @@ class Isneginf(ElementwiseUnaryOperation):
         dtype = standardize_dtype(getattr(x, "dtype", type(x)))
         if "complex" in dtype:
             raise ValueError(
-                f"isneginf does not support complex inputs. Received: x.dtype={getattr(x, 'dtype', dtype)}"
+                f"isneginf does not support complex inputs. Received: x.dtype={dtype}"
             )
         return super().compute_output_spec(x)
 
