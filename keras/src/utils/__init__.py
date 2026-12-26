@@ -16,8 +16,6 @@ from keras.src.utils.numerical_utils import to_categorical
 from keras.src.utils.progbar import Progbar
 from keras.src.utils.python_utils import default
 from keras.src.utils.python_utils import is_default
-from keras.src.utils.python_utils import removeprefix
-from keras.src.utils.python_utils import removesuffix
 from keras.src.utils.rng_utils import set_random_seed
 from keras.src.utils.sequence_utils import pad_sequences
 from keras.src.utils.text_dataset_utils import text_dataset_from_directory

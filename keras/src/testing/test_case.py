@@ -722,7 +722,7 @@ def torch_uses_gpu():
 def create_keras_tensors(input_shape, dtype, sparse, ragged):
     if isinstance(input_shape, dict):
         return {
-            utils.removesuffix(k, "_shape"): KerasTensor(
+            k.removesuffix("_shape"): KerasTensor(
                 v, dtype=dtype[k], sparse=sparse, ragged=ragged
             )
             for k, v in input_shape.items()
@@ -807,7 +807,7 @@ def create_eager_tensors(input_shape, dtype, sparse, ragged):
 
     if isinstance(input_shape, dict):
         return {
-            utils.removesuffix(k, "_shape"): create_fn(v, dtype[k])
+            k.removesuffix("_shape"): create_fn(v, dtype[k])
             for k, v in input_shape.items()
         }
     return map_shape_dtype_structure(create_fn, input_shape, dtype)
