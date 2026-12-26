@@ -4462,11 +4462,17 @@ def isnan(x):
 
 
 def _isneginf(x):
+    x = backend.ops.convert_to_tensor(x)
+    dtype = standardize_dtype(x.dtype)
+    if "complex" in dtype:
+        raise ValueError(
+            "isneginf does not support complex inputs. "
+            f"Received: x.dtype={dtype}"
+        )
     if not config._use_backend_agnostic_ops() and hasattr(
         backend.ops.numpy, "isneginf"
     ):
         return backend.ops.numpy.isneginf(x)
-    x = backend.ops.convert_to_tensor(x)
     if not is_float_dtype(x.dtype):
         return backend.ops.numpy.zeros_like(x, dtype="bool")
     neg_inf = backend.ops.cast(float("-inf"), x.dtype)
@@ -4476,6 +4482,15 @@ def _isneginf(x):
 class Isneginf(ElementwiseUnaryOperation):
     call_fn = _isneginf
     output_dtype = "bool"
+
+    def compute_output_spec(self, x):
+        dtype = standardize_dtype(getattr(x, "dtype", type(x)))
+        if "complex" in dtype:
+            raise ValueError(
+                "isneginf does not support complex inputs. "
+                f"Received: x.dtype={dtype}"
+            )
+        return super().compute_output_spec(x)
 
 
 @keras_export(["keras.ops.isneginf", "keras.ops.numpy.isneginf"])
@@ -4494,11 +4509,17 @@ def isneginf(x):
 
 
 def _isposinf(x):
+    x = backend.ops.convert_to_tensor(x)
+    dtype = standardize_dtype(x.dtype)
+    if "complex" in dtype:
+        raise ValueError(
+            "isposinf does not support complex inputs. "
+            f"Received: x.dtype={dtype}"
+        )
     if not config._use_backend_agnostic_ops() and hasattr(
         backend.ops.numpy, "isposinf"
     ):
         return backend.ops.numpy.isposinf(x)
-    x = backend.ops.convert_to_tensor(x)
     if not is_float_dtype(x.dtype):
         return backend.ops.numpy.zeros_like(x, dtype="bool")
     pos_inf = backend.ops.cast(float("inf"), x.dtype)
@@ -4508,6 +4529,15 @@ def _isposinf(x):
 class Isposinf(ElementwiseUnaryOperation):
     call_fn = _isposinf
     output_dtype = "bool"
+
+    def compute_output_spec(self, x):
+        dtype = standardize_dtype(getattr(x, "dtype", type(x)))
+        if "complex" in dtype:
+            raise ValueError(
+                "isposinf does not support complex inputs. "
+                f"Received: x.dtype={dtype}"
+            )
+        return super().compute_output_spec(x)
 
 
 @keras_export(["keras.ops.isposinf", "keras.ops.numpy.isposinf"])
