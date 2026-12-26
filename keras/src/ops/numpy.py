@@ -4509,6 +4509,10 @@ def isneginf(x):
 
 
 def _isposinf(x):
+    if not config._use_backend_agnostic_ops() and hasattr(
+        backend.ops.numpy, "isposinf"
+    ):
+        return backend.ops.numpy.isposinf(x)
     x = backend.ops.convert_to_tensor(x)
     dtype = standardize_dtype(x.dtype)
     if "complex" in dtype:
@@ -4516,10 +4520,6 @@ def _isposinf(x):
             "isposinf does not support complex inputs. "
             f"Received: x.dtype={dtype}"
         )
-    if not config._use_backend_agnostic_ops() and hasattr(
-        backend.ops.numpy, "isposinf"
-    ):
-        return backend.ops.numpy.isposinf(x)
     if not is_float_dtype(x.dtype):
         return backend.ops.numpy.zeros_like(x, dtype="bool")
     pos_inf = backend.ops.cast(float("inf"), x.dtype)
