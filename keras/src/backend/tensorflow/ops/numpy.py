@@ -1888,7 +1888,7 @@ def isposinf(x):
     dtype_as_dtype = tf.as_dtype(x.dtype)
     if dtype_as_dtype.is_complex:
         raise ValueError(
-            f"isposinf does not support complex inputs. Received: x.dtype={x.dtype.name}"
+            f"isposinf does not support complex inputs. Received: x.dtype={x.dtype}"
         )
     if dtype_as_dtype.is_integer or not dtype_as_dtype.is_numeric:
         return tf.zeros_like(x, dtype=tf.bool)
