@@ -8900,8 +8900,8 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
 
     @parameterized.named_parameters(named_product(dtype=dtypes.INT_TYPES))
     @pytest.mark.skipif(
-        backend.backend() != "tensorflow",
-        reason="Only TensorFlow supports a tensor `size`.",
+        config.backend() != "tensorflow",
+        reason="Tests `tf.Tensor` sizes and `tf.function` tracing.",
     )
     def test_unique_tensor_size(self, dtype):
         import tensorflow as tf
