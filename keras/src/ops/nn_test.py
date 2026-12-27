@@ -3273,6 +3273,36 @@ class NNOpsCorrectnessTest(testing.TestCase):
         )
         self.assertAllClose(knn.RMSNorm()(x, scale), expected_output, atol=1e-3)
 
+    @parameterized.named_parameters(
+        named_product(
+            axis=[0, 1, -2, [1], [0, 1], [1, 2], [0, 2], [-2, -1]],
+            backend_agnostic_ops=[False, True],
+        )
+    )
+    def test_rms_normalization_scale_over_axes(
+        self, axis, backend_agnostic_ops
+    ):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
+        axes = (axis,) if isinstance(axis, int) else tuple(axis)
+        # With equal dimensions, a misaligned scale broadcasts without error.
+        for shape in ((2, 3, 4), (3, 3, 3)):
+            x = np.arange(1, np.prod(shape) + 1, dtype="float32").reshape(shape)
+            scale_shape = tuple(shape[a] for a in axes)
+            scale = np.arange(1, np.prod(scale_shape) + 1, dtype="float32")
+            scale = scale.reshape(scale_shape)
+            broadcast_shape = [1] * len(shape)
+            for a in axes:
+                broadcast_shape[a] = shape[a]
+            expected = (
+                x
+                / np.sqrt(np.mean(np.square(x), axis=axes, keepdims=True))
+                * scale.reshape(broadcast_shape)
+            )
+            self.assertAllClose(
+                knn.rms_normalization(x, scale, axis=axis), expected, rtol=1e-4
+            )
+
     def test_layer_normalization(self):
         x = np.arange(5, dtype="float32")
         expected_output = np.array(
