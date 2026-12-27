@@ -179,10 +179,10 @@ class MelSpectrogram(DataLayer):
         log_spec = log_spec - 10.0 * self.backend.ops.numpy.log10(
             self.backend.ops.numpy.maximum(ref_value, self.min_power)
         )
-        log_spec = self.backend.ops.numpy.maximum(
-            log_spec, self.backend.ops.numpy.max(log_spec) - self.top_db
+        peak = self.backend.ops.numpy.max(
+            log_spec, axis=(-2, -1), keepdims=True
         )
-        return log_spec
+        return self.backend.ops.numpy.maximum(log_spec, peak - self.top_db)
 
     def _hertz_to_mel(self, frequencies_hertz):
         """Converts frequencies in `frequencies_hertz` in Hertz to the
