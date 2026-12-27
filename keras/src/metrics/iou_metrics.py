@@ -106,15 +106,16 @@ class _IoUBase(Metric):
         if sample_weight is None:
             sample_weight = 1
         else:
-            if (
-                hasattr(sample_weight, "dtype")
-                and "float" in str(sample_weight.dtype)
-                and "int" in str(self.dtype)
-            ):
+            # Python lists and scalars have no dtype to check.
+            if not hasattr(sample_weight, "dtype"):
+                sample_weight = backend.ops.convert_to_tensor(sample_weight)
+            if "float" in str(sample_weight.dtype) and "int" in str(self.dtype):
                 warnings.warn(
                     "You are passing weight as `float`, but dtype is `int`. "
-                    "This may result in an incorrect weight due to type casting"
-                    " Consider using integer weights."
+                    "This may result in an incorrect weight due to type "
+                    "casting. Consider using integer weights, or pass a float "
+                    "`dtype` to the metric.",
+                    stacklevel=2,
                 )
         sample_weight = backend.ops.convert_to_tensor(
             sample_weight, dtype=self.dtype
@@ -240,7 +241,9 @@ class IoU(_IoUBase):
     >>> m.result()
     0.33333334
 
-    >>> m.reset_state()
+    >>> # Fractional weights need a float `dtype`.
+    >>> m = keras.metrics.IoU(
+    ...     num_classes=2, target_class_ids=[0], dtype="float32")
     >>> m.update_state([0, 0, 1, 1], [0, 1, 0, 1],
     ...                sample_weight=[0.3, 0.3, 0.3, 0.1])
     >>> # cm = [[0.3, 0.3],
@@ -402,7 +405,9 @@ class BinaryIoU(IoU):
     >>> m.result()
     0.33333334
 
-    >>> m.reset_state()
+    >>> # Fractional weights need a float `dtype`.
+    >>> m = keras.metrics.BinaryIoU(
+    ...     target_class_ids=[0, 1], threshold=0.3, dtype="float32")
     >>> m.update_state([0, 1, 0, 1], [0.1, 0.2, 0.4, 0.7],
     ...                sample_weight=[0.2, 0.3, 0.4, 0.1])
     >>> # cm = [[0.2, 0.4],
@@ -528,7 +533,8 @@ class MeanIoU(IoU):
     >>> m.result()
     0.33333334
 
-    >>> m.reset_state()
+    >>> # Fractional weights need a float `dtype`.
+    >>> m = keras.metrics.MeanIoU(num_classes=2, dtype="float32")
     >>> m.update_state([0, 0, 1, 1], [0, 1, 0, 1],
     ...                sample_weight=[0.3, 0.3, 0.3, 0.1])
     >>> m.result().numpy()
@@ -634,7 +640,9 @@ class OneHotIoU(IoU):
     >>> y_pred = np.array([[0.2, 0.3, 0.5], [0.1, 0.2, 0.7], [0.5, 0.3, 0.1],
     ...                       [0.1, 0.4, 0.5]])
     >>> sample_weight = [0.1, 0.2, 0.3, 0.4]
-    >>> m = keras.metrics.OneHotIoU(num_classes=3, target_class_ids=[0, 2])
+    >>> # Fractional weights need a float `dtype`.
+    >>> m = keras.metrics.OneHotIoU(
+    ...     num_classes=3, target_class_ids=[0, 2], dtype="float32")
     >>> m.update_state(
     ...     y_true=y_true, y_pred=y_pred, sample_weight=sample_weight)
     >>> # cm = [[0, 0, 0.2+0.4],
@@ -749,7 +757,8 @@ class OneHotMeanIoU(MeanIoU):
     >>> y_pred = np.array([[0.2, 0.3, 0.5], [0.1, 0.2, 0.7], [0.5, 0.3, 0.1],
     ...                       [0.1, 0.4, 0.5]])
     >>> sample_weight = [0.1, 0.2, 0.3, 0.4]
-    >>> m = keras.metrics.OneHotMeanIoU(num_classes=3)
+    >>> # Fractional weights need a float `dtype`.
+    >>> m = keras.metrics.OneHotMeanIoU(num_classes=3, dtype="float32")
     >>> m.update_state(
     ...     y_true=y_true, y_pred=y_pred, sample_weight=sample_weight)
     >>> # cm = [[0, 0, 0.2+0.4],

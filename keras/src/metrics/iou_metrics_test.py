@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 import pytest
 
@@ -57,6 +59,28 @@ class IoUTest(testing.TestCase):
             0.1 / (0.4 + 0.5 - 0.1) + 0.2 / (0.6 + 0.5 - 0.2)
         ) / 2
         self.assertAllClose(result, expected_result, atol=1e-3)
+
+    def test_float_weights_warn_with_int_dtype(self):
+        for sample_weight in (
+            [0.3, 0.3, 0.3, 0.1],
+            0.5,
+            np.array([0.3, 0.3, 0.3, 0.1]),
+        ):
+            obj = metrics.IoU(num_classes=2, target_class_ids=[0, 1])
+            with self.assertWarnsRegex(
+                UserWarning, "passing weight as `float`"
+            ):
+                obj.update_state(
+                    [0, 0, 1, 1], [0, 1, 0, 1], sample_weight=sample_weight
+                )
+
+    def test_int_weights_do_not_warn(self):
+        obj = metrics.IoU(num_classes=2, target_class_ids=[0, 1])
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            obj.update_state(
+                [0, 0, 1, 1], [0, 1, 0, 1], sample_weight=[3, 3, 3, 1]
+            )
 
     def test_multi_dim_input(self):
         y_pred = np.array([[0, 1], [0, 1]], dtype=np.float32)
