@@ -3010,7 +3010,7 @@ def _rms_normalization(x, scale=None, axis=-1, epsilon=None):
         # `scale` is shaped like the normalized axes, so line it up with them.
         # Broadcasting already does this for the last axis.
         ndims = len(x.shape)
-        axes = [axis] if isinstance(axis, int) else axis
+        axes = axis if isinstance(axis, list) else [axis]
         if len(scale.shape) == len(axes) and axes not in ([-1], [ndims - 1]):
             broadcast_shape = [1] * ndims
             for dim, size in zip(axes, scale.shape):
