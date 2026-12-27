@@ -142,14 +142,14 @@ class Solarization(BaseImagePreprocessingLayer):
 
         return {
             "additions": self.backend.random.uniform(
-                minval=self.addition_factor[0],
+                minval=self.addition_factor[0] * 255,
                 maxval=self.addition_factor[1] * 255,
                 shape=factor_shape,
                 seed=seed,
                 dtype=self.compute_dtype,
             ),
             "thresholds": self.backend.random.uniform(
-                minval=self.threshold_factor[0],
+                minval=self.threshold_factor[0] * 255,
                 maxval=self.threshold_factor[1] * 255,
                 shape=factor_shape,
                 seed=seed,

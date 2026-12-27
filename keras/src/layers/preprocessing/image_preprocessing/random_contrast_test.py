@@ -1,9 +1,10 @@
 import numpy as np
-from tensorflow import data as tf_data
 
 from keras.src import backend
 from keras.src import layers
 from keras.src import testing
+from keras.src.backend import config
+from keras.src.utils.module_utils import tensorflow as tf
 
 
 class RandomContrastTest(testing.TestCase):
@@ -36,7 +37,7 @@ class RandomContrastTest(testing.TestCase):
         seed = 9809
         np.random.seed(seed)
 
-        data_format = backend.config.image_data_format()
+        data_format = config.image_data_format()
         if data_format == "channels_last":
             inputs = np.random.random((12, 8, 16, 3))
             height_axis = -3
@@ -69,7 +70,7 @@ class RandomContrastTest(testing.TestCase):
         seed = 9809
         np.random.seed(seed)
 
-        data_format = backend.config.image_data_format()
+        data_format = config.image_data_format()
         if data_format == "channels_last":
             inputs = np.random.random((12, 8, 16, 3))
             height_axis = -3
@@ -99,7 +100,7 @@ class RandomContrastTest(testing.TestCase):
     def test_tf_data_compatibility(self):
         layer = layers.RandomContrast(factor=0.5, seed=1337)
         input_data = np.random.random((2, 8, 8, 3))
-        ds = tf_data.Dataset.from_tensor_slices(input_data).batch(2).map(layer)
+        ds = tf.data.Dataset.from_tensor_slices(input_data).batch(2).map(layer)
         next(iter(ds)).numpy()
 
     def test_dict_input(self):

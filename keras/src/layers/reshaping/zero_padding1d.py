@@ -1,6 +1,6 @@
 from keras.src import backend
-from keras.src import ops
 from keras.src.api_export import keras_export
+from keras.src.backend.common import standardize_data_format
 from keras.src.layers.input_spec import InputSpec
 from keras.src.layers.layer import Layer
 from keras.src.utils import argument_validation
@@ -67,7 +67,7 @@ class ZeroPadding1D(Layer):
 
     def __init__(self, padding=1, data_format=None, **kwargs):
         super().__init__(**kwargs)
-        self.data_format = backend.standardize_data_format(data_format)
+        self.data_format = standardize_data_format(data_format)
         self.padding = argument_validation.standardize_tuple(
             padding, 2, "padding", allow_zero=True
         )
@@ -85,7 +85,7 @@ class ZeroPadding1D(Layer):
             all_dims_padding = ((0, 0), (0, 0), self.padding)
         else:
             all_dims_padding = ((0, 0), self.padding, (0, 0))
-        return ops.pad(inputs, all_dims_padding)
+        return backend.ops.numpy.pad(inputs, all_dims_padding)
 
     def get_config(self):
         config = {"padding": self.padding, "data_format": self.data_format}

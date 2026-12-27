@@ -1,9 +1,9 @@
 import numpy as np
-from tensorflow import data as tf_data
 
-from keras.src import backend
 from keras.src import layers
 from keras.src import testing
+from keras.src.backend import config
+from keras.src.utils.module_utils import tensorflow as tf
 
 
 class RandomElasticTransformTest(testing.TestCase):
@@ -51,7 +51,7 @@ class RandomElasticTransformTest(testing.TestCase):
         self.assertAllClose(inputs, output)
 
     def test_random_elastic_transform_basic(self):
-        data_format = backend.config.image_data_format()
+        data_format = config.image_data_format()
         if data_format == "channels_last":
             inputs = np.zeros((8, 8, 1))
             inputs[3:5, 3:5, :] = 1.0
@@ -73,14 +73,14 @@ class RandomElasticTransformTest(testing.TestCase):
         self.assertEqual(inputs.shape, output.shape)
 
     def test_tf_data_compatibility(self):
-        data_format = backend.config.image_data_format()
+        data_format = config.image_data_format()
         if data_format == "channels_last":
             input_data = np.random.random((2, 8, 8, 3))
         else:
             input_data = np.random.random((2, 3, 8, 8))
         layer = layers.RandomElasticTransform(data_format=data_format)
 
-        ds = tf_data.Dataset.from_tensor_slices(input_data).batch(2).map(layer)
+        ds = tf.data.Dataset.from_tensor_slices(input_data).batch(2).map(layer)
         for output in ds.take(1):
             print("Output shape:", output.shape)  # Debugging line
             output_numpy = output.numpy()

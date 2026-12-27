@@ -105,6 +105,15 @@ class ArrayDataAdapter(DataAdapter):
         """Centralized helper for standard vs stateless cluster TF shuffling."""
         from keras.src.utils.module_utils import tensorflow as tf
 
+        if self._num_data_shards == 1:
+            # Without sharding there is no need for all workers to agree on
+            # the order, so use the regular stateful shuffle, which draws a
+            # new permutation every time the dataset is iterated. The
+            # stateless shuffle below reads `self._epoch` only once, when
+            # `tf.data` traces this function, so it would replay the same
+            # order in every epoch.
+            return tf.random.shuffle(tensors)
+
         return tf.random.experimental.stateless_shuffle(
             tensors,
             seed=tf.cast(

@@ -1,6 +1,7 @@
 from keras.src import backend
 from keras.src import ops
 from keras.src.api_export import keras_export
+from keras.src.backend.common import standardize_data_format
 from keras.src.layers.input_spec import InputSpec
 from keras.src.layers.layer import Layer
 from keras.src.utils import argument_validation
@@ -70,7 +71,7 @@ class UpSampling2D(Layer):
         self, size=(2, 2), data_format=None, interpolation="nearest", **kwargs
     ):
         super().__init__(**kwargs)
-        self.data_format = backend.standardize_data_format(data_format)
+        self.data_format = standardize_data_format(data_format)
         self.size = argument_validation.standardize_tuple(size, 2, "size")
         self.interpolation = interpolation.lower()
         self.input_spec = InputSpec(ndim=4)
@@ -144,12 +145,12 @@ class UpSampling2D(Layer):
             raise ValueError(f"Invalid `data_format` argument: {data_format}")
 
         if data_format == "channels_first":
-            x = ops.transpose(x, [0, 2, 3, 1])
+            x = backend.ops.numpy.transpose(x, [0, 2, 3, 1])
         # https://github.com/keras-team/keras/issues/294
         # Use `ops.repeat` for `nearest` interpolation to enable XLA
         if interpolation == "nearest":
-            x = ops.repeat(x, height_factor, axis=1)
-            x = ops.repeat(x, width_factor, axis=2)
+            x = backend.ops.numpy.repeat(x, height_factor, axis=1)
+            x = backend.ops.numpy.repeat(x, width_factor, axis=2)
         else:
             # multiply the height and width factor on each dim
             # by hand (versus using element-wise multiplication
@@ -158,7 +159,7 @@ class UpSampling2D(Layer):
             # since when running under torchdynamo, `new_shape`
             # will be traced as a symbolic variable (specifically
             # a `FakeTensor`) which does not have a `tolist()` method.
-            shape = ops.shape(x)
+            shape = backend.ops.shape(x)
             new_shape = (
                 shape[1] * height_factor,
                 shape[2] * width_factor,
@@ -170,6 +171,6 @@ class UpSampling2D(Layer):
                 interpolation=interpolation,
             )
         if data_format == "channels_first":
-            x = ops.transpose(x, [0, 3, 1, 2])
+            x = backend.ops.numpy.transpose(x, [0, 3, 1, 2])
 
         return x

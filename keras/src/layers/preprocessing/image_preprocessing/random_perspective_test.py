@@ -1,10 +1,13 @@
 import numpy as np
 from absl.testing import parameterized
-from tensorflow import data as tf_data
 
-from keras.src import backend
 from keras.src import layers
 from keras.src import testing
+from keras.src.backend import config
+from keras.src.layers.preprocessing.image_preprocessing.bounding_boxes.converters import (  # noqa: E501
+    convert_format,
+)
+from keras.src.utils.module_utils import tensorflow as tf
 
 
 class RandomPerspectiveTest(testing.TestCase):
@@ -42,7 +45,7 @@ class RandomPerspectiveTest(testing.TestCase):
         self.assertAllClose(inputs, output)
 
     def test_random_perspective_basic(self):
-        data_format = backend.config.image_data_format()
+        data_format = config.image_data_format()
         if data_format == "channels_last":
             inputs = np.ones((4, 4, 1))
             expected_output = np.asarray(
@@ -82,14 +85,14 @@ class RandomPerspectiveTest(testing.TestCase):
         self.assertAllClose(output, expected_output, atol=1e-4, rtol=1e-4)
 
     def test_tf_data_compatibility(self):
-        data_format = backend.config.image_data_format()
+        data_format = config.image_data_format()
         if data_format == "channels_last":
             input_data = np.random.random((2, 8, 8, 3))
         else:
             input_data = np.random.random((2, 3, 8, 8))
         layer = layers.RandomPerspective(data_format=data_format)
 
-        ds = tf_data.Dataset.from_tensor_slices(input_data).batch(2).map(layer)
+        ds = tf.data.Dataset.from_tensor_slices(input_data).batch(2).map(layer)
         for output in ds.take(1):
             output.numpy()
 
@@ -132,7 +135,7 @@ class RandomPerspectiveTest(testing.TestCase):
     def test_random_perspective_bounding_boxes(
         self, end_points, expected_boxes
     ):
-        data_format = backend.config.image_data_format()
+        data_format = config.image_data_format()
         if data_format == "channels_last":
             image_shape = (10, 8, 3)
         else:
@@ -170,6 +173,75 @@ class RandomPerspectiveTest(testing.TestCase):
             transformation,
         )
 
+        self.assertAllClose(
+            output["boxes"],
+            expected_boxes,
+            atol=1e-3,
+            rtol=1e-3,
+            tpu_atol=1e-2,
+            tpu_rtol=1e-2,
+        )
+
+    @parameterized.named_parameters(
+        ("xywh", "xywh"),
+        ("yxyx", "yxyx"),
+        ("center_xywh", "center_xywh"),
+        ("rel_xyxy", "rel_xyxy"),
+    )
+    def test_random_perspective_bounding_box_formats(self, bounding_box_format):
+        data_format = config.image_data_format()
+        if data_format == "channels_last":
+            image_shape = (10, 8, 3)
+        else:
+            image_shape = (3, 10, 8)
+        boxes = np.array([[[2, 1, 4, 3], [6, 4, 8, 6]]], dtype="float32")
+        labels = np.array([[1, 2]])
+        transformation = {
+            "apply_perspective": np.array([True]),
+            "end_points": np.array(
+                [
+                    [
+                        [0.0, 0.0],
+                        [8.151311, 0.0],
+                        [0.0, 12.695701],
+                        [9.2712054, 10.524198],
+                    ]
+                ]
+            ),
+            "input_shape": np.array(image_shape),
+            "start_points": np.array(
+                [[[0.0, 0.0], [7.0, 0.0], [0.0, 9.0], [7.0, 9.0]]]
+            ),
+        }
+
+        output_xyxy = layers.RandomPerspective(
+            bounding_box_format="xyxy"
+        ).transform_bounding_boxes(
+            {"boxes": boxes, "labels": labels}, transformation
+        )
+        output = layers.RandomPerspective(
+            bounding_box_format=bounding_box_format
+        ).transform_bounding_boxes(
+            {
+                "boxes": convert_format(
+                    boxes,
+                    source="xyxy",
+                    target=bounding_box_format,
+                    height=10,
+                    width=8,
+                ),
+                "labels": labels,
+            },
+            transformation,
+        )
+
+        expected_boxes = convert_format(
+            output_xyxy["boxes"],
+            source="xyxy",
+            target=bounding_box_format,
+            height=10,
+            width=8,
+        )
         self.assertAllClose(
             output["boxes"],
             expected_boxes,
@@ -218,8 +290,8 @@ class RandomPerspectiveTest(testing.TestCase):
     def test_random_flip_tf_data_bounding_boxes(
         self, end_points, expected_boxes
     ):
-        data_format = backend.config.image_data_format()
-        if backend.config.image_data_format() == "channels_last":
+        data_format = config.image_data_format()
+        if data_format == "channels_last":
             image_shape = (1, 10, 8, 3)
         else:
             image_shape = (1, 3, 10, 8)
@@ -240,7 +312,7 @@ class RandomPerspectiveTest(testing.TestCase):
 
         input_data = {"images": input_image, "bounding_boxes": bounding_boxes}
 
-        ds = tf_data.Dataset.from_tensor_slices(input_data)
+        ds = tf.data.Dataset.from_tensor_slices(input_data)
         layer = layers.RandomPerspective(
             data_format=data_format,
             seed=42,

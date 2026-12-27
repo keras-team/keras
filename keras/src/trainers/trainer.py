@@ -1,5 +1,4 @@
 import inspect
-import platform
 import warnings
 
 from keras.src import backend
@@ -7,6 +6,9 @@ from keras.src import metrics as metrics_module
 from keras.src import ops
 from keras.src import optimizers
 from keras.src import tree
+from keras.src.backend import config
+from keras.src.backend.common import KerasTensor
+from keras.src.backend.common import StatelessScope
 from keras.src.backend.common import is_float_dtype
 from keras.src.backend.common import standardize_dtype
 from keras.src.optimizers.loss_scale_optimizer import LossScaleOptimizer
@@ -212,6 +214,7 @@ class BaseTrainer:
                 stacklevel=2,
             )
 
+        self._jit_compile = None
         self.jit_compile = jit_compile
         self.run_eagerly = run_eagerly
         self.stop_training = False
@@ -246,35 +249,22 @@ class BaseTrainer:
 
     @jit_compile.setter
     def jit_compile(self, value):
-        if value and not model_supports_jit(self):
+        self._jit_compile = self._validate_jit_compile(value)
+
+    def _validate_jit_compile(self, value):
+        if value and not self._model_supports_jit():
             warnings.warn(
                 "Model doesn't support `jit_compile=True`. "
                 "Proceeding with `jit_compile=False`."
             )
-            self._jit_compile = False
-        else:
-            self._jit_compile = value
+            return False
+        return value
 
     def _resolve_auto_jit_compile(self):
-        if backend.backend() == "torch":
-            # jit_compile = "auto" with the pytorch backend defaults to eager
-            return False
+        return self._model_supports_jit()
 
-        if backend.backend() == "tensorflow":
-            import tensorflow as tf
-
-            devices = tf.config.list_physical_devices()
-            if not list(filter(lambda x: x.device_type != "CPU", devices)):
-                # Disable XLA on CPU-only machines.
-                return False
-
-            if self._distribute_strategy:
-                # Disable XLA with tf.distribute
-                return False
-
-        if model_supports_jit(self):
-            return True
-        return False
+    def _model_supports_jit(self):
+        return all(x.supports_jit for x in self._flatten_layers())
 
     @property
     def run_eagerly(self):
@@ -391,7 +381,7 @@ class BaseTrainer:
                 losses.append(loss)
         for loss in self.losses:
             losses.append(self._aggregate_additional_loss(loss))
-        if backend.backend() != "jax" and len(losses) == 0:
+        if config.backend() != "jax" and len(losses) == 0:
             raise ValueError(
                 "No loss to compute. Provide a `loss` argument in `compile()`."
             )
@@ -435,7 +425,7 @@ class BaseTrainer:
             necessary.
         """
         if not is_float_dtype(loss.dtype):
-            loss = ops.cast(loss, dtype=backend.floatx())
+            loss = ops.cast(loss, dtype=config.floatx())
         return ops.sum(loss)
 
     def stateless_compute_loss(
@@ -454,7 +444,7 @@ class BaseTrainer:
             zip(self.non_trainable_variables, non_trainable_variables)
         )
         var_mapping.extend(zip(self.metrics_variables, metrics_variables))
-        with backend.StatelessScope(state_mapping=var_mapping) as scope:
+        with StatelessScope(state_mapping=var_mapping) as scope:
             # Note that this is needed for the regularization loss, which need
             # the latest value of train/non-trainable variables.
             loss = self._compute_loss(
@@ -1164,7 +1154,7 @@ class BaseTrainer:
             def to_symbolic_input(v):
                 if v is None:
                     return None
-                return backend.KerasTensor(v.shape, standardize_dtype(v.dtype))
+                return KerasTensor(v.shape, standardize_dtype(v.dtype))
 
             if data_batch is None:
                 for _, _, data_or_iterator in iterator:
@@ -1225,26 +1215,3 @@ class BaseTrainer:
             # Build optimizer
             self.optimizer.build(self.trainable_variables)
         self._post_build()
-
-
-def model_supports_jit(model):
-    # XLA not supported with TF on MacOS GPU
-    if platform.system() == "Darwin" and "arm" in platform.processor().lower():
-        if backend.backend() == "tensorflow":
-            from keras.src.utils.module_utils import tensorflow as tf
-
-            if tf.config.list_physical_devices("GPU"):
-                return False
-    # XLA not supported by some layers
-    if all(x.supports_jit for x in model._flatten_layers()):
-        if backend.backend() == "tensorflow":
-            from tensorflow.python.framework.config import (
-                is_op_determinism_enabled,
-            )
-
-            if is_op_determinism_enabled():
-                # disable XLA with determinism enabled since not all ops are
-                # supported by XLA with determinism enabled.
-                return False
-        return True
-    return False

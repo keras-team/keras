@@ -1,6 +1,6 @@
 from keras.src import backend
-from keras.src import ops
 from keras.src.api_export import keras_export
+from keras.src.backend.common import standardize_data_format
 from keras.src.layers.input_spec import InputSpec
 from keras.src.layers.layer import Layer
 from keras.src.utils import argument_validation
@@ -55,7 +55,7 @@ class UpSampling3D(Layer):
 
     def __init__(self, size=(2, 2, 2), data_format=None, **kwargs):
         super().__init__(**kwargs)
-        self.data_format = backend.standardize_data_format(data_format)
+        self.data_format = standardize_data_format(data_format)
         self.size = argument_validation.standardize_tuple(size, 3, "size")
         self.input_spec = InputSpec(ndim=5)
 
@@ -121,14 +121,14 @@ class UpSampling3D(Layer):
             Resized tensor.
         """
         if data_format == "channels_first":
-            output = ops.repeat(x, depth_factor, axis=2)
-            output = ops.repeat(output, height_factor, axis=3)
-            output = ops.repeat(output, width_factor, axis=4)
+            output = backend.ops.numpy.repeat(x, depth_factor, axis=2)
+            output = backend.ops.numpy.repeat(output, height_factor, axis=3)
+            output = backend.ops.numpy.repeat(output, width_factor, axis=4)
             return output
         elif data_format == "channels_last":
-            output = ops.repeat(x, depth_factor, axis=1)
-            output = ops.repeat(output, height_factor, axis=2)
-            output = ops.repeat(output, width_factor, axis=3)
+            output = backend.ops.numpy.repeat(x, depth_factor, axis=1)
+            output = backend.ops.numpy.repeat(output, height_factor, axis=2)
+            output = backend.ops.numpy.repeat(output, width_factor, axis=3)
             return output
         else:
             raise ValueError(f"Invalid data_format: {data_format}")

@@ -1,5 +1,8 @@
+from unittest import mock
+
 import numpy as np
 import pytest
+from absl.testing import parameterized
 
 from keras.src import callbacks
 from keras.src import layers
@@ -195,6 +198,154 @@ class BackupAndRestoreCallbackTest(testing.TestCase):
             self.assertEqual(cbk._current_epoch, 5)
             self.assertEqual(hist.epoch[-1], 4)
             self.assertEqual(int(model.layers[0].counter.value), 5 * 3)
+
+    # Checking if after interruption and training metadata corruption (e.g. a
+    # crash while it was being written), previous model params and weights
+    # are loaded
+    @parameterized.named_parameters(
+        ("empty", ""),
+        ("truncated", '{"epoch": 2, "ba'),
+    )
+    @pytest.mark.requires_trainable_backend
+    def test_backup_metadata_corrupted(self, corrupted_metadata):
+        temp_dir = self.get_temp_dir()
+        backup_dir = file_utils.join(temp_dir, "subdir")
+        self.assertFalse(file_utils.exists(backup_dir))
+
+        model = self.make_model()
+        self.assertEqual(int(model.layers[0].counter.value), 0)
+        cbk = callbacks.BackupAndRestore(
+            backup_dir=backup_dir, save_freq="epoch", double_checkpoint=True
+        )
+
+        x_train = np.random.random((10, 3))
+        y_train = np.random.random((10, 1))
+
+        with self.assertRaisesRegex(RuntimeError, "EpochInterruption"):
+            model.fit(
+                x_train,
+                y_train,
+                batch_size=4,
+                callbacks=[
+                    cbk,
+                    InterruptingCallback(steps_int=None, epoch_int=2),
+                ],
+                epochs=6,
+                verbose=0,
+            )
+        self.assertEqual(cbk._current_epoch, 2)
+        self.assertTrue(file_utils.exists(cbk._prev_weights_path))
+        self.assertTrue(file_utils.exists(cbk._prev_training_metadata_path))
+        self.assertEqual(int(model.layers[0].counter.value), 6)
+
+        # Corrupt the training metadata.
+        with file_utils.File(cbk._training_metadata_path, "w") as f:
+            f.write(corrupted_metadata)
+
+        # The previous backup (end of epoch 1) is restored.
+        hist = model.fit(
+            x_train, y_train, batch_size=4, callbacks=[cbk], epochs=5
+        )
+        self.assertEqual(hist.epoch, [1, 2, 3, 4])
+        self.assertEqual(cbk._current_epoch, 5)
+        self.assertEqual(int(model.layers[0].counter.value), 5 * 3)
+
+    # Checking if an interruption while the training metadata is being written
+    # leaves the previous backup intact
+    @pytest.mark.requires_trainable_backend
+    def test_interrupted_metadata_write_keeps_previous_backup(self):
+        temp_dir = self.get_temp_dir()
+        backup_dir = file_utils.join(temp_dir, "subdir")
+
+        model = self.make_model()
+        cbk = callbacks.BackupAndRestore(
+            backup_dir=backup_dir, save_freq="epoch", delete_checkpoint=False
+        )
+
+        x_train = np.random.random((10, 3))
+        y_train = np.random.random((10, 1))
+        model.fit(
+            x_train, y_train, batch_size=4, callbacks=[cbk], epochs=2, verbose=0
+        )
+        with file_utils.File(cbk._training_metadata_path, "r") as f:
+            saved_metadata = f.read()
+        self.assertEqual(int(model.layers[0].counter.value), 2 * 3)
+
+        # Change the weights so that a save of the new weights would be
+        # detected after restoring.
+        model.layers[0].counter.assign(100.0)
+
+        # Simulate a crash after the metadata file is opened for writing and
+        # before its content is written.
+        real_file = file_utils.File
+
+        def interrupted_file(path, mode="r"):
+            f = real_file(path, mode)
+            if "w" in mode and "training_metadata" in str(path):
+                f.close()
+                raise RuntimeError("WriteInterruption")
+            return f
+
+        with mock.patch.object(file_utils, "File", interrupted_file):
+            with self.assertRaisesRegex(RuntimeError, "WriteInterruption"):
+                cbk._save_model()
+
+        with file_utils.File(cbk._training_metadata_path, "r") as f:
+            self.assertEqual(f.read(), saved_metadata)
+
+        # Training resumes from the last complete backup, with the weights
+        # matching the training metadata.
+        hist = model.fit(
+            x_train, y_train, batch_size=4, callbacks=[cbk], epochs=4, verbose=0
+        )
+        self.assertEqual(hist.epoch, [2, 3])
+        self.assertEqual(int(model.layers[0].counter.value), 4 * 3)
+        self.assertFalse(file_utils.exists(cbk._tmp_weights_path))
+        self.assertFalse(file_utils.exists(cbk._tmp_training_metadata_path))
+
+    # Checking if an interruption between renaming the weights and renaming
+    # the training metadata into place is completed on the next run, so the
+    # restored weights match the restored training metadata
+    @pytest.mark.requires_trainable_backend
+    def test_interrupted_between_renames_completes_save(self):
+        temp_dir = self.get_temp_dir()
+        backup_dir = file_utils.join(temp_dir, "subdir")
+
+        model = self.make_model()
+        cbk = callbacks.BackupAndRestore(
+            backup_dir=backup_dir, save_freq="epoch", delete_checkpoint=False
+        )
+
+        x_train = np.random.random((10, 3))
+        y_train = np.random.random((10, 1))
+        model.fit(
+            x_train, y_train, batch_size=4, callbacks=[cbk], epochs=2, verbose=0
+        )
+        self.assertEqual(int(model.layers[0].counter.value), 2 * 3)
+
+        # Save a new state (epoch 3, counter 100) and simulate a crash after
+        # the weights are renamed into place, before the training metadata.
+        cbk._current_epoch = 3
+        model.layers[0].counter.assign(100.0)
+        real_rename = file_utils.rename
+
+        def interrupted_rename(src, dst):
+            if "training_metadata" in str(dst):
+                raise RuntimeError("RenameInterruption")
+            return real_rename(src, dst)
+
+        with mock.patch.object(file_utils, "rename", interrupted_rename):
+            with self.assertRaisesRegex(RuntimeError, "RenameInterruption"):
+                cbk._save_model()
+
+        # Training resumes from the new state: epoch 3 with counter 100.
+        hist = model.fit(
+            x_train, y_train, batch_size=4, callbacks=[cbk], epochs=5, verbose=0
+        )
+        self.assertEqual(hist.epoch, [3, 4])
+        self.assertEqual(int(model.layers[0].counter.value), 100 + 2 * 3)
+        self.assertFalse(file_utils.exists(cbk._tmp_weights_path))
+        self.assertFalse(file_utils.exists(cbk._tmp_training_metadata_path))
 
     # Checking if after interruption, when model is deleted
     @pytest.mark.requires_trainable_backend

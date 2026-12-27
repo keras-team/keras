@@ -1,10 +1,11 @@
 import numpy as np
 from absl.testing import parameterized
-from tensorflow import data as tf_data
 
 from keras.src import backend
 from keras.src import layers
 from keras.src import testing
+from keras.src.backend import config
+from keras.src.utils.module_utils import tensorflow as tf
 
 
 class RandomRotationTest(testing.TestCase):
@@ -28,7 +29,7 @@ class RandomRotationTest(testing.TestCase):
         )
 
     def test_random_rotation_correctness(self):
-        if backend.config.image_data_format() == "channels_last":
+        if config.image_data_format() == "channels_last":
             input_shape = (1, 5, 5, 1)
         else:
             input_shape = (1, 1, 5, 5)
@@ -58,14 +59,14 @@ class RandomRotationTest(testing.TestCase):
         self.assertAllClose(actual_output, input_image)
 
     def test_tf_data_compatibility(self):
-        if backend.config.image_data_format() == "channels_last":
+        if config.image_data_format() == "channels_last":
             input_shape = (1, 5, 5, 1)
         else:
             input_shape = (1, 1, 5, 5)
         input_image = np.reshape(np.arange(0, 25), input_shape)
         layer = layers.RandomRotation(factor=(0.5, 0.5))
 
-        ds = tf_data.Dataset.from_tensor_slices(input_image).map(layer)
+        ds = tf.data.Dataset.from_tensor_slices(input_image).map(layer)
         expected_output = np.asarray(
             [
                 [24, 23, 22, 21, 20],

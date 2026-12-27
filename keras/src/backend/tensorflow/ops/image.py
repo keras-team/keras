@@ -5,10 +5,12 @@ import operator
 import numpy as np
 import tensorflow as tf
 
-from keras.src import backend
 from keras.src.backend.common import is_float_dtype
 from keras.src.backend.common import is_int_dtype
+from keras.src.backend.common import result_type
+from keras.src.backend.common import standardize_data_format
 from keras.src.backend.common import standardize_dtype
+from keras.src.backend.common.dtypes import promote_to_float_dtype
 from keras.src.backend.tensorflow.ops.core import convert_to_tensor
 from keras.src.backend.tensorflow.ops.numpy import moveaxis
 from keras.src.random.seed_generator import draw_seed
@@ -53,7 +55,7 @@ SCALE_AND_TRANSLATE_METHODS = {
 
 def rgb_to_grayscale(images, data_format=None):
     images = convert_to_tensor(images)
-    data_format = backend.standardize_data_format(data_format)
+    data_format = standardize_data_format(data_format)
     channels_axis = -1 if data_format == "channels_last" else -3
     if len(images.shape) not in (3, 4):
         raise ValueError(
@@ -70,7 +72,7 @@ def rgb_to_grayscale(images, data_format=None):
         return tf.identity(images)
     # Convert to floats
     original_dtype = images.dtype
-    compute_dtype = backend.result_type(images.dtype, float)
+    compute_dtype = promote_to_float_dtype(images.dtype)
     images = tf.cast(images, compute_dtype)
 
     # Ref: tf.image.rgb_to_grayscale
@@ -85,7 +87,7 @@ def rgb_to_grayscale(images, data_format=None):
 def rgb_to_hsv(images, data_format=None):
     images = convert_to_tensor(images)
     dtype = images.dtype
-    data_format = backend.standardize_data_format(data_format)
+    data_format = standardize_data_format(data_format)
     if len(images.shape) not in (3, 4):
         raise ValueError(
             "Invalid images rank: expected rank 3 (single image) "
@@ -114,7 +116,7 @@ def rgb_to_hsv(images, data_format=None):
 def hsv_to_rgb(images, data_format=None):
     images = convert_to_tensor(images)
     dtype = images.dtype
-    data_format = backend.standardize_data_format(data_format)
+    data_format = standardize_data_format(data_format)
     if len(images.shape) not in (3, 4):
         raise ValueError(
             "Invalid images rank: expected rank 3 (single image) "
@@ -151,7 +153,7 @@ def resize(
     fill_value=0.0,
     data_format=None,
 ):
-    data_format = backend.standardize_data_format(data_format)
+    data_format = standardize_data_format(data_format)
     if interpolation not in RESIZE_INTERPOLATIONS:
         raise ValueError(
             "Invalid value for argument `interpolation`. Expected of one "
@@ -351,7 +353,7 @@ def affine_transform(
     fill_value=0,
     data_format=None,
 ):
-    data_format = backend.standardize_data_format(data_format)
+    data_format = standardize_data_format(data_format)
     if interpolation not in AFFINE_TRANSFORM_INTERPOLATIONS:
         raise ValueError(
             "Invalid value for argument `interpolation`. Expected of one "
@@ -416,7 +418,7 @@ def perspective_transform(
     fill_value=0,
     data_format=None,
 ):
-    data_format = backend.standardize_data_format(data_format)
+    data_format = standardize_data_format(data_format)
     start_points = convert_to_tensor(start_points, dtype=tf.float32)
     end_points = convert_to_tensor(end_points, dtype=tf.float32)
 
@@ -702,17 +704,15 @@ def map_coordinates(
             return tf.clip_by_value(coords, 0, size - 1), tf.ones_like(
                 coords, dtype=tf.bool
             )
-        elif fill_mode in ["mirror", "reflect"]:
-            coords = tf.abs(coords)
-            size_2 = size * 2
-            mod = tf.math.mod(coords, size_2)
-            under = mod < size
-            over = ~under
-            # reflect mode is same as mirror for under
-            coords = tf.where(under, mod, size_2 - mod)
-            # for reflect mode, adjust the over case
-            if fill_mode == "reflect":
-                coords = tf.where(over, coords - 1, coords)
+        elif fill_mode == "mirror":
+            # Period is `2 * (size - 1)`; a size-1 axis maps to index 0.
+            if isinstance(size, int) and size == 1:
+                coords = tf.zeros_like(coords)
+            else:
+                coords = _mirror_index_fixer(coords, size)
+            return coords, tf.ones_like(coords, dtype=tf.bool)
+        elif fill_mode == "reflect":
+            coords = _reflect_index_fixer(coords, size)
             return coords, tf.ones_like(coords, dtype=tf.bool)
         elif fill_mode == "wrap":
             coords = tf.math.mod(coords, size)
@@ -776,7 +776,7 @@ def gaussian_blur(
         kernel = tf.cast(kernel, dtype)
         return kernel
 
-    data_format = backend.standardize_data_format(data_format)
+    data_format = standardize_data_format(data_format)
     images = convert_to_tensor(images)
     dtype = standardize_dtype(images.dtype)
     kernel_size = convert_to_tensor(kernel_size, dtype=dtype)
@@ -822,7 +822,7 @@ def elastic_transform(
     seed=None,
     data_format=None,
 ):
-    data_format = backend.standardize_data_format(data_format)
+    data_format = standardize_data_format(data_format)
     if interpolation not in AFFINE_TRANSFORM_INTERPOLATIONS:
         raise ValueError(
             "Invalid value for argument `interpolation`. Expected of one "
@@ -990,7 +990,7 @@ _kernels = {
 def _compute_weight_mat(
     input_size, output_size, scale, translation, kernel, antialias
 ):
-    dtype = backend.result_type(scale.dtype, translation.dtype)
+    dtype = result_type(scale.dtype, translation.dtype)
     inv_scale = 1.0 / scale
     kernel_scale = tf.maximum(inv_scale, 1.0) if antialias else 1.0
     sample_f = (
@@ -1079,7 +1079,7 @@ def scale_and_translate(
     scale = convert_to_tensor(scale)
     translation = convert_to_tensor(translation)
     kernel = _kernels[method]
-    dtype = backend.result_type(scale.dtype, translation.dtype)
+    dtype = result_type(scale.dtype, translation.dtype)
     scale = tf.cast(scale, dtype)
     translation = tf.cast(translation, dtype)
     return _scale_and_translate(
