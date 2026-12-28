@@ -96,11 +96,10 @@ class Equalization(BaseImagePreprocessingLayer):
         flat_indices = self.backend.ops.numpy.reshape(indices, [-1])
 
         # `bincount` has a data dependent output shape, so it cannot be traced.
-        return self.backend.ops.scatter_update(
-            self.backend.ops.numpy.zeros((nbins,), dtype="int32"),
+        return self.backend.ops.scatter(
             self.backend.ops.numpy.expand_dims(flat_indices, -1),
             self.backend.ops.numpy.ones_like(flat_indices, dtype="int32"),
-            reduction="add",
+            (nbins,),
         )
 
     def _scale_values(self, values, source_range, target_range):
