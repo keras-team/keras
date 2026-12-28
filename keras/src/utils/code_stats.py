@@ -3,6 +3,8 @@ import os
 
 def count_loc(directory, exclude=("_test",), extensions=(".py",), verbose=0):
     loc = 0
+    extensions = tuple(extensions)
+    excluded_suffixes = tuple(ex + ext for ext in extensions for ex in exclude)
     for root, _, fnames in os.walk(directory):
         skip = False
         for ex in exclude:
@@ -12,17 +14,9 @@ def count_loc(directory, exclude=("_test",), extensions=(".py",), verbose=0):
             continue
 
         for fname in fnames:
-            skip = False
-            for ext in extensions:
-                if not fname.endswith(ext):
-                    skip = True
-                    break
-
-                for ex in exclude:
-                    if fname.endswith(ex + ext):
-                        skip = True
-                        break
-            if skip:
+            if not fname.endswith(extensions):
+                continue
+            if fname.endswith(excluded_suffixes):
                 continue
 
             fname = os.path.join(root, fname)

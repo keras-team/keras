@@ -14,9 +14,9 @@ from contextlib import nullcontext
 import numpy as np
 from absl import logging
 
-from keras.src import backend
 from keras.src import ops
 from keras.src import utils as keras_utils
+from keras.src.backend import config
 from keras.src.quantizers.capture import calibration_scope
 
 
@@ -27,13 +27,12 @@ def calibration_no_grad_scope():
     statistics and then assigns quantized values to variables. On the torch
     backend those forwards would otherwise build autograd graphs, and
     because per-sample activations are retained across the whole
-    calibration loop (and AWQ stashes activation samples for its clipping
-    search), the graphs and every intermediate activation stay alive until
-    the block completes - enough to exhaust GPU memory on models that fit
-    comfortably otherwise. JAX and TensorFlow build no such graphs in eager
-    mode, so this is a no-op there.
+    calibration loop, the graphs and every intermediate activation stay
+    alive until the block completes - enough to exhaust GPU memory on
+    models that fit comfortably otherwise. JAX and TensorFlow build no
+    such graphs in eager mode, so this is a no-op there.
     """
-    if backend.backend() == "torch":
+    if config.backend() == "torch":
         import torch
 
         return torch.no_grad()
@@ -233,6 +232,12 @@ class CalibrationRun:
     block with a layer to calibrate. The activations are kept as the
     batches the blocks run on. `quantized` lists the layers swapped so
     far, also when `run()` raises.
+
+    Each block is calibrated on the quantized outputs of the block
+    before it, for both modes: the statistics describe the activations
+    the block sees at inference. This is the GPTQ references' rule; the
+    AWQ references calibrate every block on the float model's
+    activations.
 
     Args:
         strategy: The `CalibrationStrategy` of the mode. It supplies the

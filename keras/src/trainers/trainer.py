@@ -1,5 +1,4 @@
 import inspect
-import platform
 import warnings
 
 from keras.src import backend
@@ -215,6 +214,7 @@ class BaseTrainer:
                 stacklevel=2,
             )
 
+        self._jit_compile = None
         self.jit_compile = jit_compile
         self.run_eagerly = run_eagerly
         self.stop_training = False
@@ -249,35 +249,22 @@ class BaseTrainer:
 
     @jit_compile.setter
     def jit_compile(self, value):
-        if value and not model_supports_jit(self):
+        self._jit_compile = self._validate_jit_compile(value)
+
+    def _validate_jit_compile(self, value):
+        if value and not self._model_supports_jit():
             warnings.warn(
                 "Model doesn't support `jit_compile=True`. "
                 "Proceeding with `jit_compile=False`."
             )
-            self._jit_compile = False
-        else:
-            self._jit_compile = value
+            return False
+        return value
 
     def _resolve_auto_jit_compile(self):
-        if backend.backend() == "torch":
-            # jit_compile = "auto" with the pytorch backend defaults to eager
-            return False
+        return self._model_supports_jit()
 
-        if backend.backend() == "tensorflow":
-            import tensorflow as tf
-
-            devices = tf.config.list_physical_devices()
-            if not list(filter(lambda x: x.device_type != "CPU", devices)):
-                # Disable XLA on CPU-only machines.
-                return False
-
-            if self._distribute_strategy:
-                # Disable XLA with tf.distribute
-                return False
-
-        if model_supports_jit(self):
-            return True
-        return False
+    def _model_supports_jit(self):
+        return all(x.supports_jit for x in self._flatten_layers())
 
     @property
     def run_eagerly(self):
@@ -394,7 +381,7 @@ class BaseTrainer:
                 losses.append(loss)
         for loss in self.losses:
             losses.append(self._aggregate_additional_loss(loss))
-        if backend.backend() != "jax" and len(losses) == 0:
+        if config.backend() != "jax" and len(losses) == 0:
             raise ValueError(
                 "No loss to compute. Provide a `loss` argument in `compile()`."
             )
@@ -1228,26 +1215,3 @@ class BaseTrainer:
             # Build optimizer
             self.optimizer.build(self.trainable_variables)
         self._post_build()
-
-
-def model_supports_jit(model):
-    # XLA not supported with TF on MacOS GPU
-    if platform.system() == "Darwin" and "arm" in platform.processor().lower():
-        if backend.backend() == "tensorflow":
-            from keras.src.utils.module_utils import tensorflow as tf
-
-            if tf.config.list_physical_devices("GPU"):
-                return False
-    # XLA not supported by some layers
-    if all(x.supports_jit for x in model._flatten_layers()):
-        if backend.backend() == "tensorflow":
-            from tensorflow.python.framework.config import (
-                is_op_determinism_enabled,
-            )
-
-            if is_op_determinism_enabled():
-                # disable XLA with determinism enabled since not all ops are
-                # supported by XLA with determinism enabled.
-                return False
-        return True
-    return False

@@ -13,8 +13,18 @@ import pytest  # noqa: E402
 from keras.src.backend import SUPPORTS_GRADIENT  # noqa: E402
 from keras.src.backend.config import backend  # noqa: E402
 from keras.src.backend.config import backend_is_pluggable
+from keras.src.backend.config import set_floatx
+from keras.src.backend.config import set_intx
+from keras.src.backend.config import set_x64_mode
 from keras.src.utils import module_utils
 from keras.src.utils.module_utils import get_pluggable_backend_module
+
+
+def pytest_addoption(parser):
+    parser.addoption(
+        "--x64-mode",
+        help="`x64_mode` to run the tests in, with its default floatx and intx",
+    )
 
 
 def pytest_configure(config):
@@ -50,6 +60,13 @@ def pytest_configure(config):
     elif backend() == "torch":
         if torch.cuda.is_available():
             torch.backends.cudnn.allow_tf32 = False
+
+    x64_mode = config.getoption("--x64-mode")
+    if x64_mode:
+        # keras.json may set floatx, which the mode may not allow.
+        set_floatx(None)
+        set_intx(None)
+        set_x64_mode(x64_mode)
 
 
 def pytest_collection_modifyitems(config, items):

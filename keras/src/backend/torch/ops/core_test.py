@@ -16,6 +16,9 @@ from keras.src import backend
 from keras.src import layers
 from keras.src import ops
 from keras.src import testing
+from keras.src.backend import config
+from keras.src.backend.common import AutocastScope
+from keras.src.backend.common import StatelessScope
 from keras.src.backend.common import standardize_dtype
 from keras.src.backend.common.global_state import clear_session
 from keras.src.backend.torch import distribution_lib
@@ -63,7 +66,7 @@ def _get_backed_symfloat(hint=2):
 
 
 @pytest.mark.skipif(
-    backend.backend() != "torch", reason="Requires torch backend"
+    config.backend() != "torch", reason="Requires torch backend"
 )
 class TorchCoreTest(testing.TestCase):
     def _assert_sym_convert(
@@ -300,9 +303,63 @@ class TorchCoreTest(testing.TestCase):
         with self.assertRaisesRegex(ValueError, "grad_fn must be provided"):
             y.sum().backward()
 
+    @parameterized.named_parameters(
+        ("float16", "float16"),
+        ("bfloat16", "bfloat16"),
+    )
+    def test_variable_meta_device_respects_autocast(self, ac_dtype):
+        expected_dtype = to_torch_dtype(ac_dtype)
+        v_autocast = Variable(
+            np.ones((4, 4), dtype="float32"), dtype="float32", autocast=True
+        )
+        v_no_autocast = Variable(
+            np.ones((4, 4), dtype="float32"), dtype="float32", autocast=False
+        )
+        v_int = Variable(
+            np.ones((4, 4), dtype="int32"), dtype="int32", trainable=False
+        )
+
+        with AutocastScope(ac_dtype), backend.device_scope("meta"):
+            val = v_autocast.value
+            self.assertEqual(val.device.type, "meta")
+            self.assertEqual(val.dtype, expected_dtype)
+            self.assertEqual(tuple(val.shape), (4, 4))
+
+            val_no_ac = v_no_autocast.value
+            self.assertEqual(val_no_ac.device.type, "meta")
+            self.assertEqual(val_no_ac.dtype, torch.float32)
+
+            val_int = v_int.value
+            self.assertEqual(val_int.device.type, "meta")
+            self.assertEqual(val_int.dtype, torch.int32)
+
+        override = torch.ones((4, 4), dtype=torch.float32)
+        with (
+            StatelessScope(state_mapping=[(v_autocast, override)]),
+            AutocastScope(ac_dtype),
+            backend.device_scope("meta"),
+        ):
+            val_stateless = v_autocast.value
+            self.assertEqual(val_stateless.device.type, "meta")
+            self.assertEqual(val_stateless.dtype, expected_dtype)
+
+        with StatelessScope():
+            v_deferred = Variable(
+                initializer=lambda shape, dtype: torch.ones(
+                    shape, dtype=to_torch_dtype(dtype), device="cpu"
+                ),
+                shape=(4, 4),
+                dtype="float32",
+            )
+            self.assertIsNone(v_deferred._value)
+            with AutocastScope(ac_dtype), backend.device_scope("meta"):
+                val_deferred = v_deferred.value
+                self.assertEqual(val_deferred.device.type, "meta")
+                self.assertEqual(val_deferred.dtype, expected_dtype)
+
 
 @pytest.mark.skipif(
-    backend.backend() != "torch", reason="Requires torch backend"
+    config.backend() != "torch", reason="Requires torch backend"
 )
 @pytest.mark.skipif(
     not torch.backends.mps.is_available(), reason="MPS device not available"
@@ -359,7 +416,7 @@ class TorchCoreMpsTest(testing.TestCase):
 
 
 @pytest.mark.skipif(
-    backend.backend() != "torch", reason="Requires torch backend"
+    config.backend() != "torch", reason="Requires torch backend"
 )
 @pytest.mark.no_pytest_xdist
 class TorchCoreDistributedTest(TorchDistributedTestMixin, testing.TestCase):

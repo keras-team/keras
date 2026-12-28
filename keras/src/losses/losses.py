@@ -101,7 +101,7 @@ class MeanSquaredError(LossFunctionWrapper):
         dtype: The dtype of the loss's computations. Defaults to `None`, which
             means using `keras.config.floatx()`. `keras.config.floatx()` is a
             `"float32"` unless set to different value
-            (via `keras.backend.set_floatx()`). If a `keras.DTypePolicy` is
+            (via `keras.config.set_floatx()`). If a `keras.DTypePolicy` is
             provided, then the `compute_dtype` will be utilized.
 
     Examples:
@@ -150,7 +150,7 @@ class MeanAbsoluteError(LossFunctionWrapper):
         dtype: The dtype of the loss's computations. Defaults to `None`, which
             means using `keras.config.floatx()`. `keras.config.floatx()` is a
             `"float32"` unless set to different value
-            (via `keras.backend.set_floatx()`). If a `keras.DTypePolicy` is
+            (via `keras.config.set_floatx()`). If a `keras.DTypePolicy` is
             provided, then the `compute_dtype` will be utilized.
 
     Examples:
@@ -199,7 +199,7 @@ class MeanAbsolutePercentageError(LossFunctionWrapper):
         dtype: The dtype of the loss's computations. Defaults to `None`, which
             means using `keras.config.floatx()`. `keras.config.floatx()` is a
             `"float32"` unless set to different value
-            (via `keras.backend.set_floatx()`). If a `keras.DTypePolicy` is
+            (via `keras.config.set_floatx()`). If a `keras.DTypePolicy` is
             provided, then the `compute_dtype` will be utilized.
 
     Examples:
@@ -251,7 +251,7 @@ class MeanSquaredLogarithmicError(LossFunctionWrapper):
         dtype: The dtype of the loss's computations. Defaults to `None`, which
             means using `keras.config.floatx()`. `keras.config.floatx()` is a
             `"float32"` unless set to different value
-            (via `keras.backend.set_floatx()`). If a `keras.DTypePolicy` is
+            (via `keras.config.set_floatx()`). If a `keras.DTypePolicy` is
             provided, then the `compute_dtype` will be utilized.
     """
 
@@ -304,7 +304,7 @@ class CosineSimilarity(LossFunctionWrapper):
         dtype: The dtype of the loss's computations. Defaults to `None`, which
             means using `keras.config.floatx()`. `keras.config.floatx()` is a
             `"float32"` unless set to different value
-            (via `keras.backend.set_floatx()`). If a `keras.DTypePolicy` is
+            (via `keras.config.set_floatx()`). If a `keras.DTypePolicy` is
             provided, then the `compute_dtype` will be utilized.
     """
 
@@ -361,7 +361,7 @@ class Huber(LossFunctionWrapper):
         dtype: The dtype of the loss's computations. Defaults to `None`, which
             means using `keras.config.floatx()`. `keras.config.floatx()` is a
             `"float32"` unless set to different value
-            (via `keras.backend.set_floatx()`). If a `keras.DTypePolicy` is
+            (via `keras.config.set_floatx()`). If a `keras.DTypePolicy` is
             provided, then the `compute_dtype` will be utilized.
     """
 
@@ -416,7 +416,7 @@ class LogCosh(LossFunctionWrapper):
         dtype: The dtype of the loss's computations. Defaults to `None`, which
             means using `keras.config.floatx()`. `keras.config.floatx()` is a
             `"float32"` unless set to different value
-            (via `keras.backend.set_floatx()`). If a `keras.DTypePolicy` is
+            (via `keras.config.set_floatx()`). If a `keras.DTypePolicy` is
             provided, then the `compute_dtype` will be utilized.
     """
 
@@ -458,7 +458,7 @@ class Hinge(LossFunctionWrapper):
         dtype: The dtype of the loss's computations. Defaults to `None`, which
             means using `keras.config.floatx()`. `keras.config.floatx()` is a
             `"float32"` unless set to different value
-            (via `keras.backend.set_floatx()`). If a `keras.DTypePolicy` is
+            (via `keras.config.set_floatx()`). If a `keras.DTypePolicy` is
             provided, then the `compute_dtype` will be utilized.
     """
 
@@ -500,7 +500,7 @@ class SquaredHinge(LossFunctionWrapper):
         dtype: The dtype of the loss's computations. Defaults to `None`, which
             means using `keras.config.floatx()`. `keras.config.floatx()` is a
             `"float32"` unless set to different value
-            (via `keras.backend.set_floatx()`). If a `keras.DTypePolicy` is
+            (via `keras.config.set_floatx()`). If a `keras.DTypePolicy` is
             provided, then the `compute_dtype` will be utilized.
     """
 
@@ -540,7 +540,7 @@ class CategoricalHinge(LossFunctionWrapper):
         dtype: The dtype of the loss's computations. Defaults to `None`, which
             means using `keras.config.floatx()`. `keras.config.floatx()` is a
             `"float32"` unless set to different value
-            (via `keras.backend.set_floatx()`). If a `keras.DTypePolicy` is
+            (via `keras.config.set_floatx()`). If a `keras.DTypePolicy` is
             provided, then the `compute_dtype` will be utilized.
     """
 
@@ -585,7 +585,7 @@ class KLDivergence(LossFunctionWrapper):
         dtype: The dtype of the loss's computations. Defaults to `None`, which
             means using `keras.config.floatx()`. `keras.config.floatx()` is a
             `"float32"` unless set to different value
-            (via `keras.backend.set_floatx()`). If a `keras.DTypePolicy` is
+            (via `keras.config.set_floatx()`). If a `keras.DTypePolicy` is
             provided, then the `compute_dtype` will be utilized.
     """
 
@@ -623,7 +623,7 @@ class Poisson(LossFunctionWrapper):
         dtype: The dtype of the loss's computations. Defaults to `None`, which
             means using `keras.config.floatx()`. `keras.config.floatx()` is a
             `"float32"` unless set to different value
-            (via `keras.backend.set_floatx()`). If a `keras.DTypePolicy` is
+            (via `keras.config.set_floatx()`). If a `keras.DTypePolicy` is
             provided, then the `compute_dtype` will be utilized.
     """
 
@@ -673,7 +673,7 @@ class BinaryCrossentropy(LossFunctionWrapper):
         dtype: The dtype of the loss's computations. Defaults to `None`, which
             means using `keras.config.floatx()`. `keras.config.floatx()` is a
             `"float32"` unless set to different value
-            (via `keras.backend.set_floatx()`). If a `keras.DTypePolicy` is
+            (via `keras.config.set_floatx()`). If a `keras.DTypePolicy` is
             provided, then the `compute_dtype` will be utilized.
 
     Examples:
@@ -817,7 +817,7 @@ class BinaryFocalCrossentropy(LossFunctionWrapper):
         dtype: The dtype of the loss's computations. Defaults to `None`, which
             means using `keras.config.floatx()`. `keras.config.floatx()` is a
             `"float32"` unless set to different value
-            (via `keras.backend.set_floatx()`). If a `keras.DTypePolicy` is
+            (via `keras.config.set_floatx()`). If a `keras.DTypePolicy` is
             provided, then the `compute_dtype` will be utilized.
 
     Examples:
@@ -982,7 +982,7 @@ class CategoricalCrossentropy(LossFunctionWrapper):
         dtype: The dtype of the loss's computations. Defaults to `None`, which
             means using `keras.config.floatx()`. `keras.config.floatx()` is a
             `"float32"` unless set to different value
-            (via `keras.backend.set_floatx()`). If a `keras.DTypePolicy` is
+            (via `keras.config.set_floatx()`). If a `keras.DTypePolicy` is
             provided, then the `compute_dtype` will be utilized.
 
     Examples:
@@ -1127,7 +1127,7 @@ class CategoricalFocalCrossentropy(LossFunctionWrapper):
         dtype: The dtype of the loss's computations. Defaults to `None`, which
             means using `keras.config.floatx()`. `keras.config.floatx()` is a
             `"float32"` unless set to different value
-            (via `keras.backend.set_floatx()`). If a `keras.DTypePolicy` is
+            (via `keras.config.set_floatx()`). If a `keras.DTypePolicy` is
             provided, then the `compute_dtype` will be utilized.
 
     Examples:
@@ -1252,7 +1252,7 @@ class SparseCategoricalFocalCrossentropy(LossFunctionWrapper):
         dtype: The dtype of the loss's computations. Defaults to `None`, which
             means using `keras.config.floatx()`. `keras.config.floatx()` is a
             `"float32"` unless set to a different value (via
-            `keras.backend.set_floatx()`). If a `keras.DTypePolicy` is provided,
+            `keras.config.set_floatx()`). If a `keras.DTypePolicy` is provided,
             then the `compute_dtype` will be utilized.
 
     Examples:
@@ -1368,16 +1368,13 @@ class SparseCategoricalFocalCrossentropy(LossFunctionWrapper):
 class SparseCategoricalCrossentropy(LossFunctionWrapper):
     """Computes the crossentropy loss between the labels and predictions.
 
-    Use this crossentropy loss function when there are two or more label
-    classes.  We expect labels to be provided as integers. If you want to
-    provide labels using `one-hot` representation, please use
-    `CategoricalCrossentropy` loss.  There should be `# classes` floating point
-    values per feature for `y_pred` and a single floating point value per
-    feature for `y_true`.
+    Use this loss when there are two or more classes. For each target position,
+    `y_true` contains one integer class index and `y_pred` contains one
+    floating-point value per class. For one-hot labels, use
+    `CategoricalCrossentropy`.
 
-    In the snippet below, there is a single floating point value per example for
-    `y_true` and `num_classes` floating pointing values per example for
-    `y_pred`. The shape of `y_true` is `[batch_size]` and the shape of `y_pred`
+    In the example below, the class indices `[1, 2]` give one label per
+    example. The shape of `y_true` is `[batch_size]` and the shape of `y_pred`
     is `[batch_size, num_classes]`.
 
     Args:
@@ -1406,7 +1403,7 @@ class SparseCategoricalCrossentropy(LossFunctionWrapper):
         dtype: The dtype of the loss's computations. Defaults to `None`, which
             means using `keras.config.floatx()`. `keras.config.floatx()` is a
             `"float32"` unless set to different value
-            (via `keras.backend.set_floatx()`). If a `keras.DTypePolicy` is
+            (via `keras.config.set_floatx()`). If a `keras.DTypePolicy` is
             provided, then the `compute_dtype` will be utilized.
 
     Examples:
@@ -1486,7 +1483,7 @@ class CTC(LossFunctionWrapper):
         dtype: The dtype of the loss's computations. Defaults to `None`, which
             means using `keras.config.floatx()`. `keras.config.floatx()` is a
             `"float32"` unless set to different value
-            (via `keras.backend.set_floatx()`). If a `keras.DTypePolicy` is
+            (via `keras.config.set_floatx()`). If a `keras.DTypePolicy` is
             provided, then the `compute_dtype` will be utilized.
     """
 
@@ -1521,7 +1518,7 @@ class Dice(LossFunctionWrapper):
         dtype: The dtype of the loss's computations. Defaults to `None`, which
             means using `keras.config.floatx()`. `keras.config.floatx()` is a
             `"float32"` unless set to different value
-            (via `keras.backend.set_floatx()`). If a `keras.DTypePolicy` is
+            (via `keras.config.set_floatx()`). If a `keras.DTypePolicy` is
             provided, then the `compute_dtype` will be utilized.
 
     Returns:
@@ -1598,7 +1595,7 @@ class Tversky(LossFunctionWrapper):
         dtype: The dtype of the loss's computations. Defaults to `None`, which
             means using `keras.config.floatx()`. `keras.config.floatx()` is a
             `"float32"` unless set to different value
-            (via `keras.backend.set_floatx()`). If a `keras.DTypePolicy` is
+            (via `keras.config.set_floatx()`). If a `keras.DTypePolicy` is
             provided, then the `compute_dtype` will be utilized.
 
     Returns:
@@ -1673,7 +1670,7 @@ class Circle(LossFunctionWrapper):
         dtype: The dtype of the loss's computations. Defaults to `None`, which
             means using `keras.config.floatx()`. `keras.config.floatx()` is a
             `"float32"` unless set to different value
-            (via `keras.backend.set_floatx()`). If a `keras.DTypePolicy` is
+            (via `keras.config.set_floatx()`). If a `keras.DTypePolicy` is
             provided, then the `compute_dtype` will be utilized.
 
     Examples:
@@ -1767,7 +1764,7 @@ class CategoricalGeneralizedCrossEntropy(LossFunctionWrapper):
         dtype: The dtype of the loss's computations. Defaults to `None`, which
             means using `keras.config.floatx()`. `keras.config.floatx()` is a
             `"float32"` unless set to different value
-            (via `keras.backend.set_floatx()`). If a `keras.DTypePolicy` is
+            (via `keras.config.set_floatx()`). If a `keras.DTypePolicy` is
             provided, then the `compute_dtype` will be utilized.
 
     Example:
@@ -2706,7 +2703,7 @@ def sparse_categorical_crossentropy(
     """Computes the sparse categorical crossentropy loss.
 
     Args:
-        y_true: Ground truth values.
+        y_true: Tensor of integer class indices, one per target position.
         y_pred: The predicted values.
         from_logits: Whether `y_pred` is expected to be a logits tensor. By
             default, we assume that `y_pred` encodes a probability distribution.
@@ -2727,8 +2724,8 @@ def sparse_categorical_crossentropy(
 
     Examples:
 
-    >>> y_true = [1, 2]
-    >>> y_pred = [[0.05, 0.95, 0], [0.1, 0.8, 0.1]]
+    >>> y_true = keras.ops.array([1, 2])
+    >>> y_pred = keras.ops.array([[0.05, 0.95, 0], [0.1, 0.8, 0.1]])
     >>> loss = keras.losses.sparse_categorical_crossentropy(y_true, y_pred)
     >>> assert loss.shape == (2,)
     >>> loss
