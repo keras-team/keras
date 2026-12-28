@@ -498,7 +498,7 @@ def hard_silu(x):
 
     It is defined as:
 
-    - `0` if `if x < -3`
+    - `0` if `x < -3`
     - `x` if `x > 3`
     - `x * (x + 3) / 6` if `-3 <= x <= 3`
 
