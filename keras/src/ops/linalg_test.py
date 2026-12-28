@@ -481,6 +481,25 @@ class LinalgOpsCorrectnessTest(testing.TestCase):
             tpu_rtol=1e-2,
         )
 
+    @parameterized.named_parameters(
+        named_product(
+            batch_shape=[(2,), (3,), (2, 2), (2, 3)], upper=[False, True]
+        )
+    )
+    def test_cholesky_inverse_batched(self, batch_shape, upper):
+        x = np.random.default_rng(0).normal(size=(*batch_shape, 3, 3))
+        A = x @ np.swapaxes(x, -2, -1) + 3 * np.eye(3)
+        factor = np.linalg.cholesky(A, upper=upper).astype("float32")
+
+        output_inverse = linalg.cholesky_inverse(factor, upper=upper)
+        self.assertAllClose(
+            output_inverse,
+            np.linalg.inv(A),
+            atol=1e-5,
+            tpu_atol=1e-2,
+            tpu_rtol=1e-2,
+        )
+
     def test_det(self):
         x = np.random.rand(4, 3, 3)
         out = linalg.det(x)

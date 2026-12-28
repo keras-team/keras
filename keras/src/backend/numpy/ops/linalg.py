@@ -12,12 +12,12 @@ def cholesky(a, upper=False):
 
 
 def cholesky_inverse(a, upper=False):
-    identity = np.eye(a.shape[-1], dtype=a.dtype)
+    identity = np.broadcast_to(np.eye(a.shape[-1], dtype=a.dtype), a.shape)
     inv_chol = solve_triangular(a, identity, lower=not upper)
     if upper:
-        a_inv = np.matmul(inv_chol, inv_chol.T)
+        a_inv = np.matmul(inv_chol, np.swapaxes(inv_chol, -2, -1))
     else:
-        a_inv = np.matmul(inv_chol.T, inv_chol)
+        a_inv = np.matmul(np.swapaxes(inv_chol, -2, -1), inv_chol)
     return a_inv
 
 
