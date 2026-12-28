@@ -2,10 +2,7 @@ import os.path
 import tempfile
 
 import pytest
-import tensorflow as tf
-from tensorflow.python.eager import context
 
-from keras.src import backend
 from keras.src import callbacks
 from keras.src import layers
 from keras.src import losses
@@ -13,9 +10,11 @@ from keras.src import metrics
 from keras.src import optimizers
 from keras.src import saving
 from keras.src import testing
+from keras.src.backend import config
 from keras.src.models import Sequential
 from keras.src.testing import test_utils
 from keras.src.utils import numerical_utils
+from keras.src.utils.module_utils import tensorflow as tf
 
 
 class SwapEMAWeightsTest(testing.TestCase):
@@ -119,6 +118,16 @@ class SwapEMAWeightsTest(testing.TestCase):
             self.assertAllClose(new_weight, weight)
 
     @pytest.mark.requires_trainable_backend
+    def test_swap_ema_weights_with_overwrite_with_gradient(self):
+        model = self._get_compiled_model()
+        model.build((None, 3))
+        model.layers[0].kernel.overwrite_with_gradient = True
+        model.fit(self.x_train, self.y_train, epochs=1)
+        weights = model.get_weights()
+        model.predict(self.x_train, callbacks=[callbacks.SwapEMAWeights()])
+        self.assertAllClose(model.get_weights(), weights)
+
+    @pytest.mark.requires_trainable_backend
     def test_swap_ema_weights_on_epoch(self):
         # using SwapEMAWeights together with ModelCheckpoint
         model = self._get_compiled_model()
@@ -163,10 +172,12 @@ class SwapEMAWeightsTest(testing.TestCase):
         )
 
     @pytest.mark.skipif(
-        backend.backend() != "tensorflow",
+        config.backend() != "tensorflow",
         reason="The distribute test can only run with TF backend.",
     )
     def test_swap_ema_weights_with_tf_distribute(self):
+        from tensorflow.python.eager import context
+
         # Need at least 2 devices for distribution related tests.
         cpus = tf.config.list_physical_devices("CPU")
         context._reset_context()

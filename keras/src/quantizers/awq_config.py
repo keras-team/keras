@@ -49,14 +49,16 @@ class AWQConfig(QuantizationConfig):
             `group_size` of -1 indicates per-channel quantization.
             Defaults to 128.
         num_grid_points: The number of grid search points for finding optimal
-            per-channel scales. Higher values may find better scales but
-            take longer. Defaults to 20.
-        apply_clip: Whether to run the AutoAWQ-style weight clipping search
-            after the scale search. This grid-searches a per-group shrink
-            factor on the weight max and clips the (scaled) weights to the
-            value that minimizes activation-aware reconstruction error before
-            quantization. Improves accuracy at a small calibration cost.
-            Defaults to True.
+            per-channel scales, `ratio = i / num_grid_points` for `i` below
+            it. Higher values may find better scales but take longer.
+            Defaults to 20, as in the reference implementations.
+        apply_clip: Whether to run the reference clipping search after the
+            scale search. It grid-searches a per-group shrink of the weight
+            max, in steps of 1/20 down to 0.55, and clips the scaled weights
+            to the bound with the smallest output error before quantization.
+            Query and key projections are skipped by name, as in the
+            reference implementations. Improves accuracy at a small
+            calibration cost. Defaults to True.
         quantization_layer_structure: A dictionary defining the model's
             quantization structure. It should contain:
             - "pre_block_layers": list of layers to run before the first

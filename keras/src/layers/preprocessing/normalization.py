@@ -10,6 +10,7 @@ from keras.src.backend import config
 from keras.src.layers.preprocessing.data_layer import DataLayer
 from keras.src.trainers.data_adapters.py_dataset_adapter import PyDataset
 from keras.src.utils import argument_validation
+from keras.src.utils import dataset_utils
 from keras.src.utils.module_utils import tensorflow as tf
 from keras.src.utils.progbar import Progbar
 
@@ -278,7 +279,7 @@ class Normalization(DataLayer):
         data_is_iterable = False
         if isinstance(data, np.ndarray) or backend.ops.is_tensor(data):
             input_shape = data.shape
-        elif isinstance(data, tf.data.Dataset):
+        elif dataset_utils.is_tf_dataset(data):
 
             def get_input_shape(d):
                 element_spec = d.element_spec
@@ -354,13 +355,17 @@ class Normalization(DataLayer):
         elif backend.ops.is_tensor(data):
             total_mean = ops.mean(data, axis=self._reduce_axis)
             total_var = ops.var(data, axis=self._reduce_axis)
-        elif isinstance(data, (tf.data.Dataset, PyDataset)) or data_is_iterable:
+        elif (
+            dataset_utils.is_tf_dataset(data)
+            or isinstance(data, PyDataset)
+            or data_is_iterable
+        ):
             total_mean = ops.zeros(self._mean_and_var_shape)
             total_var = ops.zeros(self._mean_and_var_shape)
             total_count = 0
 
             steps = None
-            if hasattr(data, "cardinality"):
+            if dataset_utils.is_tf_dataset(data):
                 cardinality = data.cardinality()
                 if cardinality.numpy() not in (
                     tf.data.UNKNOWN_CARDINALITY,

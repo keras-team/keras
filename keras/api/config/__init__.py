@@ -14,6 +14,7 @@ from keras.src.backend.config import (
 from keras.src.backend.config import epsilon as epsilon
 from keras.src.backend.config import floatx as floatx
 from keras.src.backend.config import image_data_format as image_data_format
+from keras.src.backend.config import intx as intx
 from keras.src.backend.config import (
     is_flash_attention_enabled as is_flash_attention_enabled,
 )
@@ -25,6 +26,7 @@ from keras.src.backend.config import set_floatx as set_floatx
 from keras.src.backend.config import (
     set_image_data_format as set_image_data_format,
 )
+from keras.src.backend.config import set_intx as set_intx
 from keras.src.backend.config import set_max_epochs as set_max_epochs
 from keras.src.backend.config import (
     set_max_steps_per_epoch as set_max_steps_per_epoch,

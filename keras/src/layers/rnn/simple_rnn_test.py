@@ -2,6 +2,7 @@ import numpy as np
 
 from keras.src import initializers
 from keras.src import layers
+from keras.src import regularizers
 from keras.src import testing
 
 
@@ -34,6 +35,14 @@ class SimpleRNNTest(testing.TestCase):
             expected_num_non_trainable_weights=0,
             supports_masking=False,
         )
+
+    def test_activity_regularizer(self):
+        layer = layers.SimpleRNN(3, activity_regularizer="l2")
+        layer(np.ones((2, 4, 3)))
+        self.assertLen(layer.losses, 1)
+
+        restored = layers.SimpleRNN.from_config(layer.get_config())
+        self.assertIsInstance(restored.activity_regularizer, regularizers.L2)
 
     def test_seed_is_serialized(self):
         layer = layers.SimpleRNN(3, dropout=0.5, seed=1337)

@@ -234,8 +234,45 @@ class TFOptimizer(KerasAutoTrackable, base_optimizer.BaseOptimizer):
         for var, average_var in zip(
             trainable_variables, self._model_variables_moving_average
         ):
+            if average_var is None:
+                continue
             self._distribution_strategy.extended.update(
                 var, lambda a, b: a.assign(b), args=(average_var,)
+            )
+
+    def _swap_model_variables_with_average_value(self):
+        for var, average_var in zip(
+            self._trainable_variables, self._model_variables_moving_average
+        ):
+            if average_var is None:
+                continue
+            if isinstance(var, backend.Variable):
+                var = var._value
+            if isinstance(average_var, backend.Variable):
+                average_var = average_var._value
+            # swap using addition to prevent variable creation
+            self._distribution_strategy.extended.update(
+                var, lambda a, b: a.assign_add(b), args=(average_var,)
+            )
+            self._distribution_strategy.extended.update(
+                var, lambda a, b: b.assign(a - b), args=(average_var,)
+            )
+            self._distribution_strategy.extended.update(
+                var, lambda a, b: a.assign(a - b), args=(average_var,)
+            )
+
+    def _finalize_ema_values(self):
+        for var, average_var in zip(
+            self._trainable_variables, self._model_variables_moving_average
+        ):
+            if average_var is None:
+                continue
+            if isinstance(var, backend.Variable):
+                var = var._value
+            if isinstance(average_var, backend.Variable):
+                average_var = average_var._value
+            self._distribution_strategy.extended.update(
+                average_var, lambda a, b: a.assign(b), args=(var,)
             )
 
     def _backend_increment_gradient_accumulators(self, grads, acc_grads):

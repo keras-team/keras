@@ -5,8 +5,10 @@ from keras.src.backend.common import KerasTensor
 from keras.src.backend.common import any_symbolic_tensors
 from keras.src.backend.common import is_float_dtype
 from keras.src.backend.common import is_int_dtype
-from keras.src.backend.common import result_type
+from keras.src.backend.common import standardize_data_format
 from keras.src.backend.common import standardize_dtype
+from keras.src.backend.common.dtypes import canonicalize_dtype
+from keras.src.backend.common.dtypes import promote_to_float_dtype
 from keras.src.ops.operation import Operation
 from keras.src.ops.operation_utils import compute_conv_output_shape
 
@@ -14,7 +16,7 @@ from keras.src.ops.operation_utils import compute_conv_output_shape
 class RGBToGrayscale(Operation):
     def __init__(self, data_format=None, *, name=None):
         super().__init__(name=name)
-        self.data_format = backend.standardize_data_format(data_format)
+        self.data_format = standardize_data_format(data_format)
 
     def call(self, images):
         return backend.ops.image.rgb_to_grayscale(
@@ -37,7 +39,9 @@ class RGBToGrayscale(Operation):
                 f"Received input with shape: images.shape={tuple(images_shape)}"
             )
         images_shape[channels_axis] = 1
-        return KerasTensor(shape=images_shape, dtype=images.dtype)
+        return KerasTensor(
+            shape=images_shape, dtype=canonicalize_dtype(images.dtype)
+        )
 
 
 @keras_export("keras.ops.image.rgb_to_grayscale")
@@ -87,7 +91,7 @@ def rgb_to_grayscale(images, data_format=None):
 class RGBToHSV(Operation):
     def __init__(self, data_format=None, *, name=None):
         super().__init__(name=name)
-        self.data_format = backend.standardize_data_format(data_format)
+        self.data_format = standardize_data_format(data_format)
 
     def call(self, images):
         return backend.ops.image.rgb_to_hsv(
@@ -115,7 +119,9 @@ class RGBToHSV(Operation):
                 "Input images must have 3 channels, but received images with "
                 f"{channels} channels."
             )
-        return KerasTensor(shape=images_shape, dtype=images.dtype)
+        return KerasTensor(
+            shape=images_shape, dtype=canonicalize_dtype(images.dtype)
+        )
 
 
 @keras_export("keras.ops.image.rgb_to_hsv")
@@ -168,7 +174,7 @@ def rgb_to_hsv(images, data_format=None):
 class HSVToRGB(Operation):
     def __init__(self, data_format=None, *, name=None):
         super().__init__(name=name)
-        self.data_format = backend.standardize_data_format(data_format)
+        self.data_format = standardize_data_format(data_format)
 
     def call(self, images):
         return backend.ops.image.hsv_to_rgb(
@@ -196,7 +202,9 @@ class HSVToRGB(Operation):
                 "Input images must have 3 channels, but received images with "
                 f"{channels} channels."
             )
-        return KerasTensor(shape=images_shape, dtype=images.dtype)
+        return KerasTensor(
+            shape=images_shape, dtype=canonicalize_dtype(images.dtype)
+        )
 
 
 @keras_export("keras.ops.image.hsv_to_rgb")
@@ -265,7 +273,7 @@ class Resize(Operation):
         self.pad_to_aspect_ratio = pad_to_aspect_ratio
         self.fill_mode = fill_mode
         self.fill_value = fill_value
-        self.data_format = backend.standardize_data_format(data_format)
+        self.data_format = standardize_data_format(data_format)
 
     def call(self, images):
         return _resize(
@@ -294,7 +302,9 @@ class Resize(Operation):
             height_axis, width_axis = -2, -1
         images_shape[height_axis] = self.size[0]
         images_shape[width_axis] = self.size[1]
-        return KerasTensor(shape=images_shape, dtype=images.dtype)
+        return KerasTensor(
+            shape=images_shape, dtype=canonicalize_dtype(images.dtype)
+        )
 
 
 @keras_export("keras.ops.image.resize")
@@ -455,7 +465,7 @@ class AffineTransform(Operation):
         self.interpolation = interpolation
         self.fill_mode = fill_mode
         self.fill_value = fill_value
-        self.data_format = backend.standardize_data_format(data_format)
+        self.data_format = standardize_data_format(data_format)
 
     def call(self, images, transform):
         return backend.ops.image.affine_transform(
@@ -485,7 +495,7 @@ class AffineTransform(Operation):
                 "Invalid transform shape: expected the last dimension to be 8. "
                 f"Received: transform.shape={transform.shape}"
             )
-        return KerasTensor(images.shape, dtype=images.dtype)
+        return KerasTensor(images.shape, dtype=canonicalize_dtype(images.dtype))
 
 
 @keras_export("keras.ops.image.affine_transform")
@@ -609,7 +619,7 @@ class ExtractPatches(Operation):
         self.strides = strides
         self.dilation_rate = dilation_rate
         self.padding = padding
-        self.data_format = backend.standardize_data_format(data_format)
+        self.data_format = standardize_data_format(data_format)
 
     def call(self, images):
         return _extract_patches(
@@ -658,7 +668,9 @@ class ExtractPatches(Operation):
         else:
             if original_ndim == 3:
                 out_shape = out_shape[1:]
-        return KerasTensor(shape=out_shape, dtype=images.dtype)
+        return KerasTensor(
+            shape=out_shape, dtype=canonicalize_dtype(images.dtype)
+        )
 
     def get_config(self):
         return {
@@ -799,7 +811,7 @@ def _extract_patches_2d(
             "Invalid `size` argument. Expected an "
             f"int or a tuple of length 2. Received: size={size}"
         )
-    data_format = backend.standardize_data_format(data_format)
+    data_format = standardize_data_format(data_format)
     if data_format == "channels_last":
         channels_in = images.shape[-1]
     elif data_format == "channels_first":
@@ -851,7 +863,7 @@ def _extract_patches_3d(
         strides = (strides, strides, strides)
     if len(strides) != 3:
         raise ValueError(f"Invalid `strides` argument. Got: {strides}")
-    data_format = backend.standardize_data_format(data_format)
+    data_format = standardize_data_format(data_format)
     if data_format == "channels_last":
         channels_in = volumes.shape[-1]
     elif data_format == "channels_first":
@@ -966,7 +978,7 @@ class ReconstructPatches(Operation):
         self.is_3d = len(self.size) == 3
         self.strides = _standardize_reconstruct_strides(self.size, strides)
         self.padding = padding
-        self.data_format = backend.standardize_data_format(data_format)
+        self.data_format = standardize_data_format(data_format)
         self.reduction = _validate_reconstruct_reduction(reduction)
         if self.output_size is None and self.padding != "valid":
             raise ValueError(
@@ -1055,7 +1067,9 @@ class ReconstructPatches(Operation):
 
         if original_ndim == expected_ndim_batched:
             out_shape = [batch] + out_shape
-        return KerasTensor(shape=tuple(out_shape), dtype=patches.dtype)
+        return KerasTensor(
+            shape=tuple(out_shape), dtype=canonicalize_dtype(patches.dtype)
+        )
 
     def get_config(self):
         return {
@@ -1413,7 +1427,7 @@ def _reconstruct_patches_2d(
             f"Received shape: {patches.shape}"
         )
     strides = _standardize_reconstruct_strides(size, strides)
-    data_format = backend.standardize_data_format(data_format)
+    data_format = standardize_data_format(data_format)
     if output_size is None:
         if padding != "valid":
             raise ValueError(
@@ -1512,7 +1526,7 @@ def _reconstruct_patches_3d(
             f"Received shape: {patches.shape}"
         )
     strides = _standardize_reconstruct_strides(size, strides)
-    data_format = backend.standardize_data_format(data_format)
+    data_format = standardize_data_format(data_format)
     if output_size is None:
         if padding != "valid":
             raise ValueError(
@@ -1628,7 +1642,9 @@ class MapCoordinates(Operation):
                 "Invalid coordinates rank: expected at least rank 2."
                 f" Received input with shape: {coordinates.shape}"
             )
-        return KerasTensor(coordinates.shape[1:], dtype=inputs.dtype)
+        return KerasTensor(
+            coordinates.shape[1:], dtype=canonicalize_dtype(inputs.dtype)
+        )
 
 
 @keras_export("keras.ops.image.map_coordinates")
@@ -1777,7 +1793,7 @@ class PadImages(Operation):
         self.right_padding = right_padding
         self.target_height = target_height
         self.target_width = target_width
-        self.data_format = backend.standardize_data_format(data_format)
+        self.data_format = standardize_data_format(data_format)
 
     def call(self, images):
         return _pad_images(
@@ -1870,7 +1886,9 @@ class PadImages(Operation):
 
         images_shape[height_axis] = target_height
         images_shape[width_axis] = target_width
-        return KerasTensor(shape=images_shape, dtype=images.dtype)
+        return KerasTensor(
+            shape=images_shape, dtype=canonicalize_dtype(images.dtype)
+        )
 
 
 @keras_export("keras.ops.image.pad_images")
@@ -1954,7 +1972,7 @@ def _pad_images(
     target_width,
     data_format=None,
 ):
-    data_format = backend.standardize_data_format(data_format)
+    data_format = standardize_data_format(data_format)
     images = backend.ops.convert_to_tensor(images)
     images_shape = ops.shape(images)
 
@@ -2042,7 +2060,7 @@ class CropImages(Operation):
         self.right_cropping = right_cropping
         self.target_height = target_height
         self.target_width = target_width
-        self.data_format = backend.standardize_data_format(data_format)
+        self.data_format = standardize_data_format(data_format)
 
     def call(self, images):
         return _crop_images(
@@ -2149,7 +2167,9 @@ class CropImages(Operation):
 
         images_shape[height_axis] = target_height
         images_shape[width_axis] = target_width
-        return KerasTensor(shape=images_shape, dtype=images.dtype)
+        return KerasTensor(
+            shape=images_shape, dtype=canonicalize_dtype(images.dtype)
+        )
 
 
 @keras_export("keras.ops.image.crop_images")
@@ -2229,7 +2249,7 @@ def _crop_images(
     target_width,
     data_format=None,
 ):
-    data_format = backend.standardize_data_format(data_format)
+    data_format = standardize_data_format(data_format)
     images = backend.ops.convert_to_tensor(images)
     images_shape = ops.shape(images)
 
@@ -2316,7 +2336,7 @@ class PerspectiveTransform(Operation):
         super().__init__(name=name)
         self.interpolation = interpolation
         self.fill_value = fill_value
-        self.data_format = backend.standardize_data_format(data_format)
+        self.data_format = standardize_data_format(data_format)
 
     def call(self, images, start_points, end_points):
         return backend.ops.image.perspective_transform(
@@ -2351,7 +2371,7 @@ class PerspectiveTransform(Operation):
                 f" Received start_points.shape={start_points.shape}, "
                 f"end_points.shape={end_points.shape}"
             )
-        return KerasTensor(images.shape, dtype=images.dtype)
+        return KerasTensor(images.shape, dtype=canonicalize_dtype(images.dtype))
 
 
 @keras_export("keras.ops.image.perspective_transform")
@@ -2461,7 +2481,7 @@ class GaussianBlur(Operation):
         super().__init__(name=name)
         self.kernel_size = kernel_size
         self.sigma = sigma
-        self.data_format = backend.standardize_data_format(data_format)
+        self.data_format = standardize_data_format(data_format)
 
     def call(self, images):
         return backend.ops.image.gaussian_blur(
@@ -2478,7 +2498,7 @@ class GaussianBlur(Operation):
                 "or rank 4 (batch of images). Received input with shape: "
                 f"images.shape={images.shape}"
             )
-        return KerasTensor(images.shape, dtype=images.dtype)
+        return KerasTensor(images.shape, dtype=canonicalize_dtype(images.dtype))
 
 
 @keras_export("keras.ops.image.gaussian_blur")
@@ -2556,7 +2576,7 @@ class ElasticTransform(Operation):
         self.fill_mode = fill_mode
         self.fill_value = fill_value
         self.seed = seed
-        self.data_format = backend.standardize_data_format(data_format)
+        self.data_format = standardize_data_format(data_format)
 
     def call(self, images):
         return backend.ops.image.elastic_transform(
@@ -2577,7 +2597,7 @@ class ElasticTransform(Operation):
                 "or rank 4 (batch of images). Received input with shape: "
                 f"images.shape={images.shape}"
             )
-        return KerasTensor(images.shape, dtype=images.dtype)
+        return KerasTensor(images.shape, dtype=canonicalize_dtype(images.dtype))
 
 
 @keras_export("keras.ops.image.elastic_transform")
@@ -2686,7 +2706,7 @@ class ScaleAndTranslate(Operation):
         )
 
     def compute_output_spec(self, images, output_shape, scale, translation):
-        return KerasTensor(output_shape, dtype=images.dtype)
+        return KerasTensor(output_shape, dtype=canonicalize_dtype(images.dtype))
 
 
 @keras_export("keras.ops.image.scale_and_translate")
@@ -2779,7 +2799,7 @@ def scale_and_translate(
 class SobelEdges(Operation):
     def __init__(self, data_format=None, *, name=None):
         super().__init__(name=name)
-        self.data_format = backend.standardize_data_format(data_format)
+        self.data_format = standardize_data_format(data_format)
 
     def call(self, images):
         return backend.ops.image.sobel_edges(
@@ -2795,7 +2815,9 @@ class SobelEdges(Operation):
             )
         # Output adds an extra dimension of size 2 for [dy, dx]
         output_shape = images_shape + [2]
-        return KerasTensor(shape=output_shape, dtype=images.dtype)
+        return KerasTensor(
+            shape=output_shape, dtype=canonicalize_dtype(images.dtype)
+        )
 
 
 @keras_export("keras.ops.image.sobel_edges")
@@ -2837,7 +2859,7 @@ def sobel_edges(images, data_format=None):
     if any_symbolic_tensors((images,)):
         return SobelEdges(data_format=data_format).symbolic_call(images)
     return backend.ops.image.sobel_edges(
-        images, data_format=backend.standardize_data_format(data_format)
+        images, data_format=standardize_data_format(data_format)
     )
 
 
@@ -2859,7 +2881,7 @@ class SSIM(Operation):
         self.filter_sigma = filter_sigma
         self.k1 = k1
         self.k2 = k2
-        self.data_format = backend.standardize_data_format(data_format)
+        self.data_format = standardize_data_format(data_format)
 
     def call(self, image1, image2):
         return _ssim(
@@ -2891,7 +2913,9 @@ class SSIM(Operation):
             output_shape = ()
         else:
             output_shape = (image1.shape[0],)
-        return KerasTensor(shape=output_shape, dtype=image1.dtype)
+        return KerasTensor(
+            shape=output_shape, dtype=canonicalize_dtype(image1.dtype)
+        )
 
 
 @keras_export("keras.ops.image.ssim")
@@ -2992,13 +3016,13 @@ def _ssim(
     data_format=None,
 ):
     """Backend-agnostic SSIM implementation using Keras ops."""
-    data_format = backend.standardize_data_format(data_format)
+    data_format = standardize_data_format(data_format)
     image1 = backend.ops.convert_to_tensor(image1)
     image2 = backend.ops.convert_to_tensor(image2)
 
     # Ensure float dtype for computation
     original_dtype = image1.dtype
-    compute_dtype = result_type(image1.dtype, float)
+    compute_dtype = promote_to_float_dtype(image1.dtype)
     image1 = ops.cast(image1, compute_dtype)
     image2 = ops.cast(image2, compute_dtype)
 
