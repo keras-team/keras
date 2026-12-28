@@ -1,5 +1,6 @@
 import tensorflow as tf
 
+from keras.src.backend import config
 from keras.src.backend.common import dtypes
 from keras.src.backend.tensorflow.ops.core import cast
 from keras.src.backend.tensorflow.ops.core import convert_to_tensor
@@ -41,6 +42,13 @@ def inv(a):
 
 
 def lu_factor(a):
+    a = convert_to_tensor(a)
+    m, n = a.shape[-2:]
+    if m is not None and n is not None and m != n:
+        raise ValueError(
+            "LU decomposition is only supported for square matrices in "
+            f"TensorFlow. Received non-square input with shape {a.shape}"
+        )
     lu, p = tf.linalg.lu(a)
     return lu, tf.math.invert_permutation(p)
 
@@ -244,7 +252,7 @@ def lstsq(a, b, rcond=None):
 
 def matrix_rank(x, tol=None):
     x = convert_to_tensor(x)
-    return tf.linalg.matrix_rank(x, tol=tol)
+    return tf.cast(tf.linalg.matrix_rank(x, tol=tol), config.intx())
 
 
 def matrix_power(a, n):

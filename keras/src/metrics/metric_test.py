@@ -48,12 +48,11 @@ class MetricTest(testing.TestCase):
     def setUp(self):
         super().setUp()
         self._global_dtype_policy = dtype_policies.dtype_policy.dtype_policy()
-        self._floatx = config.floatx()
 
     def tearDown(self):
         super().tearDown()
         dtype_policies.dtype_policy.set_dtype_policy(self._global_dtype_policy)
-        config.set_floatx(self._floatx)
+        config.set_floatx(None)
 
     def test_end_to_end_flow(self):
         metric = ExampleMetric(name="mse")
@@ -107,7 +106,7 @@ class MetricTest(testing.TestCase):
             result, np.sum((y_true - y_pred) ** 2) / num_samples
         )
 
-        if backend.backend() == "jax":
+        if config.backend() == "jax":
             # Check no side effects.
             import jax
 

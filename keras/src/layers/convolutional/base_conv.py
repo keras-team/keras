@@ -1,9 +1,9 @@
 """Keras base class for convolution layers."""
 
 from keras.src import activations
+from keras.src import backend
 from keras.src import constraints
 from keras.src import initializers
-from keras.src import ops
 from keras.src import regularizers
 from keras.src.backend.common import standardize_data_format
 from keras.src.layers.input_spec import InputSpec
@@ -232,18 +232,20 @@ class BaseConv(Layer):
             )
         kernel = self._kernel
         if self.lora_enabled:
-            kernel = ops.cast(
-                ops.add(
+            kernel = backend.ops.cast(
+                backend.ops.numpy.add(
                     kernel,
                     (self.lora_alpha / self.lora_rank)
-                    * ops.matmul(self.lora_kernel_a, self.lora_kernel_b),
+                    * backend.ops.numpy.matmul(
+                        self.lora_kernel_a, self.lora_kernel_b
+                    ),
                 ),
                 dtype=self.compute_dtype,
             )
         return kernel
 
     def convolution_op(self, inputs, kernel):
-        return ops.conv(
+        return backend.ops.nn.conv(
             inputs,
             kernel,
             strides=list(self.strides),
@@ -259,8 +261,8 @@ class BaseConv(Layer):
                 bias_shape = (1,) * (self.rank + 1) + (self.filters,)
             else:
                 bias_shape = (1, self.filters) + (1,) * self.rank
-            bias = ops.reshape(self.bias, bias_shape)
-            outputs = ops.add(outputs, bias)
+            bias = backend.ops.numpy.reshape(self.bias, bias_shape)
+            outputs = backend.ops.numpy.add(outputs, bias)
 
         if self.activation is not None:
             return self.activation(outputs)
@@ -345,8 +347,12 @@ class BaseConv(Layer):
         for i, variable in enumerate(target_variables):
             variable.assign(store[str(i)])
         if self.lora_enabled:
-            self.lora_kernel_a.assign(ops.zeros(self.lora_kernel_a.shape))
-            self.lora_kernel_b.assign(ops.zeros(self.lora_kernel_b.shape))
+            self.lora_kernel_a.assign(
+                backend.ops.numpy.zeros(self.lora_kernel_a.shape)
+            )
+            self.lora_kernel_b.assign(
+                backend.ops.numpy.zeros(self.lora_kernel_b.shape)
+            )
 
     def get_config(self):
         config = super().get_config()

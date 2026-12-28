@@ -10,6 +10,7 @@ from keras.src.backend.common import KerasTensor
 from keras.src.backend.common import standardize_dtype
 from keras.src.ops import numpy as knp
 from keras.src.ops import operation
+from keras.src.testing.test_utils import x64_mode_scope
 from keras.src.utils import traceback_utils
 
 
@@ -393,7 +394,7 @@ class OperationTest(testing.TestCase):
         x = np.ones((2,))
         y = np.ones((2,))
         z = knp.ones((2,))  # mix
-        if backend.backend() == "torch":
+        if config.backend() == "torch":
             z = z.cpu()
         op = OpWithMultipleInputs()
         out = op(x, y, z)
@@ -407,6 +408,20 @@ class OperationTest(testing.TestCase):
             ValueError, "must be a string and cannot contain character `/`."
         ):
             OpWithMultipleOutputs(name="test/op")
+
+    @pytest.mark.skipif(
+        backend.backend() == "tensorflow",
+        reason="TensorFlow has no `x64_mode='off'`",
+    )
+    def test_compute_output_spec_with_64bit_inputs(self):
+        # `Negative` uses `ElementwiseUnaryOperation`'s spec, `Square` its own.
+        x = KerasTensor((2,), dtype="int64")
+        for op in (knp.Negative(), knp.Square()):
+            with x64_mode_scope("off"):
+                self.assertEqual(op.compute_output_spec(x).dtype, "int32")
+                self.assertEqual(op(x).dtype, "int32")
+            with x64_mode_scope("explicit_x64"):
+                self.assertEqual(op.compute_output_spec(x).dtype, "int64")
 
 
 class ElementwiseUnaryOperationTest(testing.TestCase):
@@ -486,7 +501,7 @@ class ElementwiseUnaryOperationTest(testing.TestCase):
                 "keras.src.ops."
             ) or cls.__module__.endswith("_test"):
                 continue
-            if cls.__name__ == "Imag" and backend.backend() == "torch":
+            if cls.__name__ == "Imag" and config.backend() == "torch":
                 continue
             op = cls(0.5, 0.0) if cls.__name__ == "Threshold" else cls()
             dt = "int32" if "Bitwise" in cls.__name__ else "float32"
@@ -515,3 +530,201 @@ class ElementwiseUnaryOperationTest(testing.TestCase):
                 sparse_2x2 = ops.one_hot([0, 1], 2, dtype=dt, sparse=True)
                 out = cls()(sparse_2x2)
                 self.assertSparse(out)
+
+
+class ElementwiseBinaryOperationTest(testing.TestCase):
+    def test_elementwise_binary_operation_arithmetic(self):
+        class DummyAdd(operation.ElementwiseBinaryOperation):
+            call_fn = backend.ops.numpy.add
+
+        op = DummyAdd()
+        x1 = np.array([1.0, 2.0], dtype="float32")
+        x2 = np.array([3.0, 4.0], dtype="float32")
+        out = op(x1, x2)
+        self.assertAllClose(out, [4.0, 6.0])
+
+        sym_x1 = KerasTensor((1, 3), dtype="float32")
+        sym_x2 = KerasTensor((2, 1), dtype="float32")
+        sym_out = op(sym_x1, sym_x2)
+        self.assertEqual(sym_out.shape, (2, 3))
+        self.assertEqual(sym_out.dtype, "float32")
+        self.assertFalse(sym_out.sparse)
+        self.assertFalse(sym_out.ragged)
+
+    def test_elementwise_binary_operation_comparison(self):
+        class DummyEqual(operation.ElementwiseBinaryOperation):
+            call_fn = backend.ops.numpy.equal
+            output_dtype = "bool"
+
+        op = DummyEqual()
+        sym_x1 = KerasTensor((2, 3), dtype="int32")
+        sym_x2 = KerasTensor((2, 3), dtype="int32")
+        sym_out = op(sym_x1, sym_x2)
+        self.assertEqual(sym_out.shape, (2, 3))
+        self.assertEqual(sym_out.dtype, "bool")
+
+    def test_elementwise_binary_operation_promote_to_float(self):
+        class DummyDivide(operation.ElementwiseBinaryOperation):
+            call_fn = backend.ops.numpy.divide
+            promote_to_float = True
+
+        op = DummyDivide()
+        sym_x1 = KerasTensor((2, 3), dtype="int32")
+        sym_x2 = KerasTensor((1, 3), dtype="int32")
+        sym_out = op(sym_x1, sym_x2)
+        self.assertEqual(sym_out.shape, (2, 3))
+        self.assertEqual(sym_out.dtype, config.floatx())
+
+    def test_elementwise_binary_operation_sparse(self):
+        class DummyAdd(operation.ElementwiseBinaryOperation):
+            call_fn = backend.ops.numpy.add
+            output_sparse_fn = lambda x1_sparse, x2_sparse: (
+                x1_sparse and x2_sparse
+            )
+
+        class DummyMultiply(operation.ElementwiseBinaryOperation):
+            call_fn = backend.ops.numpy.multiply
+            output_sparse_fn = lambda x1_sparse, x2_sparse: (
+                x1_sparse or x2_sparse
+            )
+
+        class DummyDivide(operation.ElementwiseBinaryOperation):
+            call_fn = backend.ops.numpy.divide
+            promote_to_float = True
+            output_sparse_fn = lambda x1_sparse, x2_sparse: (
+                x1_sparse and not x2_sparse
+            )
+
+        class DummyEqual(operation.ElementwiseBinaryOperation):
+            call_fn = backend.ops.numpy.equal
+            output_dtype = "bool"
+
+        sp = KerasTensor((2, 3), dtype="float32", sparse=True)
+        dn = KerasTensor((2, 3), dtype="float32", sparse=False)
+
+        self.assertTrue(DummyAdd()(sp, sp).sparse)
+        self.assertFalse(DummyAdd()(sp, dn).sparse)
+
+        self.assertTrue(DummyMultiply()(sp, dn).sparse)
+        self.assertTrue(DummyMultiply()(dn, sp).sparse)
+        self.assertFalse(DummyMultiply()(dn, dn).sparse)
+
+        self.assertTrue(DummyDivide()(sp, dn).sparse)
+        self.assertFalse(DummyDivide()(sp, sp).sparse)
+        self.assertFalse(DummyDivide()(dn, sp).sparse)
+
+        self.assertFalse(DummyEqual()(sp, sp).sparse)
+
+    def test_elementwise_binary_operation_ragged(self):
+        class DummyMultiply(operation.ElementwiseBinaryOperation):
+            call_fn = backend.ops.numpy.multiply
+            output_sparse_fn = lambda x1_sparse, x2_sparse: (
+                x1_sparse or x2_sparse
+            )
+
+        op = DummyMultiply()
+        sym_x1 = KerasTensor((2, None), dtype="float32", ragged=True)
+        sym_x2 = KerasTensor((), dtype="float32", sparse=True)
+        sym_out = op(sym_x1, sym_x2)
+        self.assertTrue(sym_out.ragged)
+        self.assertFalse(sym_out.sparse)
+
+    def test_elementwise_binary_operation_missing_call_fn(self):
+        with self.assertRaisesRegex(ValueError, "must define `call_fn`"):
+
+            class MissingFnOp(operation.ElementwiseBinaryOperation):
+                pass
+
+
+class ReductionOperationTest(testing.TestCase):
+    def test_reduction_operation_basic(self):
+        class DummyMax(operation.ReductionOperation):
+            call_fn = backend.ops.numpy.max
+
+        op = DummyMax(axis=1)
+        x = np.array([[1.0, 3.0], [2.0, 4.0]], dtype="float32")
+        out = op(x)
+        self.assertAllClose(out, [3.0, 4.0])
+
+        sym_x = KerasTensor((2, 3), dtype="float32")
+        sym_out = op(sym_x)
+        self.assertEqual(sym_out.shape, (2,))
+        self.assertEqual(sym_out.dtype, "float32")
+        self.assertFalse(sym_out.sparse)
+
+        op_keepdims = DummyMax(axis=1, keepdims=True)
+        sym_out_keepdims = op_keepdims(sym_x)
+        self.assertEqual(sym_out_keepdims.shape, (2, 1))
+
+        op_all = DummyMax()
+        sym_out_all = op_all(sym_x)
+        self.assertEqual(sym_out_all.shape, ())
+
+        # Serialization preserves axis and keepdims.
+        restored = DummyMax.from_config(op_keepdims.get_config())
+        self.assertEqual(restored.axis, 1)
+        self.assertTrue(restored.keepdims)
+
+    def test_reduction_operation_output_dtype(self):
+        class DummyAll(operation.ReductionOperation):
+            call_fn = backend.ops.numpy.all
+            output_dtype = "bool"
+
+        op = DummyAll(axis=0)
+        sym_x = KerasTensor((2, 3), dtype="float32")
+        sym_out = op(sym_x)
+        self.assertEqual(sym_out.shape, (3,))
+        self.assertEqual(sym_out.dtype, "bool")
+
+    def test_reduction_operation_output_dtype_fn(self):
+        class DummySum(operation.ReductionOperation):
+            call_fn = backend.ops.numpy.sum
+            output_dtype_fn = backend.common.dtypes.accumulator_dtype
+
+        class DummyArgmax(operation.ReductionOperation):
+            call_fn = backend.ops.numpy.argmax
+            output_dtype_fn = lambda _: config.intx()
+
+        sym_bool = KerasTensor((2, 3), dtype="bool")
+        self.assertEqual(DummySum(axis=1)(sym_bool).dtype, config.intx())
+
+        sym_float = KerasTensor((2, 3), dtype="float32")
+        self.assertEqual(DummySum(axis=1)(sym_float).dtype, "float32")
+        self.assertEqual(DummyArgmax(axis=1)(sym_float).dtype, config.intx())
+
+    def test_reduction_operation_promote_to_float(self):
+        class DummyMean(operation.ReductionOperation):
+            call_fn = backend.ops.numpy.mean
+            promote_to_float = True
+
+        op = DummyMean(axis=0)
+        sym_int = KerasTensor((2, 3), dtype="int32")
+        sym_out = op(sym_int)
+        self.assertEqual(sym_out.shape, (3,))
+        self.assertEqual(sym_out.dtype, config.floatx())
+
+        sym_bool = KerasTensor((2, 3), dtype="bool")
+        self.assertEqual(op(sym_bool).dtype, config.floatx())
+
+        sym_float16 = KerasTensor((2, 3), dtype="float16")
+        self.assertEqual(op(sym_float16).dtype, "float16")
+
+    def test_reduction_operation_sparse(self):
+        class DummySum(operation.ReductionOperation):
+            call_fn = backend.ops.numpy.sum
+            output_dtype_fn = backend.common.dtypes.accumulator_dtype
+            preserves_sparse = True
+
+        class DummyArgmax(operation.ReductionOperation):
+            call_fn = backend.ops.numpy.argmax
+            output_dtype_fn = lambda _: config.intx()
+
+        sym_x = KerasTensor((2, 3), dtype="float32", sparse=True)
+        self.assertTrue(DummySum(axis=1)(sym_x).sparse)
+        self.assertFalse(DummyArgmax(axis=1)(sym_x).sparse)
+
+    def test_reduction_operation_missing_call_fn(self):
+        with self.assertRaisesRegex(ValueError, "must define `call_fn`"):
+
+            class MissingFnOp(operation.ReductionOperation):
+                pass

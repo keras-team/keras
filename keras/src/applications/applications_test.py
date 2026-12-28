@@ -4,7 +4,6 @@ import numpy as np
 import pytest
 from absl.testing import parameterized
 
-from keras.src import backend
 from keras.src import testing
 from keras.src.applications import convnext
 from keras.src.applications import densenet
@@ -23,6 +22,7 @@ from keras.src.applications import vgg19
 from keras.src.applications import xception
 from keras.src.backend import config
 from keras.src.layers import Conv2D
+from keras.src.layers import Dropout
 from keras.src.layers import Input
 from keras.src.saving import serialization_lib
 from keras.src.utils import file_utils
@@ -183,7 +183,7 @@ class ApplicationsTest(testing.TestCase):
         if (
             image_data_format == "channels_first"
             and len(tf.config.list_physical_devices("GPU")) == 0
-            and backend.backend() == "tensorflow"
+            and config.backend() == "tensorflow"
         ):
             self.skipTest(
                 "Conv2D doesn't support channels_first using CPU with "
@@ -270,3 +270,17 @@ class ApplicationsTest(testing.TestCase):
         )
         last_layer_act = model.layers[-1].activation.__name__
         self.assertEqual(last_layer_act, "softmax")
+
+    @parameterized.named_parameters(
+        ("MobileNetV3Small", mobilenet_v3.MobileNetV3Small),
+        ("MobileNetV3Large", mobilenet_v3.MobileNetV3Large),
+    )
+    def test_mobilenet_v3_dropout_rate(self, app):
+        model = app(weights=None, include_top=True, dropout_rate=0.0)
+        self.assertFalse(
+            any(isinstance(layer, Dropout) for layer in model.layers)
+        )
+        with self.assertRaisesRegex(
+            ValueError, "Invalid value received for argument `rate`"
+        ):
+            app(weights=None, include_top=True, dropout_rate=-0.1)

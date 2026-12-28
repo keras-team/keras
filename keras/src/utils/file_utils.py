@@ -275,8 +275,10 @@ def get_file(
             The default `"auto"` corresponds to `["tar", "zip"]`.
             None or an empty list will return no matches found.
         cache_dir: Location to store cached files, when None it
-            defaults ether `$KERAS_HOME` if the `KERAS_HOME` environment
-            variable is set or `~/.keras/`.
+            defaults either `$KERAS_HOME` if the `KERAS_HOME` environment
+            variable is set or `~/.keras/`. The directory is created if it
+            does not exist. If it cannot be written to, files are stored
+            under a `.keras` folder in the system temp directory instead.
         force_download: If `True`, the file will always be re-downloaded
             regardless of the cache state.
 
@@ -303,6 +305,14 @@ def get_file(
         file_hash = md5_hash
         hash_algorithm = "md5"
     datadir_base = os.path.expanduser(cache_dir)
+    if not is_remote_path(datadir_base):
+        try:
+            os.makedirs(datadir_base, exist_ok=True)
+        except OSError:
+            # `cache_dir` can't be created (e.g. read-only parent), so fall
+            # through to the writability check below, which falls back to a
+            # tmp location.
+            pass
     if not os.access(datadir_base, os.W_OK):
         datadir_base = os.path.join(
             "/tmp" if os.path.isdir("/tmp") else tempfile.gettempdir(), ".keras"
@@ -329,7 +339,12 @@ def get_file(
                 "Please specify the `fname` argument."
             )
     else:
-        if os.sep in fname or (os.altsep and os.altsep in fname):
+        if (
+            os.sep in fname
+            or (os.altsep and os.altsep in fname)
+            or fname in (os.curdir, os.pardir)
+            or os.path.splitdrive(fname)[0]
+        ):
             raise ValueError(
                 "Paths are no longer accepted as the `fname` argument. "
                 "To specify the file's parent directory, use "
@@ -631,6 +646,20 @@ def copy(src, dst):
             return gfile.copy(src, dst, overwrite=True)
         return epath.Path(src).copy(dst, overwrite=True)
     return shutil.copy(src, dst)
+
+
+def rename(src, dst):
+    """Renames `src` to `dst`, replacing `dst` if it already exists.
+
+    For local paths this uses `os.replace`, which is atomic when `src` and
+    `dst` are on the same filesystem. For remote paths, atomicity depends on
+    the underlying filesystem.
+    """
+    if _is_remote_path_or_raise(src) or _is_remote_path_or_raise(dst):
+        if gfile.available:
+            return gfile.rename(src, dst, overwrite=True)
+        return epath.Path(src).replace(dst)
+    return os.replace(src, dst)
 
 
 def makedirs(path):

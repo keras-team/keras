@@ -677,9 +677,4 @@ def _load_image_grain(
             pad_to_aspect_ratio=pad_to_aspect_ratio,
             data_format=data_format,
         )
-        if backend.backend() == "tensorflow":
-            if data_format == "channels_last":
-                img.set_shape((image_size[0], image_size[1], num_channels))
-            else:
-                img.set_shape((num_channels, image_size[0], image_size[1]))
     return img

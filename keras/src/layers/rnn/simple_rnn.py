@@ -343,6 +343,7 @@ class SimpleRNN(RNN):
             go_backwards=go_backwards,
             stateful=stateful,
             unroll=unroll,
+            activity_regularizer=activity_regularizer,
             **kwargs,
         )
         self.input_spec = [InputSpec(ndim=3)]

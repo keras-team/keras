@@ -1,9 +1,9 @@
 """Keras base class for transpose convolution layers."""
 
 from keras.src import activations
+from keras.src import backend
 from keras.src import constraints
 from keras.src import initializers
-from keras.src import ops
 from keras.src import regularizers
 from keras.src.backend.common import standardize_data_format
 from keras.src.backend.common.backend_utils import (
@@ -213,7 +213,7 @@ class BaseConvTranspose(Layer):
             self.bias = None
 
     def call(self, inputs):
-        outputs = ops.conv_transpose(
+        outputs = backend.ops.nn.conv_transpose(
             inputs,
             self.kernel,
             strides=list(self.strides),
@@ -228,8 +228,8 @@ class BaseConvTranspose(Layer):
                 bias_shape = (1,) * (self.rank + 1) + (self.filters,)
             else:
                 bias_shape = (1, self.filters) + (1,) * self.rank
-            bias = ops.reshape(self.bias, bias_shape)
-            outputs = ops.add(outputs, bias)
+            bias = backend.ops.numpy.reshape(self.bias, bias_shape)
+            outputs = backend.ops.numpy.add(outputs, bias)
 
         if self.activation is not None:
             return self.activation(outputs)

@@ -37,6 +37,10 @@ class Trainer(BaseTrainer):
         self.predict_function = None
         self.ddp_model = None
 
+    def _resolve_auto_jit_compile(self):
+        # jit_compile = "auto" with the pytorch backend defaults to eager
+        return False
+
     @tracking.no_automatic_dependency_tracking
     def _initialize_ddp(self):
         if torch.distributed.is_initialized() and self.ddp_model is None:

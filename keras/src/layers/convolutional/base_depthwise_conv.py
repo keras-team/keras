@@ -1,9 +1,9 @@
 """Keras base class for depthwise convolution layers."""
 
 from keras.src import activations
+from keras.src import backend
 from keras.src import constraints
 from keras.src import initializers
-from keras.src import ops
 from keras.src import regularizers
 from keras.src.backend.common import standardize_data_format
 from keras.src.layers.input_spec import InputSpec
@@ -193,7 +193,7 @@ class BaseDepthwiseConv(Layer):
 
     def call(self, inputs):
         input_channel = self._get_input_channel(inputs.shape)
-        outputs = ops.depthwise_conv(
+        outputs = backend.ops.nn.depthwise_conv(
             inputs,
             self.kernel,
             strides=self.strides,
@@ -211,8 +211,8 @@ class BaseDepthwiseConv(Layer):
                 bias_shape = (1, self.depth_multiplier * input_channel) + (
                     1,
                 ) * self.rank
-            bias = ops.reshape(self.bias, bias_shape)
-            outputs = ops.add(outputs, bias)
+            bias = backend.ops.numpy.reshape(self.bias, bias_shape)
+            outputs = backend.ops.numpy.add(outputs, bias)
 
         if self.activation is not None:
             return self.activation(outputs)

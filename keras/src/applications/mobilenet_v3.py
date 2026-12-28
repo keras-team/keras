@@ -330,7 +330,7 @@ def MobileNetV3(
         )(x)
         x = activation(x)
 
-        if dropout_rate > 0:
+        if dropout_rate != 0:
             x = layers.Dropout(dropout_rate)(x)
         x = layers.Conv2D(
             classes, kernel_size=1, padding="same", name="logits"

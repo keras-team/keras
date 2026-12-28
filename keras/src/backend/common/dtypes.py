@@ -2,7 +2,6 @@ import functools
 
 from keras.src.api_export import keras_export
 from keras.src.backend import config
-from keras.src.backend.common.variables import standardize_dtype
 
 BOOL_TYPES = ("bool",)
 INT_TYPES = (
@@ -48,16 +47,48 @@ ALLOWED_DTYPES = (
     "complex128",
 )
 ALLOWED_DTYPES_SET = frozenset(ALLOWED_DTYPES)
-PYTHON_DTYPES_MAP = {
-    bool: "bool",
-    # TensorFlow keeps int32 variables on the CPU, so `int` is int64 there.
-    int: "int64" if config.backend() == "tensorflow" else "int32",
-    float: "float32",
-    str: "string",
-    # special case for string value
-    "int": "int64" if config.backend() == "tensorflow" else "int32",
-    complex: "complex64",
-}
+# Python's types as dtypes. `keras.config.set_x64_mode()` keeps it in sync.
+PYTHON_DTYPES_MAP = config._PYTHON_DTYPES
+
+
+@keras_export(
+    ["keras.utils.standardize_dtype", "keras.backend.standardize_dtype"]
+)
+def standardize_dtype(dtype):
+    # Fast path: an already-canonical dtype string is by far the common case
+    # and needs none of the normalization below.
+    if isinstance(dtype, str) and dtype in ALLOWED_DTYPES_SET:
+        return dtype
+    if dtype is None:
+        return config.floatx()
+    dtype = PYTHON_DTYPES_MAP.get(dtype, dtype)
+    if hasattr(dtype, "name"):
+        dtype = dtype.name.lower()
+    elif hasattr(dtype, "__name__"):
+        dtype = dtype.__name__
+    elif hasattr(dtype, "__str__") and (
+        "torch" in str(dtype)
+        or "jax.numpy" in str(dtype)
+        or "mlx" in str(dtype)
+    ):
+        dtype = str(dtype).split(".")[-1]
+
+    if dtype not in ALLOWED_DTYPES_SET:
+        raise ValueError(f"Invalid dtype: {dtype}")
+    return dtype
+
+
+@keras_export("keras.backend.is_float_dtype")
+def is_float_dtype(dtype):
+    dtype = standardize_dtype(dtype)
+    return dtype.startswith("float") or dtype.startswith("bfloat")
+
+
+@keras_export("keras.backend.is_int_dtype")
+def is_int_dtype(dtype):
+    dtype = standardize_dtype(dtype)
+    return dtype.startswith("int") or dtype.startswith("uint")
+
 
 # We adapted the type promotion lattice from JAX. Ref:
 # https://github.com/google/jax/blob/main/jax/_src/dtypes.py
@@ -245,8 +276,28 @@ BIT64_TO_BIT32_DTYPE = {
 }
 
 
+def canonicalize_dtype(dtype):
+    """Returns the dtype that ops compute in for an input of `dtype`.
+
+    Under `keras.config.x64_mode()` `"off"`, a 64-bit dtype becomes its
+    32-bit counterpart, as in JAX. The other modes keep it.
+
+    Args:
+        dtype: The dtype of the input.
+
+    Returns:
+        The dtype, as a standardized string.
+    """
+    dtype = standardize_dtype(dtype)
+    if config.x64_mode() == "off":
+        return BIT64_TO_BIT32_DTYPE.get(dtype, dtype)
+    return dtype
+
+
 def _lattice_result_type(*args):
     dtypes, weak_types = zip(*(_dtype_and_weaktype(arg) for arg in args))
+    # In `off`, a 64-bit input acts as its 32-bit counterpart, as in JAX.
+    dtypes = tuple(canonicalize_dtype(d) for d in dtypes)
     if len(dtypes) == 1:
         out_dtype = dtypes[0]
         out_weak_type = weak_types[0]
@@ -284,9 +335,13 @@ def _cap_to_32bit(out_dtype, dtypes, weak_types):
     The cap matches JAX's default behavior, which refuses 64-bit dtypes. In
     `"explicit_x64"` a result stays 64-bit only if a strongly typed input is
     64-bit. Python scalars (weak types) and 32-bit-only inputs never promote
-    to 64-bit, as with JAX's `jax_explicit_x64_dtypes="allow"`.
+    to 64-bit, as with JAX's `jax_explicit_x64_dtypes="allow"`. In
+    `"enable_x64"` nothing is capped, as with JAX's `jax_enable_x64`.
     """
-    if config.x64_mode() == "explicit_x64" and any(
+    mode = config.x64_mode()
+    if mode == "enable_x64":
+        return out_dtype
+    if mode == "explicit_x64" and any(
         dtype in BIT64_TO_BIT32_DTYPE and not weak_type
         for dtype, weak_type in zip(dtypes, weak_types)
     ):
@@ -350,6 +405,8 @@ def promote_to_float_dtype(dtype):
     32-bit counterpart. Then `int64` and `uint64` promote to `float64`, as in
     JAX, other integer and bool dtypes to `config.floatx()`, and float dtypes
     are returned unchanged, including `bfloat16` and the `float8` types.
+    Under `"enable_x64"`, where `config.floatx()` is `float64`, the other
+    integer and bool dtypes still promote to `float32`, as in JAX.
 
     This only computes the dtype. Callers do the cast themselves, since `cast`
     is backend specific.
@@ -360,11 +417,35 @@ def promote_to_float_dtype(dtype):
     Returns:
         The float dtype to cast the input to.
     """
-    dtype = standardize_dtype(dtype)
-    if config.x64_mode() == "off":
-        dtype = BIT64_TO_BIT32_DTYPE.get(dtype, dtype)
+    dtype = canonicalize_dtype(dtype)
     if dtype in ("int64", "uint64"):
         return "float64"
     if "int" in dtype or dtype == "bool":
+        if config.x64_mode() == "enable_x64":
+            return "float32"
         return config.floatx()
+    return dtype
+
+
+def accumulator_dtype(dtype):
+    """Returns the dtype in which sums and products of `dtype` accumulate.
+
+    As in JAX, bool and integers narrower than `config.intx()` widen to it,
+    keeping their signedness. PyTorch has no wide unsigned kernels, so it
+    accumulates unsigned integers in the signed `config.intx()`. Other dtypes
+    are returned unchanged.
+
+    Args:
+        dtype: The dtype of the input.
+
+    Returns:
+        The dtype to accumulate in.
+    """
+    dtype = standardize_dtype(dtype)
+    if dtype in ("bool", "int8", "int16", "int32"):
+        return config.intx()
+    if dtype in ("uint8", "uint16", "uint32"):
+        if config.backend() == "torch":
+            return config.intx()
+        return f"u{config.intx()}"
     return dtype
