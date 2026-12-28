@@ -1,4 +1,5 @@
 import numpy as np
+from absl.testing import parameterized
 
 from keras.src import layers
 from keras.src import testing
@@ -75,6 +76,30 @@ class RandomErasingTest(testing.TestCase):
         print(output)
 
         self.assertAllClose(output, expected_output)
+
+    @parameterized.product(
+        data_format=("channels_first", "channels_last"), batched=(False, True)
+    )
+    def test_random_erasing_rgb_fill(self, data_format, batched):
+        fill_value = [11, 22, 33]
+        image_shape = (2, 4, 3)
+        if batched:
+            image_shape = (2,) + image_shape
+        expected = np.broadcast_to(
+            np.array(fill_value, dtype="float32"), image_shape
+        )
+        if data_format == "channels_first":
+            expected = np.moveaxis(expected, -1, -3)
+
+        layer = layers.RandomErasing(
+            factor=(1.0, 1.0),
+            scale=(1.0, 1.0),
+            fill_value=fill_value,
+            data_format=data_format,
+            seed=42,
+        )
+        output = layer(np.zeros_like(expected), training=True)
+        self.assertAllClose(output, expected)
 
     def test_tf_data_compatibility(self):
         data_format = config.image_data_format()

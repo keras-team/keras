@@ -36,9 +36,8 @@ class RandomErasing(BaseImagePreprocessingLayer):
             the erased patch. This defines the width-to-height ratio of
             the patch to be erased. It can help control the rw shape of
             the erased region. Default is (0.02, 0.33).
-        fill_value: A value to fill the erased region with. This can be set to
-            a constant value or `None` to sample a random value
-            from a normal distribution. Default is `None`.
+        fill_value: A scalar, a list or tuple of three RGB channel values, or
+            `None` to sample from a normal distribution. Default is `None`.
         value_range: the range of values the incoming images will have.
             Represented as a two-number tuple written `[low, high]`. This is
             typically either `[0, 1]` or `[0, 255]` depending on how your
@@ -175,7 +174,7 @@ class RandomErasing(BaseImagePreprocessingLayer):
 
         return batch_masks
 
-    def _get_fill_value(self, images, images_shape, seed):
+    def _get_fill_value(self, images_shape, seed):
         fill_value = self.fill_value
         if fill_value is None:
             fill_value = (
@@ -194,8 +193,15 @@ class RandomErasing(BaseImagePreprocessingLayer):
             if isinstance(fill_value, (tuple, list)):
                 if len(fill_value) != 3:
                     raise ValueError(error_msg)
-                fill_value = self.backend.ops.numpy.full_like(
-                    images, fill_value, dtype=self.compute_dtype
+                fill_value = self.backend.ops.convert_to_tensor(
+                    fill_value, dtype=self.compute_dtype
+                )
+                if self.data_format == "channels_first":
+                    fill_value = self.backend.ops.numpy.reshape(
+                        fill_value, (3, 1, 1)
+                    )
+                fill_value = self.backend.ops.numpy.broadcast_to(
+                    fill_value, images_shape
                 )
             elif isinstance(fill_value, (int, float)):
                 fill_value = (
@@ -274,7 +280,7 @@ class RandomErasing(BaseImagePreprocessingLayer):
         )
         apply_erasing = random_threshold < erase_probability
 
-        fill_value = self._get_fill_value(images, images_shape, seed)
+        fill_value = self._get_fill_value(images_shape, seed)
 
         return {
             "apply_erasing": apply_erasing,
