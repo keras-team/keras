@@ -11,7 +11,6 @@ from keras.src import models
 from keras.src import ops
 from keras.src import saving
 from keras.src import testing
-from keras.src.backend import config
 from keras.src.backend.common import standardize_dtype
 from keras.src.quantizers import strategy_registry
 from keras.src.quantizers.calibration_run import CalibrationRun
@@ -22,6 +21,9 @@ from keras.src.quantizers.quantization_test_utils import assert_calibrated
 from keras.src.quantizers.quantization_test_utils import calibrate_layer
 from keras.src.quantizers.quantization_test_utils import calibration_config
 from keras.src.quantizers.quantization_test_utils import tiny_calibration_model
+from keras.src.quantizers.quantization_test_utils import (
+    tiny_transformer_classifier,
+)
 from keras.src.quantizers.quantization_test_utils import token_dataset
 from keras.src.quantizers.quantizers import quantize_with_zero_point
 from keras.src.testing.test_utils import named_product
@@ -695,45 +697,6 @@ class GPTQTest(testing.TestCase):
             model.quantize("gptq", config=config)
 
 
-def _get_sequence_classifier():
-    """Transformer-based sequence classifier
-
-    tokens -> Embedding -> Transformer -> GAP -> Dense(num_classes).
-    """
-    embed_dim = 32
-    num_heads = 4
-    ff_dim = 32
-
-    class SimpleTransformerBlock(layers.Layer):
-        def __init__(self, embed_dim, num_heads, ff_dim, **kwargs):
-            super().__init__(**kwargs)
-
-            self.att = layers.MultiHeadAttention(
-                num_heads=num_heads, key_dim=embed_dim // num_heads
-            )
-            self.ffn = models.Sequential(
-                [
-                    layers.Dense(ff_dim, activation="relu"),
-                    layers.Dense(embed_dim),
-                ]
-            )
-            self.layernorm1 = layers.LayerNormalization(epsilon=1e-6)
-            self.layernorm2 = layers.LayerNormalization(epsilon=1e-6)
-
-        def call(self, inputs):
-            attention_output = self.att(inputs, inputs)
-            out1 = self.layernorm1(inputs + attention_output)
-            ffn_output = self.ffn(out1)
-            return self.layernorm2(out1 + ffn_output)
-
-    inputs = layers.Input(shape=(SEQ_LEN,), dtype="int32")
-    x = layers.Embedding(VOCAB_SIZE, embed_dim)(inputs)
-    x = SimpleTransformerBlock(embed_dim, num_heads, ff_dim)(x)
-    x = layers.GlobalAveragePooling1D()(x)
-    outputs = layers.Dense(NUM_CLASSES)(x)
-    return models.Model(inputs, outputs)
-
-
 def _get_simple_model():
     return models.Sequential([layers.Dense(10, input_shape=(5,))])
 
@@ -837,10 +800,6 @@ def _token_dataset(
 
 
 @pytest.mark.requires_trainable_backend
-@pytest.mark.skipif(
-    config.backend() == "torch",
-    reason="torch gives low accuracy on CI, but works well locally",
-)
 class TestModelQuantization(testing.TestCase):
     @parameterized.named_parameters(
         named_product(
@@ -870,7 +829,7 @@ class TestModelQuantization(testing.TestCase):
         self.assertNotEmpty(calibration_set)
 
         # Build classifier and tokenizer
-        model = _get_sequence_classifier()
+        model = tiny_transformer_classifier(VOCAB_SIZE, SEQ_LEN, NUM_CLASSES)
         tokenizer = _char_tokenizer(vocab_size=VOCAB_SIZE, seq_len=SEQ_LEN)
 
         # Build an eval batch drawn from the SAME distribution as calibration
@@ -962,7 +921,7 @@ class TestModelQuantization(testing.TestCase):
 
     def test_gptq_filtering(self):
         """Tests that filters argument works for GPTQ."""
-        model = _get_sequence_classifier()
+        model = tiny_transformer_classifier(VOCAB_SIZE, SEQ_LEN, NUM_CLASSES)
         tokenizer = _char_tokenizer(vocab_size=VOCAB_SIZE, seq_len=SEQ_LEN)
 
         # Structure
@@ -1001,7 +960,7 @@ class TestModelQuantization(testing.TestCase):
 
     def test_gptq_multi_filtering(self):
         """Tests that list of regex filters works for GPTQ."""
-        model = _get_sequence_classifier()
+        model = tiny_transformer_classifier(VOCAB_SIZE, SEQ_LEN, NUM_CLASSES)
         tokenizer = _char_tokenizer(vocab_size=VOCAB_SIZE, seq_len=SEQ_LEN)
 
         embedding_layer = model.layers[1]
