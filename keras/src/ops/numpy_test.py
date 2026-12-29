@@ -6701,6 +6701,46 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(knp.isposinf(x), np.isposinf(x))
         self.assertAllClose(knp.Isposinf()(x), np.isposinf(x))
 
+    @parameterized.named_parameters(
+        named_product(dtype=["complex64", "complex128"])
+    )
+    @pytest.mark.skipif(
+        not backend.SUPPORTS_COMPLEX_DTYPES,
+        reason=f"{config.backend()} backend doesn't support complex dtypes.",
+    )
+    def test_isinf_isnan_isfinite_complex(self, dtype):
+        x = np.array(
+            [
+                complex(np.inf, 0.0),
+                complex(-np.inf, 0.0),
+                complex(0.0, np.inf),
+                complex(0.0, -np.inf),
+                complex(np.inf, np.nan),
+                complex(np.nan, np.inf),
+                complex(np.nan, 0.0),
+                complex(0.0, 0.0),
+                complex(2.0, -3.0),
+            ],
+            dtype=dtype,
+        )
+        self.assertAllEqual(knp.isfinite(x), np.isfinite(x))
+        self.assertAllEqual(knp.Isfinite()(x), np.isfinite(x))
+        self.assertAllEqual(knp.isinf(x), np.isinf(x))
+        self.assertAllEqual(knp.Isinf()(x), np.isinf(x))
+        self.assertAllEqual(knp.isnan(x), np.isnan(x))
+        self.assertAllEqual(knp.Isnan()(x), np.isnan(x))
+
+    @pytest.mark.skipif(
+        not backend.SUPPORTS_COMPLEX_DTYPES,
+        reason=f"{config.backend()} backend doesn't support complex dtypes.",
+    )
+    def test_isposinf_isneginf_complex_raises(self):
+        x = np.array([complex(np.inf, 0.0), complex(-np.inf, 0.0)], "complex64")
+        with self.assertRaises((TypeError, ValueError, RuntimeError)):
+            knp.isposinf(x)
+        with self.assertRaises((TypeError, ValueError, RuntimeError)):
+            knp.isneginf(x)
+
     @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
     @pytest.mark.skipif(
         not backend.SUPPORTS_COMPLEX_DTYPES,

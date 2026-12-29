@@ -1811,6 +1811,11 @@ def isfinite(x):
     dtype_as_dtype = tf.as_dtype(x.dtype)
     if dtype_as_dtype.is_integer or not dtype_as_dtype.is_numeric:
         return tf.ones(x.shape, tf.bool)
+    if dtype_as_dtype.is_complex:
+        return tf.math.logical_and(
+            tf.math.is_finite(tf.math.real(x)),
+            tf.math.is_finite(tf.math.imag(x)),
+        )
     return tf.math.is_finite(x)
 
 
@@ -1847,6 +1852,11 @@ def isinf(x):
     dtype_as_dtype = tf.as_dtype(x.dtype)
     if dtype_as_dtype.is_integer or not dtype_as_dtype.is_numeric:
         return tf.zeros(x.shape, tf.bool)
+    if dtype_as_dtype.is_complex:
+        return tf.math.logical_or(
+            tf.math.is_inf(tf.math.real(x)),
+            tf.math.is_inf(tf.math.imag(x)),
+        )
     return tf.math.is_inf(x)
 
 
@@ -1855,12 +1865,22 @@ def isnan(x):
     dtype_as_dtype = tf.as_dtype(x.dtype)
     if dtype_as_dtype.is_integer or not dtype_as_dtype.is_numeric:
         return tf.zeros(x.shape, tf.bool)
+    if dtype_as_dtype.is_complex:
+        return tf.math.logical_or(
+            tf.math.is_nan(tf.math.real(x)),
+            tf.math.is_nan(tf.math.imag(x)),
+        )
     return tf.math.is_nan(x)
 
 
 def isneginf(x):
     x = convert_to_tensor(x)
     dtype_as_dtype = tf.as_dtype(x.dtype)
+    if dtype_as_dtype.is_complex:
+        raise ValueError(
+            "`isneginf` is not supported for complex dtypes. "
+            f"Received dtype={x.dtype}."
+        )
     if dtype_as_dtype.is_integer or not dtype_as_dtype.is_numeric:
         return tf.zeros_like(x, dtype=tf.bool)
     return tf.math.equal(x, -tf.constant(float("inf"), dtype=x.dtype))
@@ -1869,6 +1889,11 @@ def isneginf(x):
 def isposinf(x):
     x = convert_to_tensor(x)
     dtype_as_dtype = tf.as_dtype(x.dtype)
+    if dtype_as_dtype.is_complex:
+        raise ValueError(
+            "`isposinf` is not supported for complex dtypes. "
+            f"Received dtype={x.dtype}."
+        )
     if dtype_as_dtype.is_integer or not dtype_as_dtype.is_numeric:
         return tf.zeros_like(x, dtype=tf.bool)
     return tf.math.equal(x, tf.constant(float("inf"), dtype=x.dtype))
