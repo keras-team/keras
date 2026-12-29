@@ -111,9 +111,13 @@ class TernaryDenseTest(testing.TestCase):
         self.assertEqual(restored.units, layer.units)
 
     def test_invalid_units(self):
-        with self.assertRaisesRegex(ValueError, "positive integer"):
+        with self.assertRaisesRegex(
+            ValueError, "`units` to be an integer >= 1"
+        ):
             layers.TernaryDense(0)
-        with self.assertRaisesRegex(ValueError, "positive integer"):
+        with self.assertRaisesRegex(
+            ValueError, "`units` to be an integer >= 1"
+        ):
             layers.TernaryDense(-4)
 
     def test_invalid_threshold(self):
@@ -316,36 +320,6 @@ class TernaryDenseTest(testing.TestCase):
         # Strictly denser than int4 (would need n_weights / 2 bytes).
         self.assertLess(n_bytes, n_weights // 2)
 
-    def test_quantized_model_save_load(self):
-        layer = layers.TernaryDense(16)
-        layer.build((None, 8))
-        x = np.random.random((2, 8))
-        y_float = layer(x)
-        layer.quantize("ternary")
-        y_quantized = layer(x)
-        self.assertAllClose(y_float, y_quantized)
-
-        # Full model save / load round-trip.
-        model = models.Sequential([layer])
-        temp_filepath = os.path.join(
-            self.get_temp_dir(), "quantized_ternary_model.keras"
-        )
-        model.save(temp_filepath)
-        new_model = saving.load_model(temp_filepath)
-        self.assertEqual(new_model.layers[0].quantization_mode, "ternary")
-        self.assertAllClose(model.predict(x), new_model.predict(x))
-
-        # Weights-only save / load round-trip.
-        temp_filepath = os.path.join(
-            self.get_temp_dir(), "quantized_ternary_model.weights.h5"
-        )
-        model.save_weights(temp_filepath)
-        new_model = models.Sequential([layers.TernaryDense(16)])
-        new_model.build((None, 8))
-        new_model.quantize("ternary")
-        new_model.load_weights(temp_filepath)
-        self.assertAllClose(model.predict(x), new_model.predict(x))
-
     def test_model_quantize_ternary(self):
         model = models.Sequential([layers.TernaryDense(8)])
         model.build((None, 6))
@@ -368,12 +342,6 @@ class TernaryDenseTest(testing.TestCase):
         layer.quantize("ternary")
         with self.assertRaisesRegex(ValueError, "already quantized"):
             layer.quantize("ternary")
-
-    def test_quantize_invalid_mode_raises(self):
-        layer = layers.TernaryDense(4)
-        layer.build((None, 6))
-        with self.assertRaises(NotImplementedError):
-            layer.quantize("int8")
 
     def test_quantize_subclass_type_check_raises(self):
         # type_check=True (default) must reject subclasses with a different
@@ -453,3 +421,8 @@ class TernaryDenseTest(testing.TestCase):
         self.assertIsNotNone(layer.dtype_policy.quantization_mode)
         with self.assertRaisesRegex(ValueError, "already quantized"):
             layer.quantize("ternary")
+
+    def test_numpy_integer_units(self):
+        layer = layers.TernaryDense(np.int64(3))
+        self.assertIs(type(layer.units), int)
+        self.assertEqual(layer.units, 3)

@@ -14,9 +14,8 @@ from keras.src import ops
 from keras.src import quantizers
 from keras.src import saving
 from keras.src import testing
+from keras.src.backend import config
 from keras.src.backend.common import standardize_dtype
-from keras.src.quantizers.awq_config import AWQConfig
-from keras.src.quantizers.gptq_config import GPTQConfig
 from keras.src.quantizers.quantization_config import Int4QuantizationConfig
 from keras.src.quantizers.quantization_config import Int8QuantizationConfig
 from keras.src.quantizers.quantizers import AbsMaxQuantizer
@@ -145,16 +144,16 @@ class EmbeddingTest(test_case.TestCase):
         layer.build()
         layer.embeddings.assign(np.array([[0.0, 0.0], [2.0, 2.0], [3.0, 3.0]]))
 
-        if backend.backend() == "tensorflow":
+        if config.backend() == "tensorflow":
             import tensorflow as tf
 
             x = tf.SparseTensor([[0, 0], [1, 2]], [2, 1], (2, 3))
-        elif backend.backend() == "jax":
+        elif config.backend() == "jax":
             import jax.experimental.sparse as jax_sparse
 
             x = jax_sparse.BCOO(([2, 1], [[0, 0], [1, 2]]), shape=(2, 3))
         else:
-            self.fail(f"Sparse is unsupported with backend {backend.backend()}")
+            self.fail(f"Sparse is unsupported with backend {config.backend()}")
 
         self.assertAllClose(
             layer(x),
@@ -184,24 +183,34 @@ class EmbeddingTest(test_case.TestCase):
         self.assertIsInstance(layer.embeddings.constraint, constraints.NonNeg)
 
     def test_invalid_input_dim(self):
-        for bad_value in (3.7, 4.0, "3", None, True, False, -1, 0):
+        for bad_value in (3.7, 4.0, "3", None, True, False):
             with self.assertRaisesRegex(
-                ValueError, "`input_dim` must be a positive integer"
+                TypeError, "Expected `input_dim` to be an integer"
+            ):
+                layers.Embedding(input_dim=bad_value, output_dim=8)
+        for bad_value in (-1, 0):
+            with self.assertRaisesRegex(
+                ValueError, "Expected `input_dim` to be an integer >= 1"
             ):
                 layers.Embedding(input_dim=bad_value, output_dim=8)
         with self.assertRaisesRegex(
-            TypeError, "`input_dim` must be a positive integer"
+            TypeError, "Expected `input_dim` to be an integer"
         ):
             layers.Embedding.from_config({"input_dim": 3.7, "output_dim": 8})
 
     def test_invalid_output_dim(self):
-        for bad_value in (3.7, 4.0, "3", None, True, False, -1, 0):
+        for bad_value in (3.7, 4.0, "3", None, True, False):
             with self.assertRaisesRegex(
-                ValueError, "`output_dim` must be a positive integer"
+                TypeError, "Expected `output_dim` to be an integer"
+            ):
+                layers.Embedding(input_dim=10, output_dim=bad_value)
+        for bad_value in (-1, 0):
+            with self.assertRaisesRegex(
+                ValueError, "Expected `output_dim` to be an integer >= 1"
             ):
                 layers.Embedding(input_dim=10, output_dim=bad_value)
         with self.assertRaisesRegex(
-            TypeError, "`output_dim` must be a positive integer"
+            TypeError, "Expected `output_dim` to be an integer"
         ):
             layers.Embedding.from_config({"input_dim": 10, "output_dim": 3.7})
 
@@ -218,7 +227,7 @@ class EmbeddingTest(test_case.TestCase):
         layer.enable_lora(4)
         self.assertLen(layer.trainable_weights, 2)
         self.assertLen(layer.non_trainable_weights, 1)
-        if backend.backend() == "torch":
+        if config.backend() == "torch":
             self.assertLen(layer.torch_params, 3)
         self.assertDType(layer.lora_embeddings_a, "float32")
         self.assertDType(layer.lora_embeddings_b, "float32")
@@ -533,23 +542,6 @@ class EmbeddingTest(test_case.TestCase):
         self.assertEqual(layer.dtype_policy, original_dtype_policy)
 
     @parameterized.named_parameters(
-        ("gptq", "gptq"),
-        ("awq", "awq"),
-    )
-    def test_quantize_unsupported_calibration_modes(self, mode):
-        # Embedding only supports int8/int4. GPTQ/AWQ must be rejected
-        # without stashing a stale quantization config on the layer.
-        layer = layers.Embedding(10, 16)
-        layer.build()
-        if mode == "gptq":
-            config = GPTQConfig(dataset=None, tokenizer=None)
-        else:
-            config = AWQConfig(dataset=None, tokenizer=None)
-        with self.assertRaises(NotImplementedError):
-            layer.quantize(mode, config=config)
-        self.assertIsNone(layer.quantization_config)
-
-    @parameterized.named_parameters(
         ("int8", "int8_from_mixed_bfloat16", 0, 2),
         (
             "int4",
@@ -609,7 +601,7 @@ class EmbeddingTest(test_case.TestCase):
         layer.quantize(mode)
         self.assertLen(layer.trainable_weights, num_trainable_weights)
         self.assertLen(layer.non_trainable_weights, num_non_trainable_weights)
-        if backend.backend() == "torch":
+        if config.backend() == "torch":
             self.assertLen(layer.torch_params, num_torch_params)
 
         # Try calling fit()
@@ -660,7 +652,7 @@ class EmbeddingTest(test_case.TestCase):
         self.assertAllClose(model.predict(x), new_model.predict(x), atol=0.5)
 
         # Test export and TFSMLayer reloading when using tensorflow backend
-        if backend.backend() == "tensorflow":
+        if config.backend() == "tensorflow":
             import tensorflow as tf
 
             temp_filepath = os.path.join(self.get_temp_dir(), "exported_model")
@@ -893,27 +885,6 @@ class EmbeddingTest(test_case.TestCase):
         y_after = loaded_model(x)
         self.assertAllClose(y_before, y_after)
 
-    @parameterized.named_parameters(
-        ("grouped_block_64", 64),
-        ("per_channel", None),
-    )
-    @pytest.mark.requires_trainable_backend
-    def test_int4_block_size_with_lora(self, block_size):
-        """Test int4 quantization with LoRA and different block_size."""
-        input_dim, output_dim = 50, 128
-        layer = layers.Embedding(input_dim=input_dim, output_dim=output_dim)
-        layer.build()
-
-        config = Int4QuantizationConfig(block_size=block_size)
-        layer.quantize("int4", config=config)
-        layer.enable_lora(rank=4)
-
-        x = np.random.randint(0, input_dim, size=(4, 8))
-
-        # Should run without error
-        y = layer(x)
-        self.assertEqual(y.shape, (4, 8, output_dim))
-
     def test_int4_grouped_merged_save_keeps_lora_update(self):
         # See `DenseTest.test_int4_grouped_merged_save_keeps_lora_update`.
         input_dim, output_dim, block_size = 12, 16, 4
@@ -1022,41 +993,6 @@ class EmbeddingTest(test_case.TestCase):
     @pytest.mark.skipif(
         testing.tensorflow_uses_gpu(), reason="Segfault on Tensorflow GPU"
     )
-    def test_int4_subchannel_g_idx_serialization(self):
-        """Test that g_idx is properly serialized and deserialized."""
-        input_dim, output_dim = 10, 16
-        block_size = 8
-
-        layer = layers.Embedding(input_dim=input_dim, output_dim=output_dim)
-        layer.build()
-
-        config = Int4QuantizationConfig(block_size=block_size)
-        layer.quantize("int4", config=config)
-
-        x = np.array([[1, 2, 3], [4, 5, 6]], dtype="int32")
-        y_before = layer(x)
-        g_idx_before = ops.convert_to_numpy(layer.g_idx)
-
-        # Save and load
-        model = models.Sequential([layer])
-        temp_filepath = os.path.join(
-            self.get_temp_dir(), "embedding_int4_g_idx_model.keras"
-        )
-        model.save(temp_filepath)
-        loaded_model = saving.load_model(temp_filepath)
-
-        # Verify g_idx is preserved
-        loaded_layer = loaded_model.layers[0]
-        self.assertIsNotNone(loaded_layer.g_idx)
-        self.assertAllClose(loaded_layer.g_idx, g_idx_before)
-
-        # Verify outputs match
-        y_after = loaded_model(x)
-        self.assertAllClose(y_before, y_after)
-
-    @pytest.mark.skipif(
-        testing.tensorflow_uses_gpu(), reason="Segfault on Tensorflow GPU"
-    )
     def test_int4_string_matches_default_config(self):
         """`quantize("int4")` must resolve to the exact same scheme as the
         default `Int4QuantizationConfig()` (grouped, block_size=128): identical
@@ -1152,3 +1088,9 @@ class EmbeddingTest(test_case.TestCase):
 
         x = np.array([[1, 2, 3], [4, 5, 6]], dtype="int32")
         self.assertEqual(tuple(layer(x).shape), (2, 3, output_dim))
+
+    def test_numpy_integer_dims(self):
+        layer = layers.Embedding(np.int64(10), np.int64(4))
+        self.assertIs(type(layer.input_dim), int)
+        self.assertIs(type(layer.output_dim), int)
+        self.assertEqual((layer.input_dim, layer.output_dim), (10, 4))

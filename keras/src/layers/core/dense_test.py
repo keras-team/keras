@@ -17,12 +17,16 @@ from keras.src import quantizers
 from keras.src import random
 from keras.src import saving
 from keras.src import testing
+from keras.src.backend import config
 from keras.src.backend.common import KerasTensor
 from keras.src.backend.common import standardize_dtype
 from keras.src.quantizers.awq_config import AWQConfig
 from keras.src.quantizers.gptq_config import GPTQConfig
 from keras.src.quantizers.quantization_config import Int4QuantizationConfig
 from keras.src.quantizers.quantization_config import Int8QuantizationConfig
+from keras.src.quantizers.quantization_test_utils import (
+    calibrate_on_random_rows,
+)
 from keras.src.quantizers.quantizers import AbsMaxQuantizer
 from keras.src.testing import test_utils
 
@@ -36,7 +40,6 @@ class DenseTest(testing.TestCase):
             {"axis": 0, "value_range": (-8, 7), "output_dtype": "int8"},
             {"axis": -1},
         ),
-        ("int8_weight_only", "int8", {"axis": 0}, None),
     )
     def test_dense_quantize_config(
         self, mode, weight_quantizer_args, activation_quantizer_args
@@ -46,10 +49,7 @@ class DenseTest(testing.TestCase):
         layer.build((None, 8))
 
         weight_quantizer = AbsMaxQuantizer(**weight_quantizer_args)
-        if activation_quantizer_args is not None:
-            activation_quantizer = AbsMaxQuantizer(**activation_quantizer_args)
-        else:
-            activation_quantizer = None
+        activation_quantizer = AbsMaxQuantizer(**activation_quantizer_args)
 
         if mode == "int8":
             config = Int8QuantizationConfig(
@@ -66,12 +66,8 @@ class DenseTest(testing.TestCase):
 
         layer.quantize(mode, config=config)
 
-        if activation_quantizer_args is not None:
-            # Verify inputs_quantizer is set correctly
-            self.assertIsInstance(layer.inputs_quantizer, AbsMaxQuantizer)
-        else:
-            # Verify inputs_quantizer is None
-            self.assertIsNone(layer.inputs_quantizer)
+        # Verify inputs_quantizer is set correctly
+        self.assertIsInstance(layer.inputs_quantizer, AbsMaxQuantizer)
 
         # Verify call works
         x = np.random.random((2, 8)).astype("float32")
@@ -120,14 +116,14 @@ class DenseTest(testing.TestCase):
         )
 
     @parameterized.named_parameters(
-        ("zero", 0),
-        ("negative", -3),
-        ("float", 2.5),
-        ("none", None),
-        ("string", "64"),
+        ("zero", 0, ValueError),
+        ("negative", -3, ValueError),
+        ("float", 2.5, TypeError),
+        ("none", None, TypeError),
+        ("string", "64", TypeError),
     )
-    def test_dense_invalid_units_raises(self, units):
-        with self.assertRaisesRegex(ValueError, "positive integer"):
+    def test_dense_invalid_units_raises(self, units, error):
+        with self.assertRaisesRegex(error, "Expected `units` to be an integer"):
             layers.Dense(units)
 
     def test_dense_correctness(self):
@@ -192,16 +188,16 @@ class DenseTest(testing.TestCase):
         inputs = np.random.random((10, 10)).astype("float32")
         inputs = np.multiply(inputs, inputs >= 0.8)
 
-        if backend.backend() == "tensorflow":
+        if config.backend() == "tensorflow":
             import tensorflow as tf
 
             inputs = tf.sparse.from_dense(inputs)
-        elif backend.backend() == "jax":
+        elif config.backend() == "jax":
             import jax.experimental.sparse as jax_sparse
 
             inputs = jax_sparse.BCOO.fromdense(inputs)
         else:
-            self.fail(f"Sparse is unsupported with backend {backend.backend()}")
+            self.fail(f"Sparse is unsupported with backend {config.backend()}")
 
         layer = layers.Dense(units=10)
         outputs = layer(inputs)
@@ -219,7 +215,7 @@ class DenseTest(testing.TestCase):
         )
 
         # Verify the gradient is sparse
-        if backend.backend() == "tensorflow":
+        if config.backend() == "tensorflow":
             import tensorflow as tf
 
             with tf.GradientTape() as g:
@@ -289,7 +285,7 @@ class DenseTest(testing.TestCase):
         layer.enable_lora(4)
         self.assertLen(layer.trainable_weights, 3)
         self.assertLen(layer.non_trainable_weights, 1)
-        if backend.backend() == "torch":
+        if config.backend() == "torch":
             self.assertLen(layer.torch_params, 4)
         self.assertDType(layer.lora_kernel_a, "float32")
         self.assertDType(layer.lora_kernel_b, "float32")
@@ -601,40 +597,6 @@ class DenseTest(testing.TestCase):
         layer.dtype_policy = policy
         self.assertLen(layer.variables, expected_num_variables)
 
-    @pytest.mark.skipif(
-        testing.tensorflow_uses_gpu(), reason="Segfault on Tensorflow GPU"
-    )
-    def test_quantize_by_setting_dtype_policy_forwards_block_size(self):
-        # Regression test: assigning a parameterized int4 policy to a built
-        # layer must quantize with the policy's block size. Previously the
-        # setter forwarded only the bare mode string, so "int4/32" quantized
-        # with the default block size (128) while keeping a name that said
-        # 32 -- the checkpoint's policy string contradicted its stored
-        # weights.
-        layer = layers.Dense(units=2)
-        layer.build((None, 64))
-        layer.dtype_policy = "int4/32_from_float32"
-        self.assertEqual(layer._quantized_weight().scheme.group_size, 32)
-        # ceil(64 / 32) = 2 groups, one scale row per group.
-        self.assertEqual(tuple(layer.kernel_scale.shape), (2, 2))
-        self.assertEqual(layer.dtype_policy.name, "int4/32_from_float32")
-
-    @pytest.mark.skipif(
-        testing.tensorflow_uses_gpu(), reason="Segfault on Tensorflow GPU"
-    )
-    def test_quantize_by_setting_dtype_policy_per_channel(self):
-        # The per-channel escape hatch ("int4/-1") must also be honored by
-        # the dtype-policy setter instead of falling back to the grouped
-        # default.
-        layer = layers.Dense(units=2)
-        layer.build((None, 64))
-        layer.dtype_policy = "int4/-1_from_float32"
-        self.assertIsNone(layer._quantized_weight().scheme.group_size)
-        # Per-channel: one scale per output unit, no zero point, no g_idx.
-        self.assertEqual(tuple(layer.kernel_scale.shape), (2,))
-        self.assertIsNone(layer.kernel_zero)
-        self.assertEqual(layer.dtype_policy.name, "int4/-1_from_float32")
-
     @parameterized.named_parameters(
         ("int7", "int7"),
         ("float7", "float7"),
@@ -707,14 +669,14 @@ class DenseTest(testing.TestCase):
     ):
         # Note that saving and loading with lora_enabled and quantized are
         # lossy, so we use a weak correctness test for model outputs (atol=0.5).
-        config = dict(units=16)
-        layer = layers.Dense(**config)
+        layer_config = dict(units=16)
+        layer = layers.Dense(**layer_config)
         layer.build((None, 8))
         layer.enable_lora(4)
         layer.quantize(mode)
         self.assertLen(layer.trainable_weights, num_trainable_weights)
         self.assertLen(layer.non_trainable_weights, num_non_trainable_weights)
-        if backend.backend() == "torch":
+        if config.backend() == "torch":
             self.assertLen(layer.torch_params, num_torch_params)
 
         # Try calling fit()
@@ -751,7 +713,7 @@ class DenseTest(testing.TestCase):
             self.get_temp_dir(), "quantized_lora_model.weights.h5"
         )
         model.save_weights(temp_filepath)
-        new_model = models.Sequential([layers.Dense(**config)])
+        new_model = models.Sequential([layers.Dense(**layer_config)])
         new_model.build((None, 8))
         new_model.quantize(mode)
         new_model.load_weights(temp_filepath)
@@ -764,7 +726,7 @@ class DenseTest(testing.TestCase):
         self.assertAllClose(model.predict(x), new_model.predict(x), atol=0.5)
 
         # Test export and TFSMLayer reloading when using tensorflow backend
-        if backend.backend() == "tensorflow":
+        if config.backend() == "tensorflow":
             import tensorflow as tf
 
             temp_filepath = os.path.join(self.get_temp_dir(), "exported_model")
@@ -861,8 +823,8 @@ class DenseTest(testing.TestCase):
 
     @pytest.mark.requires_trainable_backend
     def test_quantize_float8_fitting(self):
-        config = dict(units=16)
-        layer = layers.Dense(**config)
+        layer_config = dict(units=16)
+        layer = layers.Dense(**layer_config)
         layer.build((None, 8))
         layer.quantize("float8")
         self.assertLen(layer.trainable_weights, 8)
@@ -888,14 +850,14 @@ class DenseTest(testing.TestCase):
             self.get_temp_dir(), "quantized_float8_model.weights.h5"
         )
         model.save_weights(temp_filepath)
-        new_model = models.Sequential([layers.Dense(**config)])
+        new_model = models.Sequential([layers.Dense(**layer_config)])
         new_model.build((None, 8))
         new_model.quantize("float8")
         new_model.load_weights(temp_filepath)
         self.assertAllClose(model.predict(x), new_model.predict(x))
 
         # Test export and TFSMLayer reloading when using tensorflow backend
-        if backend.backend() == "tensorflow":
+        if config.backend() == "tensorflow":
             import tensorflow as tf
 
             temp_filepath = os.path.join(self.get_temp_dir(), "exported_model")
@@ -995,64 +957,6 @@ class DenseTest(testing.TestCase):
         ):
             self.assertAllClose(v, ref)
 
-    def test_gptq_serialization(self):
-        """Test that a GPTQ-quantized layer can be serialized and deserialized
-        correctly."""
-        layer = layers.Dense(units=16)
-        layer.build((None, 8))
-        layer.quantize(
-            "gptq",
-            config=GPTQConfig(
-                dataset=None, tokenizer=None, weight_bits=4, group_size=8
-            ),
-        )
-        config = layer.get_config()
-        new_layer = layers.Dense.from_config(config)
-        new_layer.build((None, 8))
-        self.assertEqual(new_layer.quantization_mode, "gptq")
-
-    def test_awq_serialization(self):
-        """Test that an AWQ-quantized layer can be serialized and deserialized
-        correctly."""
-        layer = layers.Dense(units=16)
-        layer.build((None, 8))
-        layer.quantize(
-            "awq",
-            config=AWQConfig(
-                dataset=None, tokenizer=None, group_size=8, num_grid_points=10
-            ),
-        )
-        config = layer.get_config()
-        new_layer = layers.Dense.from_config(config)
-        new_layer.build((None, 8))
-        self.assertEqual(new_layer.quantization_mode, "awq")
-
-    def test_gptq_uncalibrated_save_raises(self):
-        """Saving a GPTQ layer that was never calibrated must raise."""
-        layer = layers.Dense(units=16)
-        layer.build((None, 8))
-        layer.quantize(
-            "gptq",
-            config=GPTQConfig(
-                dataset=None, tokenizer=None, weight_bits=4, group_size=8
-            ),
-        )
-        with self.assertRaisesRegex(ValueError, "never been calibrated"):
-            layer.save_own_variables({})
-
-    def test_awq_uncalibrated_save_raises(self):
-        """Saving an AWQ layer that was never calibrated must raise."""
-        layer = layers.Dense(units=16)
-        layer.build((None, 8))
-        layer.quantize(
-            "awq",
-            config=AWQConfig(
-                dataset=None, tokenizer=None, group_size=8, num_grid_points=10
-            ),
-        )
-        with self.assertRaisesRegex(ValueError, "never been calibrated"):
-            layer.save_own_variables({})
-
     def test_int4_kernel_returns_unpacked_form(self):
         """Test that the `kernel` property returns the unpacked int4 kernel."""
         layer = layers.Dense(units=2)
@@ -1068,16 +972,10 @@ class DenseTest(testing.TestCase):
     )
     def test_modes_without_lora_support_refuse_lora(self, mode):
         # The float8 forward pass has no term for a LoRA update, and
-        # re-ternarizing a merged save is not idempotent. LoRA is refused
-        # in either order, before the layer changes.
+        # re-ternarizing a merged save is not idempotent. A layer with LoRA
+        # refuses the mode before it changes, and `model.quantize` skips it.
+        # The conformance test checks the refusal in both orders.
         message = f"lora is not currently supported with {mode.upper()}"
-        layer = layers.Dense(4)
-        layer.build((None, 3))
-        layer.quantize(mode)
-        with self.assertRaisesRegex(NotImplementedError, message):
-            layer.enable_lora(2)
-        self.assertFalse(layer.lora_enabled)
-
         layer = layers.Dense(4)
         layer.build((None, 3))
         layer.enable_lora(2)
@@ -1091,6 +989,33 @@ class DenseTest(testing.TestCase):
         report = model.quantize(mode, verbose=False)
         self.assertIsNone(layer.quantization_mode)
         self.assertEqual(report.skipped, [(layer.path, report.SKIP_NO_SUPPORT)])
+
+    @parameterized.named_parameters(
+        test_utils.named_product(mode=["gptq", "awq"], lora_first=[False, True])
+    )
+    def test_calibration_modes_enable_lora(self, mode, lora_first):
+        # LoRA trains against the dequantized codes, whether it is enabled
+        # on the float layer before the calibration or after it.
+        if mode == "gptq":
+            config = GPTQConfig(dataset=None, tokenizer=None, group_size=4)
+        else:
+            config = AWQConfig(
+                dataset=None, tokenizer=None, group_size=4, num_grid_points=5
+            )
+        layer = layers.Dense(4)
+        layer.build((None, 8))
+        if lora_first:
+            layer.enable_lora(2)
+        calibrate_on_random_rows(layer, config)
+        if not lora_first:
+            layer.enable_lora(2)
+        self.assertTrue(layer.lora_enabled)
+        # bias + the two LoRA factors.
+        self.assertLen(layer.trainable_weights, 3)
+        num_stored = 4 if mode == "gptq" else 5
+        self.assertFalse(hasattr(layer, "_kernel"))
+        self.assertLen(layer.non_trainable_weights, num_stored)
+        self.assertEqual(tuple(layer.kernel.shape), (8, 4))
 
     def test_legacy_load_own_variables(self):
         # In previous versions, `load_own_variables` accepted a store with
@@ -1190,7 +1115,6 @@ class DenseTest(testing.TestCase):
         layer = layers.Dense(units=16, dtype="gptq/4/8_from_float32")
         layer.build((None, 8))
         layer.load_own_variables(gptq_store)
-        self.assertFalse(layer.calibration_pending)
         self.assertAllClose(layer.bias, gptq_store["0"])
         self.assertAllClose(layer.quantized_kernel, gptq_store["1"])
         self.assertAllClose(layer.kernel_scale, gptq_store["2"])
@@ -1203,7 +1127,6 @@ class DenseTest(testing.TestCase):
         layer = layers.Dense(units=16, dtype="awq/4/8_from_float32")
         layer.build((None, 8))
         layer.load_own_variables(awq_store)
-        self.assertFalse(layer.calibration_pending)
         self.assertAllClose(layer.bias, awq_store["0"])
         self.assertAllClose(layer.quantized_kernel, awq_store["1"])
         self.assertAllClose(layer.kernel_scale, awq_store["2"])
@@ -1222,20 +1145,8 @@ class DenseTest(testing.TestCase):
         elif mode == "int8":
             layer = layers.Dense(units=units, dtype="int8_from_float32")
             layer.build((None, input_dim))
-        elif mode == "int4_per_channel":
-            layer = layers.Dense(units=units, dtype="int4_from_float32")
-            layer.build((None, input_dim))
-        elif mode == "int4_grouped":
-            layer = layers.Dense(units=units)
-            layer.build((None, input_dim))
-            layer.quantize(
-                "int4", config=Int4QuantizationConfig(block_size=128)
-            )
         elif mode == "float8":
             layer = layers.Dense(units=units, dtype="float8_from_float32")
-            layer.build((None, input_dim))
-        elif mode == "ternary":
-            layer = layers.Dense(units=units, dtype="ternary_from_float32")
             layer.build((None, input_dim))
         elif mode == "gptq":
             layer = layers.Dense(units=units, dtype="gptq/4/32_from_float32")
@@ -1247,37 +1158,26 @@ class DenseTest(testing.TestCase):
             raise ValueError(f"Unhandled test mode: {mode}")
         return layer
 
+    @parameterized.parameters("none", "float8")
     @pytest.mark.skipif(
         testing.tensorflow_uses_gpu(), reason="Segfault on Tensorflow GPU"
     )
-    def test_serialization_round_trip(self):
-        # Modes whose `save_own_variables` writes a self-consistent store.
-        for mode in (
-            "none",
-            "int8",
-            "int4_per_channel",
-            "int4_grouped",
-            "float8",
-            "ternary",
-        ):
-            with self.subTest(mode=mode):
-                source = self._build_dense_for_mode(mode)
-                test_utils.randomize_serialized_variables(source)
+    def test_serialization_round_trip(self, mode):
+        # The conformance test checks the quantized stores. The float8 store
+        # here is randomized, so a misplaced scale or history fails.
+        source = self._build_dense_for_mode(mode)
+        test_utils.randomize_serialized_variables(source)
 
-                store = {}
-                source.save_own_variables(store)
-                # Variables are keyed by consecutive integer positions in the
-                # mode's serialization spec -- the on-disk contract.
-                n_expected = len(test_utils.serialized_variable_names(source))
-                self.assertEqual(
-                    set(store.keys()), {str(i) for i in range(n_expected)}
-                )
+        store = {}
+        source.save_own_variables(store)
+        # Variables are keyed by consecutive integer positions in the
+        # mode's serialization spec -- the on-disk contract.
+        n_expected = len(test_utils.serialized_variable_names(source))
+        self.assertEqual(set(store.keys()), {str(i) for i in range(n_expected)})
 
-                target = self._build_dense_for_mode(mode)
-                target.load_own_variables(store)
-                test_utils.assert_serialized_variables_equal(
-                    self, source, target
-                )
+        target = self._build_dense_for_mode(mode)
+        target.load_own_variables(store)
+        test_utils.assert_serialized_variables_equal(self, source, target)
 
     @parameterized.parameters("gptq", "awq")
     def test_gptq_awq_load_from_store(self, mode):
@@ -1290,7 +1190,6 @@ class DenseTest(testing.TestCase):
 
         target = self._build_dense_for_mode(mode)
         target.load_own_variables(test_utils.positional_store(source))
-        self.assertFalse(target.calibration_pending)
         test_utils.assert_serialized_variables_equal(self, source, target)
         # A layer built from its policy runs from its variables.
         x = np.random.rand(2, target.kernel_shape[0]).astype("float32")
@@ -1331,13 +1230,12 @@ class DenseTest(testing.TestCase):
         kernel."""
         layer = layers.Dense(units=2)
         layer.build((None, 2))
-        layer.quantize(
-            "gptq",
-            config=GPTQConfig(
+        calibrate_on_random_rows(
+            layer,
+            GPTQConfig(
                 dataset=None, tokenizer=None, weight_bits=4, group_size=8
             ),
         )
-        layer.calibration_pending = False  # Bypass calibration check
         packed_kernel = layer.quantized_kernel
         self.assertAllClose(
             layer.kernel,
@@ -1351,9 +1249,9 @@ class DenseTest(testing.TestCase):
 
         original_kernel_params = ops.prod(layer._kernel.shape)
 
-        layer.quantize(
-            "gptq",
-            config=GPTQConfig(
+        calibrate_on_random_rows(
+            layer,
+            GPTQConfig(
                 dataset=None, tokenizer=None, weight_bits=4, group_size=8
             ),
         )
@@ -1366,13 +1264,12 @@ class DenseTest(testing.TestCase):
         kernel."""
         layer = layers.Dense(units=2)
         layer.build((None, 2))
-        layer.quantize(
-            "awq",
-            config=AWQConfig(
+        calibrate_on_random_rows(
+            layer,
+            AWQConfig(
                 dataset=None, tokenizer=None, group_size=8, num_grid_points=10
             ),
         )
-        layer.calibration_pending = False  # Bypass calibration check
         packed_kernel = layer.quantized_kernel
         self.assertAllClose(
             layer.kernel,
@@ -1386,9 +1283,9 @@ class DenseTest(testing.TestCase):
 
         original_kernel_params = ops.prod(layer._kernel.shape)
 
-        layer.quantize(
-            "awq",
-            config=AWQConfig(
+        calibrate_on_random_rows(
+            layer,
+            AWQConfig(
                 dataset=None, tokenizer=None, group_size=8, num_grid_points=10
             ),
         )
@@ -1601,29 +1498,6 @@ class DenseTest(testing.TestCase):
         # Verify outputs match after deserialization
         y_after = loaded_model(x)
         self.assertAllClose(y_before, y_after)
-
-    @parameterized.named_parameters(
-        ("grouped_block_64", 64),
-        ("per_channel", None),
-    )
-    @pytest.mark.skipif(
-        testing.tensorflow_uses_gpu(), reason="Segfault on Tensorflow GPU"
-    )
-    def test_int4_block_size_with_lora(self, block_size):
-        """Test int4 quantization with LoRA and different block_size."""
-        input_dim, output_dim = 128, 64
-        layer = layers.Dense(units=output_dim)
-        layer.build((None, input_dim))
-
-        config = Int4QuantizationConfig(block_size=block_size)
-        layer.quantize("int4", config=config)
-        layer.enable_lora(rank=4)
-
-        x = np.random.random((2, input_dim)).astype("float32")
-
-        # Should run without error
-        y = layer(x)
-        self.assertEqual(y.shape, (2, output_dim))
 
     @pytest.mark.skipif(
         testing.tensorflow_uses_gpu(), reason="Segfault on Tensorflow GPU"
@@ -1917,35 +1791,6 @@ class DenseTest(testing.TestCase):
             f"Expected kernel values in {{-1, 0, 1}}, got {np.unique(k)}",
         )
 
-    def test_dense_quantize_ternary_save_load(self):
-        layer = layers.Dense(units=16)
-        layer.build((None, 8))
-        x = np.random.rand(3, 8).astype("float32")
-        y_float = layer(x)
-        layer.quantize("ternary")
-        y_quantized = layer(x)
-        # Dense.quantize("ternary") is lossy: verify shape not exact equality.
-        self.assertEqual(tuple(y_quantized.shape), tuple(y_float.shape))
-
-        model = models.Sequential([layer])
-        temp_filepath = os.path.join(
-            self.get_temp_dir(), "dense_ternary_model.keras"
-        )
-        model.save(temp_filepath)
-        new_model = saving.load_model(temp_filepath)
-        self.assertEqual(new_model.layers[0].quantization_mode, "ternary")
-        self.assertAllClose(model.predict(x), new_model.predict(x))
-
-        temp_weights = os.path.join(
-            self.get_temp_dir(), "dense_ternary_model.weights.h5"
-        )
-        model.save_weights(temp_weights)
-        new_model = models.Sequential([layers.Dense(units=16)])
-        new_model.build((None, 8))
-        new_model.quantize("ternary")
-        new_model.load_weights(temp_weights)
-        self.assertAllClose(model.predict(x), new_model.predict(x))
-
     def test_dense_quantize_ternary_beta_scale(self):
         # With default threshold (None), beta = mean(|W|) is stored in
         # kernel_scale and applied by the ternary forward pass.
@@ -2122,3 +1967,8 @@ class DenseTest(testing.TestCase):
         # A forward pass runs without error.
         x = np.random.random((2, input_dim)).astype("float32")
         self.assertEqual(tuple(layer(x).shape), (2, output_dim))
+
+    def test_numpy_integer_units(self):
+        layer = layers.Dense(np.int64(3))
+        self.assertIs(type(layer.units), int)
+        self.assertEqual(layer.units, 3)

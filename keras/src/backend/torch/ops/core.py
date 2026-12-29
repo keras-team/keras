@@ -21,8 +21,10 @@ from keras.src.backend.common import standardize_dtype
 from keras.src.backend.common.backend_utils import empty_scan_ys_spec
 from keras.src.backend.common.backend_utils import slice_along_axis
 from keras.src.backend.common.backend_utils import standardize_argnums
+from keras.src.backend.common.dtypes import BIT64_TO_BIT32_DTYPE
 from keras.src.backend.common.dtypes import result_type
 from keras.src.backend.config import floatx
+from keras.src.backend.config import x64_mode
 
 
 # The promotion mode lives only on the torch dispatch stack, which is per
@@ -289,7 +291,7 @@ class Variable(KerasVariable):
         }
         return func(*args, **kwargs)
 
-    def __array__(self, dtype=None):
+    def __array__(self, dtype=None, *, copy=None):
         value = convert_to_numpy(self.value)
         if dtype:
             return value.astype(dtype)
@@ -315,7 +317,7 @@ class Variable(KerasVariable):
                 return torch.nn.Parameter(
                     torch.empty(
                         size=self._shape,
-                        dtype=to_torch_dtype(self._dtype),
+                        dtype=to_torch_dtype(value.dtype),
                         device="meta",
                     ),
                     requires_grad=self.trainable,
@@ -357,12 +359,54 @@ class Variable(KerasVariable):
             return False
 
 
+def full_from_python_number(shape, value, dtype):
+    """Returns a `shape` tensor of the Python number `value`.
+
+    The tensor is filled on the device. `torch.as_tensor` makes the tensor
+    on the host and copies it to the device, which is slow on a GPU and
+    which a CUDA graph capture refuses.
+
+    Args:
+        shape: The shape of the tensor.
+        value: A Python number.
+        dtype: The torch dtype of the tensor.
+    """
+    if (
+        isinstance(value, float)
+        and value == 0
+        and np.signbit(value)
+        and dtype.is_floating_point
+    ):
+        # MPS fills a zero with a memset, which drops the sign of -0.0.
+        return torch.zeros(shape, dtype=dtype, device=get_device()).neg_()
+    try:
+        return torch.full(shape, value, dtype=dtype, device=get_device())
+    except RuntimeError:
+        # `torch.full` refuses a value out of the range of `dtype`, where
+        # `torch.as_tensor` saturates it (`1e39` is `inf` in float32).
+        return torch.full(
+            shape,
+            torch.as_tensor(value, dtype=dtype),
+            dtype=dtype,
+            device=get_device(),
+        )
+
+
 def convert_to_tensor(x, dtype=None, sparse=None, ragged=None):
     if sparse:
         raise ValueError("`sparse=True` is not supported with torch backend")
     if ragged:
         raise ValueError("`ragged=True` is not supported with torch backend")
     inferred_dtype = dtype is None
+    if (
+        inferred_dtype
+        and hasattr(x, "dtype")
+        and not isinstance(x, Variable)
+        and x64_mode() == "off"
+    ):
+        # In `off`, a 64-bit input acts as its 32-bit counterpart, as in JAX.
+        # Variables keep their dtype, which comes from the dtype policy.
+        dtype = BIT64_TO_BIT32_DTYPE.get(standardize_dtype(x.dtype))
     if isinstance(x, Variable) or is_tensor(x):
         if isinstance(x, Variable):
             x = x.value
@@ -393,12 +437,13 @@ def convert_to_tensor(x, dtype=None, sparse=None, ragged=None):
         elif isinstance(x, bool):
             dt = torch.bool
         elif isinstance(x, int):
-            dt = torch.int64 if x < -(2**31) or x >= 2**31 else torch.int32
+            big = x < -(2**31) or x >= 2**31
+            dt = torch.int64 if big else to_torch_dtype(int)
         elif isinstance(x, float):
             dt = to_torch_dtype(floatx())
         else:
-            dt = torch.complex64
-        return torch.as_tensor(x, dtype=dt, device=get_device())
+            dt = to_torch_dtype(complex)
+        return full_from_python_number((), x, dt)
     if isinstance(x, (torch.SymInt, torch.SymFloat)):
         # Scalar symbolic values from torch.export can't go through numpy.
         dt = to_torch_dtype(dtype) if dtype is not None else None
@@ -995,13 +1040,6 @@ def unstack(x, num=None, axis=0):
     elif not is_tensor(x):
         x = convert_to_tensor(x)
     return x.unbind(axis)
-
-
-def random_seed_dtype():
-    # uint32 doesn't exist in torch. Seeds are conceptually uint32 values;
-    # int32 is used and the bit pattern is reinterpreted as uint32 at each
-    # call site (torch_seed_generator / torch.manual_seed) via & 0xFFFFFFFF.
-    return "int32"
 
 
 def remat(f):

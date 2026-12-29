@@ -1,5 +1,6 @@
 import numpy as np
 import pytest
+from absl.testing import parameterized
 
 import keras
 from keras.src import backend
@@ -26,6 +27,40 @@ class ScheduleFreeAdamWTest(testing.TestCase):
         optimizer.apply_gradients(zip([grads], [vars]))
         # After one step, the parameters should have changed
         self.assertNotAllClose(vars, [1.0, 2.0, 3.0, 4.0], rtol=1e-4, atol=1e-4)
+
+    @parameterized.named_parameters(
+        (
+            "beta_1_0.9",
+            0.9,
+            [
+                [0.9, 2.1, 2.9, 4.1],
+                [0.845, 2.155, 2.845, 4.155],
+                [0.79, 2.21, 2.79, 4.21],
+                [0.735, 2.265, 2.735, 4.265],
+                [0.68, 2.32, 2.68, 4.32],
+            ],
+        ),
+        (
+            "beta_1_0.5",
+            0.5,
+            [
+                [0.9, 2.1, 2.9, 4.1],
+                [0.825, 2.175, 2.825, 4.175],
+                [0.75, 2.25, 2.75, 4.25],
+                [0.675, 2.325, 2.675, 4.325],
+                [0.6, 2.4, 2.6, 4.4],
+            ],
+        ),
+    )
+    def test_correctness_with_golden(self, beta_1, golden):
+        optimizer = ScheduleFreeAdamW(learning_rate=0.1, beta_1=beta_1)
+
+        x = backend.Variable([1.0, 2.0, 3.0, 4.0])
+        grads = ops.array([1.0, -1.0, 1.0, -1.0])
+
+        for i in range(5):
+            optimizer.apply_gradients(zip([grads], [x]))
+            self.assertAllClose(x, golden[i], rtol=5e-4, atol=5e-4)
 
     def test_weight_decay(self):
         grads, var1, var2 = (

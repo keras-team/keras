@@ -461,7 +461,7 @@ def normalize_shift_and_axis(shift, axis):
     return shifts, axes
 
 
-### Code for ops.vectorize() used for TF and torch backends.
+### Code for ops.vectorize().
 
 # See http://docs.scipy.org/doc/numpy/reference/c-api.generalized-ufuncs.html
 _DIMENSION_NAME = r"\w+"
@@ -605,7 +605,8 @@ def vectorize_impl(pyfunc, vmap_fn, *, excluded=None, signature=None):
 
     from keras.src import ops
 
-    excluded = None or set()
+    if excluded is None:
+        excluded = set()
 
     @functools.wraps(pyfunc)
     def wrapped(*args, **kwargs):
