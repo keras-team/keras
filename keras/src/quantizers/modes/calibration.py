@@ -64,20 +64,12 @@ class CalibrationStrategy(QuantizationStrategy):
         missing += [
             name
             for name in ("policy_cls", "calibrator_cls")
-            if getattr(self, name) is None
+            if not isinstance(getattr(self, name, None), type)
         ]
         return missing
 
     def check_quantizable(self, layer):
         super().check_quantizable(layer)
-        # The calibrators read the float weight from `_kernel`, so a layer
-        # without one is refused before calibration runs.
-        if not hasattr(layer, "_kernel"):
-            raise NotImplementedError(
-                f"{self.name.upper()} reads the float weight of layer "
-                f"'{layer.name}' from `_kernel`, which "
-                f"`{layer.__class__.__name__}` does not define."
-            )
         # A layer whose contraction has no view is refused before it
         # changes, as a layer without support is.
         self.require_geometry(layer).contraction_view()

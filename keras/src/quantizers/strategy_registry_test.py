@@ -145,21 +145,61 @@ class StrategyRegistryTest(testing.TestCase):
 
     @parameterized.named_parameters(
         ("config_cls", {"config_cls": None}, "`config_cls`"),
+        ("config_cls_non_class", {"config_cls": 123}, "`config_cls`"),
         ("geometry_families", {"geometry_families": ()}, "`geometry_families`"),
+        (
+            "geometry_families_none",
+            {"geometry_families": None},
+            "`geometry_families`",
+        ),
+        (
+            "geometry_families_string",
+            {"geometry_families": "projection"},
+            "`geometry_families`",
+        ),
+        (
+            "geometry_families_non_string",
+            {"geometry_families": (123,)},
+            "`geometry_families`",
+        ),
+        (
+            "geometry_families_empty_string",
+            {"geometry_families": ("",)},
+            "`geometry_families`",
+        ),
         (
             "build",
             {"build": strategy_registry.QuantizationStrategy.build},
             "`build`",
         ),
+        ("build_none", {"build": None}, "`build`"),
+        ("build_non_callable", {"build": 123}, "`build`"),
         (
             "call",
             {"call": strategy_registry.QuantizationStrategy.call},
             "`call`",
         ),
+        ("call_none", {"call": None}, "`call`"),
         (
             "quantize",
             {"quantize": strategy_registry.QuantizationStrategy.quantize},
             "`quantize`",
+        ),
+        ("quantize_none", {"quantize": None}, "`quantize`"),
+        (
+            "quantized_weight_none",
+            {"quantized_weight": None},
+            "`quantized_weight`",
+        ),
+        (
+            "quantized_weights_none",
+            {"quantized_weights": None},
+            "`quantized_weights`",
+        ),
+        (
+            "merge_lora_delta_none",
+            {"merge_lora_delta": None},
+            "`merge_lora_delta`",
         ),
     )
     def test_register_refuses_an_incomplete_strategy(self, attributes, missing):
@@ -176,13 +216,18 @@ class StrategyRegistryTest(testing.TestCase):
         self.assertFalse(strategy_registry.is_registered("incomplete"))
 
     @parameterized.named_parameters(
-        ("policy_cls", "policy_cls"), ("calibrator_cls", "calibrator_cls")
+        ("policy_cls", "policy_cls", None),
+        ("policy_cls_non_class", "policy_cls", 123),
+        ("calibrator_cls", "calibrator_cls", None),
+        ("calibrator_cls_non_class", "calibrator_cls", 123),
     )
-    def test_register_refuses_a_calibration_mode_without(self, attribute):
+    def test_register_refuses_a_calibration_mode_without(
+        self, attribute, value
+    ):
         incomplete = type(
             "Incomplete",
             (GPTQStrategy,),
-            {"name": "incomplete", attribute: None},
+            {"name": "incomplete", attribute: value},
         )
         self.addCleanup(
             strategy_registry.unregister_quantization_strategy, "incomplete"
@@ -193,23 +238,30 @@ class StrategyRegistryTest(testing.TestCase):
             strategy_registry.register_quantization_strategy(incomplete)
         self.assertFalse(strategy_registry.is_registered("incomplete"))
 
-    def test_register_refuses_a_lora_mode_with_a_view_and_no_encode(self):
+    @parameterized.named_parameters(
+        ("inherited_encode", {}),
+        ("encode_none", {"encode": None}),
+    )
+    def test_register_refuses_a_lora_mode_with_a_view_and_no_encode(
+        self, extra
+    ):
         class ViewNoEncode(ToyHalfStrategy):
             name = "view_no_encode"
 
             def quantized_weight(self, layer):
                 return None
 
+        candidate = type("ViewNoEncodeCase", (ViewNoEncode,), extra)
         self.addCleanup(
             strategy_registry.unregister_quantization_strategy,
             "view_no_encode",
         )
         with self.assertRaisesRegex(ValueError, "does not define `encode`"):
-            strategy_registry.register_quantization_strategy(ViewNoEncode)
+            strategy_registry.register_quantization_strategy(candidate)
         self.assertFalse(strategy_registry.is_registered("view_no_encode"))
 
         # Without LoRA, the save never merges, so `encode` is not needed.
-        class ViewNoLoRA(ViewNoEncode):
+        class ViewNoLoRA(candidate):
             supports_lora = False
 
         strategy_registry.register_quantization_strategy(ViewNoLoRA)
@@ -627,125 +679,23 @@ class ProjectionOnlyModeTest(testing.TestCase):
         self.assertEqual(model.get_layer("proj").quantization_mode, "float8")
         model(np.array([[1, 2, 3]]))
 
-
-RECIPE_PROJECTION_SPEC = {
-    None: ["kernel"],
-    "int8": ["kernel", "kernel_scale"],
-    "int4": ["kernel", "kernel_scale", "kernel_zero", "g_idx"],
-    "float8": [
-        "kernel",
-        "inputs_scale",
-        "inputs_amax_history",
-        "kernel_scale",
-        "kernel_amax_history",
-        "outputs_grad_scale",
-        "outputs_grad_amax_history",
-    ],
-    "ternary": ["kernel", "kernel_scale"],
-}
-
-
-class RecipeProjection(layers.Layer):
-    """A third-party 2-D projection written per the `geometry.py` recipe.
-
-    It has no `units` attribute, and its `bias` and `activation` are `None`.
-    """
-
-    def __init__(self, features, **kwargs):
-        super().__init__(**kwargs)
-        self.features = features
-        self.activation = None
-
-    def build(self, input_shape):
-        self.kernel_shape = (input_shape[-1], self.features)
-        if self.quantization_mode:
-            self.quantized_build(
-                self.kernel_shape,
-                mode=self.quantization_mode,
-                config=self.quantization_config,
-            )
-        if not self._strategy_owns_weight_storage():
-            self._kernel = self.add_weight(
-                name="kernel", shape=self.kernel_shape
-            )
-        self.bias = None
-
-    @property
-    def kernel(self):
-        quantized_weight = self._quantized_weight()
-        if quantized_weight is None:
-            return self._kernel
-        return quantized_weight.unpack()
-
-    def call(self, inputs):
-        return ops.matmul(inputs, self._kernel)
-
-    def _quantization_geometry(self):
-        return ProjectionGeometry(self)
-
-    @property
-    def variable_serialization_spec(self):
-        return RECIPE_PROJECTION_SPEC
-
-    def save_own_variables(self, store):
-        self._save_serialized_variables(store, "kernel")
-
-    def load_own_variables(self, store):
-        self._load_serialized_variables(store, "kernel")
-
-
-class WithoutActivation(RecipeProjection):
-    """A `RecipeProjection` that does not set `activation`.
-
-    It defines `_quantization_geometry()`, so the type check of `quantize()`
-    accepts it.
-    """
-
-    def __init__(self, **kwargs):
-        super().__init__(4, **kwargs)
-        del self.activation
-
-    def _quantization_geometry(self):
-        return ProjectionGeometry(self)
-
-
-class CustomProjectionTest(testing.TestCase):
-    """Third-party projections stay quantizable with the built-in modes."""
-
-    @parameterized.named_parameters(
-        ("int8", "int8"),
-        ("int4", "int4"),
-        ("float8", "float8"),
-        ("ternary", "ternary"),
-    )
-    def test_quantizes_saves_and_loads(self, mode):
-        layer = RecipeProjection(4)
-        layer.build((None, 6))
-        x = np.random.uniform(-1, 1, size=(3, 6)).astype("float32")
-        layer.quantize(mode)
-        self.assertEqual(layer.quantization_mode, mode)
-        y = layer(x)
-        store = {}
-        layer.save_own_variables(store)
-        restored = RecipeProjection(4, dtype=layer.dtype_policy.name)
-        restored.build((None, 6))
-        restored.load_own_variables(store)
-        self.assertAllClose(restored(x), y)
-
     def test_ternary_refuses_a_kernel_that_is_not_2d(self):
         layer = Pointwise1D(4)
         layer.build((None, 5, 6))
-        kernel = ops.convert_to_numpy(layer._kernel)
+        original_kernel = layer._kernel
+        kernel_values = ops.convert_to_numpy(original_kernel)
+        x = np.ones((2, 5, 6), "float32")
+        expected = layer(x)
         with self.assertRaisesRegex(NotImplementedError, "only a 2-D kernel"):
             layer.quantize("ternary")
-        # Refused before the layer changes.
         self.assertIsNone(layer.quantization_mode)
         self.assertIsNone(layer.quantization_config)
         self.assertFalse(layer._is_quantized)
-        self.assertAllEqual(layer._kernel, kernel)
+        self.assertIs(layer._kernel, original_kernel)
+        self.assertAllEqual(layer._kernel, kernel_values)
+        self.assertAllClose(layer(x), expected)
 
     def test_ternary_build_refuses_a_kernel_that_is_not_2d(self):
-        # A layer built from a ternary policy, as on load.
         layer = Pointwise1D(4, dtype="ternary_from_float32")
         with self.assertRaisesRegex(NotImplementedError, "only a 2-D kernel"):
             layer.build((None, 5, 6))
@@ -766,18 +716,3 @@ class CustomProjectionTest(testing.TestCase):
         self.assertIsNone(pointwise.quantization_mode)
         self.assertEqual(dense.quantization_mode, "ternary")
         model(np.ones((2, 5, 6), "float32"))
-
-    def test_missing_build_attributes_are_refused_before_the_change(self):
-        layer = WithoutActivation()
-        layer.build((None, 6))
-        with self.assertRaisesRegex(ValueError, "did not set activation"):
-            layer.quantize("int8")
-        self.assertIsNone(layer.quantization_mode)
-        self.assertIsNone(layer.quantization_config)
-        self.assertFalse(layer._is_quantized)
-        self.assertEqual(tuple(layer._kernel.shape), (6, 4))
-
-    def test_model_quantize_raises_on_missing_build_attributes(self):
-        model = models.Sequential([layers.Input((6,)), WithoutActivation()])
-        with self.assertRaisesRegex(ValueError, "did not set activation"):
-            model.quantize("int8", verbose=False)

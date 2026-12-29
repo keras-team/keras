@@ -8,6 +8,8 @@ from keras.src.quantizers.quantized_weight import TernaryTrits
 from keras.src.quantizers.quantized_weight import WeightScheme
 from keras.src.quantizers.strategy_registry import QuantizationStrategy
 
+_TERNARY_SCHEME = WeightScheme(code_range=(-1, 1), scale_form="multiplier")
+
 
 class TernaryStrategy(QuantizationStrategy):
     """Ternary (BitNet b1.58) quantization: weights in `{-1, 0, +1}`.
@@ -35,20 +37,30 @@ class TernaryStrategy(QuantizationStrategy):
         # it packs the last axis and contracts through the geometry.
         if isinstance(geometry, EinsumProjectionGeometry):
             raise NotImplementedError(
-                "Quantization mode 'ternary' supports only a `Dense` kernel, "
-                "not the einsum kernel of layer "
+                f"Quantization mode '{self.name}' supports only a `Dense` "
+                "kernel, not the einsum kernel of layer "
                 f"{layer.__class__.__name__}."
             )
         if len(kernel_shape) != 2:
             raise NotImplementedError(
-                "Quantization mode 'ternary' supports only a 2-D kernel. "
+                f"Quantization mode '{self.name}' supports only a 2-D kernel. "
                 f"Layer {layer.__class__.__name__} has a kernel of shape "
                 f"{tuple(kernel_shape)}."
             )
 
     def build(self, layer, input_shape, config):
         del config
-        self._check_kernel(layer, self.require_geometry(layer), input_shape)
+        geometry = self.require_geometry(layer)
+        self._check_kernel(layer, geometry, input_shape)
+        if hasattr(layer, "kernel_shape"):
+            recorded = geometry._validated_kernel_shape()
+            if tuple(input_shape) != recorded:
+                raise ValueError(
+                    f"Layer '{layer.name}' (of type "
+                    f"'{type(layer).__name__}') recorded "
+                    f"`kernel_shape={recorded}`, but `quantized_build` "
+                    f"received shape {tuple(input_shape)}."
+                )
         input_dim, units = input_shape
         # Stored as `[in, packed(out)]` like every other packed projection:
         # five trits per byte (3^5 == 243 <= 256) along the output axis.
@@ -70,17 +82,20 @@ class TernaryStrategy(QuantizationStrategy):
             trainable=False,
         )
 
-    def quantized_weight(self, layer):
+    def _get_quantized_weight(self, layer, geometry):
         # The scale is the scalar multiplier `beta`. The forward pass
         # applies it to the contraction output rather than to the codes.
-        shape = self.require_geometry(layer).weight_shape
+        shape = geometry.weight_shape
         return QuantizedWeight(
             codes=layer._kernel,
             scale=layer.kernel_scale,
             layout=TernaryTrits(axis=-1, orig_len=shape[-1]),
-            scheme=WeightScheme(code_range=(-1, 1), scale_form="multiplier"),
+            scheme=_TERNARY_SCHEME,
             shape=shape,
         )
+
+    def quantized_weight(self, layer):
+        return self._get_quantized_weight(layer, self.require_geometry(layer))
 
     def call(self, layer, inputs, **kwargs):
         # A storage format, not a compute win: the packed kernel is unpacked
@@ -90,7 +105,8 @@ class TernaryStrategy(QuantizationStrategy):
         # for a speedup.
         geometry = self.require_geometry(layer)
         kernel = ops.cast(
-            self.quantized_weight(layer).unpack(), layer.compute_dtype
+            self._get_quantized_weight(layer, geometry).unpack(),
+            layer.compute_dtype,
         )
         x = geometry.contract(inputs, kernel)
         x = ops.multiply(x, ops.cast(layer.kernel_scale, layer.compute_dtype))

@@ -254,6 +254,10 @@ class Layer(BackendLayer, Operation):
                 # policy name and the config it holds, which must agree.
                 obj._check_config_matches_policy(obj.quantization_config)
                 original_build_method(*args, **kwargs)
+                if obj._is_quantized:
+                    geometry = obj._quantization_geometry()
+                    if geometry is not None:
+                        obj._check_quantized_build_attributes(geometry)
             # Record build config.
             signature = inspect.signature(original_build_method)
             obj._build_shapes_dict = signature.bind(*args, **kwargs).arguments
@@ -1466,8 +1470,8 @@ class Layer(BackendLayer, Operation):
                 f"{', '.join(geometry.build_attributes)} from the layer. "
                 "A projection records `kernel_shape` in `build()` and sets "
                 "`bias` and `activation`, each of which may be `None`; a "
-                "subclass that overrides `build()` must also call "
-                "`super().build()`."
+                "subclass of a built-in projection that overrides `build()` "
+                "must also call `super().build()`."
             )
 
     def quantized_build(self, input_shape, mode, config=None):
@@ -1563,6 +1567,7 @@ class Layer(BackendLayer, Operation):
         if strategy is None or not self._supports_quantization_mode(strategy):
             raise self._quantization_mode_error(mode)
         self._check_quantized_build_attributes(geometry)
+        geometry._check_float_weight()
         strategy.check_quantizable(self)
         if self.lora_enabled:
             self._check_lora_supported(mode)

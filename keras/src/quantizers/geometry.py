@@ -46,18 +46,22 @@ class MyProjection(Layer):
 A mode refuses a layer whose geometry family it does not handle
 (`QuantizationStrategy.geometry_families`): int8 and int4 handle
 projections and lookups; float8, ternary, GPTQ and AWQ handle projections
-only, and ternary only a 2-D kernel.
+only, and ternary only a 2-D non-einsum kernel (it refuses
+`EinsumProjectionGeometry` even for 2-D kernels).
 
 The geometry is a thin adapter, so the strategies still read
 state directly off the layer. Beyond what `Layer` already provides, a
 quantizable layer must define:
 
 - Projections: `_kernel` (the float kernel variable), `kernel_shape` (its
-  shape, recorded in `build()`), `bias` and `activation` (either may be
-  `None`). `EinsumProjectionGeometry` additionally relies on the
-  `einsum_axes` record `EinsumDense` derives from its equation in
-  `build()`, and on the equation analysis `EinsumDense` prepares in
-  `_set_quantization_info()` (called through the geometry's `prepare()`).
+  shape, recorded in `build()`, without needing `units`), `bias` and
+  `activation` (either may be `None`). `build()` may set `bias` after
+  calling `quantized_build()`, and a layer using a mode that keeps the float
+  kernel (float8) exposes a `kernel` property for checkpoint saves.
+  `EinsumProjectionGeometry` additionally relies on the `einsum_axes` record
+  `EinsumDense` derives from its equation in `build()`, and on the equation
+  analysis `EinsumDense` prepares in `_set_quantization_info()` (called
+  through the geometry's `prepare()`).
 - Lookups: `_embeddings`, `input_dim` and `output_dim`. A reversible
   lookup adds `tie_weights`, `logit_soft_cap`, and, when untied, the
   `reverse_embeddings` variables.
@@ -104,6 +108,8 @@ built-in modes.
 import dataclasses
 import math
 import string
+from collections.abc import Iterable
+from collections.abc import Iterator
 
 from keras.src import ops
 from keras.src.quantizers.quantizers import ternarize
@@ -274,12 +280,45 @@ class QuantizationGeometry:
             f"{type(self).__name__} must define `weight_shape`."
         )
 
+    def _check_float_weight(self):
+        """Validates the layer's float weight before conversion."""
+
 
 class ProjectionGeometry(QuantizationGeometry):
     """Geometry of a 2D kernel `(input_dim, units)` contracted by matmul."""
 
     family = "projection"
     build_attributes = ("kernel_shape", "bias", "activation")
+
+    def _validated_kernel_shape(self):
+        kernel_shape = self.layer.kernel_shape
+        if isinstance(kernel_shape, (str, bytes, Iterator)) or not isinstance(
+            kernel_shape, Iterable
+        ):
+            raise ValueError(
+                f"Layer '{self.layer.name}' (of type "
+                f"'{type(self.layer).__name__}') must record `kernel_shape` "
+                "as a tuple of dimensions. "
+                f"Received: kernel_shape={kernel_shape!r}"
+            )
+        return tuple(kernel_shape)
+
+    def _check_float_weight(self):
+        layer = self.layer
+        kernel = getattr(layer, "_kernel", None)
+        if kernel is None:
+            raise NotImplementedError(
+                f"Layer '{layer.name}' (of type '{type(layer).__name__}') "
+                "does not define `_kernel`, so it cannot be quantized."
+            )
+        declared_shape = self._validated_kernel_shape()
+        actual_shape = tuple(kernel.shape)
+        if actual_shape != declared_shape:
+            raise ValueError(
+                f"Layer '{layer.name}' (of type '{type(layer).__name__}') "
+                f"recorded `kernel_shape={declared_shape}`, but its float "
+                f"`_kernel` has shape {actual_shape}."
+            )
 
     @property
     def weight_shape(self):
@@ -435,7 +474,7 @@ class EinsumProjectionGeometry(ProjectionGeometry):
     implementation; this class routes the strategies to it.
     """
 
-    build_attributes = ("kernel_shape", "einsum_axes", "bias", "activation")
+    build_attributes = ProjectionGeometry.build_attributes + ("einsum_axes",)
 
     def prepare(self):
         self.layer._set_quantization_info()

@@ -12,8 +12,10 @@ from keras.src.backend import config
 from keras.src.backend.common import AutocastScope
 from keras.src.quantizers import packing
 from keras.src.quantizers import strategy_registry
+from keras.src.quantizers.modes.int4 import Int4Strategy
 from keras.src.quantizers.modes.int8 import Int8Strategy
 from keras.src.quantizers.quantization_config import Int4QuantizationConfig
+from keras.src.quantizers.quantization_config import Int8QuantizationConfig
 from keras.src.quantizers.quantized_weight import Int2Quads
 from keras.src.quantizers.quantized_weight import Int4Pairs
 from keras.src.quantizers.quantized_weight import NoPack
@@ -770,15 +772,54 @@ class GeometryDispatchTest(testing.TestCase):
 
     @parameterized.named_parameters(
         ("build", "_build_projection"),
+        ("build_false", "_build_projection", False),
         ("call", "_call_projection"),
+        ("call_non_callable", "_call_projection", 123),
         ("quantize", "_quantize_projection"),
         ("quantized_weight", "_get_projection_quantized_weight"),
         ("encode", "_encode_lookup"),
         ("reverse_view", "_get_reverse_lookup_quantized_weight"),
+        ("geometry_families_none", "geometry_families", None),
+        (
+            "encode_no_lora",
+            "_encode_projection",
+            None,
+            {"supports_lora": False},
+        ),
+        (
+            "encode_own_merge",
+            "_encode_projection",
+            None,
+            {"merge_lora_delta": lambda self, layer, delta: None},
+        ),
+        (
+            "projection_view_own_view",
+            "_get_projection_quantized_weight",
+            None,
+            {"quantized_weight": lambda self, layer: None},
+        ),
+        (
+            "int4_reverse_lookup",
+            "_reverse_lookup",
+            None,
+            None,
+            Int4Strategy,
+        ),
+        (
+            "int4_reverse_view_own_views",
+            "_get_reverse_lookup_quantized_weight",
+            None,
+            {"quantized_weights": lambda self, layer: ()},
+            Int4Strategy,
+        ),
     )
-    def test_register_refuses_a_mode_that_lacks_a_handler(self, handler):
+    def test_register_refuses_a_mode_that_lacks_a_handler(
+        self, handler, value=None, overrides=None, base=Int8Strategy
+    ):
         incomplete = type(
-            "Incomplete", (Int8Strategy,), {"name": "incomplete", handler: None}
+            "Incomplete",
+            (base,),
+            {"name": "incomplete", handler: value, **(overrides or {})},
         )
         self.addCleanup(
             strategy_registry.unregister_quantization_strategy, "incomplete"
@@ -790,56 +831,107 @@ class GeometryDispatchTest(testing.TestCase):
     def test_overridden_verb_needs_no_handler(self):
         class OwnCall(Int8Strategy):
             name = "own_call"
+            geometry_families = ("projection",)
             _call_projection = None
 
             def call(self, layer, *args, **kwargs):
-                return Int8Strategy._call_projection(
-                    self, layer, *args, **kwargs
-                )
+                return Int8Strategy()._call_projection(layer, *args, **kwargs)
 
         strategy_registry.register_quantization_strategy(OwnCall)
         self.addCleanup(
             strategy_registry.unregister_quantization_strategy, "own_call"
         )
-        self.assertIs(type(strategy_registry.get_strategy("own_call")), OwnCall)
+        strategy = strategy_registry.get_strategy("own_call")
+        self.assertIs(type(strategy), OwnCall)
+        layer = layers.Dense(4)
+        layer.build((None, 3))
+        x = np.ones((2, 3), dtype="float32")
+        layer.quantize("int8")
+        self.assertAllClose(
+            strategy.call(layer, x),
+            Int8Strategy().call(layer, x),
+        )
 
-    def test_overridden_view_or_merge_needs_no_handler(self):
-        # A mode that lists the views itself needs no reverse view handler,
-        # and one that merges LoRA itself needs no encode handler.
+    def test_overridden_views_needs_no_reverse_view_handler(self):
         class OwnViews(Int8Strategy):
             name = "own_views"
             _get_reverse_lookup_quantized_weight = None
 
             def quantized_weights(self, layer):
-                return Int8Strategy.quantized_weights(self, layer)
+                return (self.quantized_weight(layer),)
 
-        class OwnMerge(Int8Strategy):
-            name = "own_merge"
+        strategy_registry.register_quantization_strategy(OwnViews)
+        self.addCleanup(
+            strategy_registry.unregister_quantization_strategy, "own_views"
+        )
+        emb = layers.ReversibleEmbedding(8, 4, tie_weights=False)
+        emb.build((None, 3))
+        emb.quantize("int8")
+        self.assertLen(
+            strategy_registry.get_strategy("own_views").quantized_weights(emb),
+            1,
+        )
+
+    @parameterized.named_parameters(
+        ("no_lora", False),
+        ("own_merge", True),
+    )
+    def test_own_conversion_needs_no_encode_handler(self, with_lora):
+        class ModeDense(layers.Dense):
+            @property
+            def variable_serialization_spec(self):
+                spec = super().variable_serialization_spec
+                return {**spec, "own_conversion": spec["int8"]}
+
+            def _quantization_geometry(self):
+                return super()._quantization_geometry()
+
+        class OwnConversionConfig(Int8QuantizationConfig):
+            @property
+            def mode(self):
+                return "own_conversion"
+
+        class NoLoRA(Int8Strategy):
+            name = "own_conversion"
+            config_cls = OwnConversionConfig
+            geometry_families = ("projection",)
+            supports_lora = False
             _encode_projection = None
 
+            def _quantize_projection(self, layer, geometry, config):
+                kernel_shape = layer._kernel.shape
+                codes, scale, _ = Int8Strategy()._encode_projection(
+                    layer, geometry, layer._kernel, config
+                )
+                del layer._kernel
+                layer.quantized_build(kernel_shape, self.name, config)
+                layer._kernel.assign(codes)
+                layer.kernel_scale.assign(scale)
+
+        class OwnMerge(NoLoRA):
+            supports_lora = True
+
             def merge_lora_delta(self, layer, delta):
-                return Int8Strategy.merge_lora_delta(self, layer, delta)
+                return Int8Strategy().merge_lora_delta(layer, delta)
 
-        for strategy in (OwnViews, OwnMerge):
-            strategy_registry.register_quantization_strategy(strategy)
-            self.addCleanup(
-                strategy_registry.unregister_quantization_strategy,
-                strategy.name,
-            )
-            self.assertTrue(strategy_registry.is_registered(strategy.name))
-
-    def test_a_mode_without_lora_needs_no_encode_handler(self):
-        no_lora = type(
-            "NoLoRA",
-            (Int8Strategy,),
-            {
-                "name": "no_lora",
-                "supports_lora": False,
-                "_encode_projection": None,
-            },
-        )
-        strategy_registry.register_quantization_strategy(no_lora)
+        strategy_cls = OwnMerge if with_lora else NoLoRA
+        strategy_registry.register_quantization_strategy(strategy_cls)
         self.addCleanup(
-            strategy_registry.unregister_quantization_strategy, "no_lora"
+            strategy_registry.unregister_quantization_strategy,
+            "own_conversion",
         )
-        self.assertTrue(strategy_registry.is_registered("no_lora"))
+        self.assertTrue(strategy_registry.is_registered("own_conversion"))
+        dense = ModeDense(4)
+        dense.build((None, 3))
+        dense.quantize("own_conversion")
+        self.assertTrue(dense._is_quantized)
+        self.assertEqual(dense.quantization_mode, "own_conversion")
+        self.assertEqual(
+            tuple(dense(np.ones((2, 3), dtype="float32")).shape), (2, 4)
+        )
+        if with_lora:
+            codes, scale, _ = strategy_registry.get_strategy(
+                "own_conversion"
+            ).merge_lora_delta(dense, np.zeros((3, 4), dtype="float32"))
+            self.assertEqual(tuple(codes.shape), (3, 4))
+            self.assertEqual(tuple(scale.shape), (4,))

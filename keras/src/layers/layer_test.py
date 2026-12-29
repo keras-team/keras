@@ -23,6 +23,7 @@ from keras.src.backend.common.remat import RematScope
 from keras.src.models import Model
 from keras.src.quantizers.geometry import ProjectionGeometry
 from keras.src.quantizers.quantization_config import Int4QuantizationConfig
+from keras.src.quantizers.quantization_test_utils import Pointwise1D
 
 
 class MockRemat:
@@ -2210,13 +2211,13 @@ class LayerTest(testing.TestCase):
 class _LoraLessProjection(layers.Layer):
     """A third-party projection that opts into quantization without LoRA."""
 
-    def __init__(self, units, **kwargs):
+    def __init__(self, features, **kwargs):
         super().__init__(**kwargs)
-        self.units = units
+        self.features = features
         self.activation = None
 
     def build(self, input_shape):
-        self.kernel_shape = (input_shape[-1], self.units)
+        self.kernel_shape = (input_shape[-1], self.features)
         if self.quantization_mode:
             self.quantized_build(
                 self.kernel_shape,
@@ -2228,6 +2229,13 @@ class _LoraLessProjection(layers.Layer):
                 name="kernel", shape=self.kernel_shape
             )
         self.bias = None
+
+    @property
+    def kernel(self):
+        quantized_weight = self._quantized_weight()
+        if quantized_weight is None:
+            return self._kernel
+        return quantized_weight.unpack()
 
     def call(self, inputs):
         return ops.matmul(inputs, self._kernel)
@@ -2250,6 +2258,7 @@ class _LoraLessProjection(layers.Layer):
                 "outputs_grad_scale",
                 "outputs_grad_amax_history",
             ],
+            "ternary": ["kernel", "kernel_scale"],
         }
 
     def save_own_variables(self, store):
@@ -2267,6 +2276,8 @@ class LoraLessQuantizationTest(testing.TestCase):
         ("int8", "int8", None),
         ("int4_per_channel", "int4", -1),
         ("int4_grouped", "int4", 4),
+        ("float8", "float8", None),
+        ("ternary", "ternary", None),
     )
     def test_quantize_call_and_round_trip(self, mode, block_size):
         config = None
@@ -2287,11 +2298,143 @@ class LoraLessQuantizationTest(testing.TestCase):
         restored.load_own_variables(store)
         self.assertAllClose(restored(x), y)
 
+    def test_ternary_unaligned_width_matches_reference(self):
+        layer = _LoraLessProjection(6)
+        layer.build((None, 2))
+        # mean(|W|) == 1.0, so threshold == 0.5: ±0.5 become 0, ±1.5 become ±1.
+        kernel = np.array(
+            [
+                [0.5, -0.5, 1.0, -1.0, 1.5, -1.5],
+                [1.0, -1.0, 1.5, -1.5, 0.5, -0.5],
+            ],
+            dtype="float32",
+        )
+        layer._kernel.assign(kernel)
+        layer.quantize("ternary")
+        expected_codes = np.array(
+            [[0, 0, 1, -1, 1, -1], [1, -1, 1, -1, 0, 0]], dtype="int8"
+        )
+        self.assertAllEqual(layer.kernel, expected_codes)
+        x = np.array([[2.0, -1.0]], dtype="float32")
+        self.assertAllClose(
+            layer(x), np.array([[-1.0, 1.0, 1.0, -1.0, 2.0, -2.0]])
+        )
+
     def test_float8_quantize_and_call(self):
         layer = _LoraLessProjection(6)
         layer.build((None, 8))
         layer.quantize("float8")
         layer(np.ones((3, 8), dtype="float32"))
+
+    @parameterized.named_parameters(
+        ("missing_activation", "activation"),
+        ("missing_bias", "bias"),
+    )
+    def test_missing_build_attributes_are_refused_before_the_change(
+        self, attribute
+    ):
+        layer = _LoraLessProjection(6)
+        layer.build((None, 8))
+        original_kernel = layer._kernel
+        kernel_values = ops.convert_to_numpy(original_kernel)
+        delattr(layer, attribute)
+        with self.assertRaisesRegex(ValueError, f"did not set {attribute}"):
+            layer.quantize("int8")
+        self.assertIsNone(layer.quantization_mode)
+        self.assertIsNone(layer.quantization_config)
+        self.assertFalse(layer._is_quantized)
+        self.assertIs(layer._kernel, original_kernel)
+        self.assertAllEqual(layer._kernel, kernel_values)
+
+    def test_model_quantize_raises_on_missing_build_attributes(self):
+        layer = _LoraLessProjection(6)
+        model = models.Sequential([Input((8,)), layer])
+        del layer.activation
+        with self.assertRaisesRegex(ValueError, "did not set activation"):
+            model.quantize("int8", verbose=False)
+
+    def test_policy_build_raises_on_missing_build_attributes(self):
+        layer = _LoraLessProjection(6, dtype="int8_from_float32")
+        del layer.activation
+        with self.assertRaisesRegex(ValueError, "did not set activation"):
+            layer.build((None, 8))
+        self.assertFalse(layer.built)
+
+    @parameterized.named_parameters(
+        ("ternary_same_packed_width", "ternary", (8, 7)),
+        ("ternary_wider_packed_width", "ternary", (8, 11)),
+        ("int8_mismatch", "int8", (8, 7)),
+        ("malformed_none", "ternary", None),
+        ("malformed_iterator", "ternary", "iter"),
+    )
+    def test_mismatched_kernel_shape_is_refused_before_the_change(
+        self, mode, bad_shape
+    ):
+        layer = _LoraLessProjection(6)
+        layer.build((None, 8))
+        original_kernel = layer._kernel
+        kernel_values = ops.convert_to_numpy(original_kernel)
+        layer.kernel_shape = iter((8, 6)) if bad_shape == "iter" else bad_shape
+        with self.assertRaisesRegex(ValueError, "kernel_shape"):
+            layer.quantize(mode)
+        self.assertIsNone(layer.quantization_mode)
+        self.assertIsNone(layer.quantization_config)
+        self.assertFalse(layer._is_quantized)
+        self.assertIs(layer._kernel, original_kernel)
+        self.assertEqual(tuple(layer._kernel.shape), (8, 6))
+        self.assertAllEqual(layer._kernel, kernel_values)
+
+    def test_pointwise_with_fake_2d_kernel_shape_is_refused_before_the_change(
+        self,
+    ):
+        layer = Pointwise1D(4)
+        layer.build((None, 5, 6))
+        original_kernel = layer._kernel
+        kernel_values = ops.convert_to_numpy(original_kernel)
+        layer.kernel_shape = (6, 4)
+        with self.assertRaisesRegex(ValueError, "kernel_shape"):
+            layer.quantize("ternary")
+        self.assertIsNone(layer.quantization_mode)
+        self.assertFalse(layer._is_quantized)
+        self.assertIs(layer._kernel, original_kernel)
+        self.assertAllEqual(layer._kernel, kernel_values)
+
+    def test_ternary_policy_build_refuses_inconsistent_kernel_shape(self):
+        class InconsistentTernary(_LoraLessProjection):
+            def build(self, input_shape):
+                self.kernel_shape = (input_shape[-1], self.features + 1)
+                self.quantized_build(
+                    (input_shape[-1], self.features),
+                    mode=self.quantization_mode,
+                    config=self.quantization_config,
+                )
+                self.bias = None
+
+        layer = InconsistentTernary(6, dtype="ternary_from_float32")
+        with self.assertRaisesRegex(ValueError, "kernel_shape"):
+            layer.build((None, 8))
+        self.assertFalse(layer.built)
+
+    @parameterized.named_parameters(
+        ("int8_deleted", "int8", False),
+        ("float8_deleted", "float8", False),
+        ("float8_none", "float8", True),
+    )
+    def test_projection_without_private_kernel_is_refused_before_the_change(
+        self, mode, set_none
+    ):
+        layer = _LoraLessProjection(6)
+        layer.build((None, 8))
+        if set_none:
+            layer._kernel = None
+        else:
+            del layer._kernel
+        with self.assertRaisesRegex(NotImplementedError, "_kernel"):
+            layer.quantize(mode)
+        self.assertIsNone(layer.quantization_mode)
+        self.assertIsNone(layer.quantization_config)
+        self.assertFalse(layer._is_quantized)
+        self.assertFalse(hasattr(layer, "inputs_scale"))
 
 
 class _DenseListingExtra(layers.Dense):

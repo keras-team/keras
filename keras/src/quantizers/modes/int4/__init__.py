@@ -73,3 +73,15 @@ class Int4Strategy(
         # Use -1 for per-channel, otherwise use block_size
         block_size_value = -1 if block_size is None else block_size
         return f"int4/{block_size_value}"
+
+    _handler_dependencies = {
+        Int4ProjectionHandlers._quantize_projection: "_encode_projection",
+        Int4LookupHandlers._quantize_lookup: "_encode_lookup",
+        Int4ProjectionHandlers._call_projection: (
+            "_get_projection_quantized_weight"
+        ),
+        Int4LookupHandlers._call_lookup: "_reverse_lookup",
+        Int4LookupHandlers._reverse_lookup: (
+            "_get_reverse_lookup_quantized_weight"
+        ),
+    }

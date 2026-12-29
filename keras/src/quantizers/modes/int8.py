@@ -263,3 +263,9 @@ class Int8Strategy(GeometryDispatchStrategy):
         if untied:
             layer.reverse_embeddings.assign(reverse_value)
             layer.reverse_embeddings_scale.assign(reverse_scale)
+
+    _handler_dependencies = {
+        _quantize_projection: "_encode_projection",
+        _quantize_lookup: "_encode_lookup",
+        _call_projection: "_get_projection_quantized_weight",
+    }
