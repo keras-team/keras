@@ -1,6 +1,7 @@
 # Tensorflow cpu-only version (needed for testing).
 tensorflow-cpu
-# TensorFlow 2.22.1 sets attributes on np.issubdtype, a builtin in NumPy 2.6.
+# TODO: Remove once a TensorFlow release includes
+# https://github.com/tensorflow/tensorflow/pull/131183 (NumPy 2.6 support).
 numpy<2.6
 
 # Torch cpu-only version (needed for testing).
@@ -9,8 +10,10 @@ torch
 
 # JAX with TPU support.
 --find-links https://storage.googleapis.com/jax-releases/libtpu_releases.html
-# Flax 0.12.12 NNX imports the private pytree registry removed in JAX 0.12.2.
-jax[tpu]<0.12.2
+jax[tpu]
 flax
+# Require jax2onnx>=0.22.0 so pip does not backtrack to older releases without
+# the jax<0.12.2 cap for Flax NNX compatibility (enpasos/jax2onnx#349).
+jax2onnx>=0.22.0
 
 -r requirements-common.txt
