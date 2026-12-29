@@ -154,7 +154,7 @@ def compute_iou(
     union_area = boxes1_area + boxes2_area - intersect_area
     res = ops.divide(intersect_area, union_area + config.epsilon())
 
-    if boxes1_rank == 2:
+    if boxes2_rank == 2:
         perm = [1, 0]
     else:
         perm = [0, 2, 1]
@@ -201,7 +201,7 @@ def compute_ciou(boxes1, boxes2, bounding_box_format, image_shape=None):
         tensor: The CIoU distance between the two bounding boxes.
     """
     target_format = "xyxy"
-    if "rel" in bounding_box_format:
+    if "rel" in bounding_box_format and image_shape is None:
         raise ValueError(
             "When using relative bounding box formats (e.g. `rel_yxyx`) "
             "the `image_shape` argument must be provided."
