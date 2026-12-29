@@ -1844,17 +1844,25 @@ class Layer(BackendLayer, Operation):
         if not self.built:
             return
         mode = self.quantization_mode
-        if mode not in self.variable_serialization_spec:
+        spec = self.variable_serialization_spec
+        if mode not in spec:
             raise self._quantization_mode_error(mode)
+        # Preserve checkpoint indices while checking the primary weight first,
+        # even for custom specs that list another variable before it.
         assignments = []
-        idx = 0
-        for entry in self.variable_serialization_spec[mode]:
+        for entry in spec[mode]:
             target = self._serialized_attribute(
                 entry, f"_{name}" if entry == name else entry
             )
             if target is None:
                 continue
-            value = store[str(idx)]
+            assignment = (str(len(assignments)), entry, target)
+            if entry == name:
+                assignments.insert(0, assignment)
+            else:
+                assignments.append(assignment)
+        for key, entry, target in assignments:
+            value = store[key]
             if (
                 entry == name
                 and hasattr(target, "dtype")
@@ -1874,15 +1882,14 @@ class Layer(BackendLayer, Operation):
                         "layer's quantization mode and configuration match the "
                         "saved weights."
                     )
-            assignments.append((entry, target, value))
-            idx += 1
-        for entry, target, value in assignments:
             if entry == "g_idx":
                 # `g_idx` is stored as `float32` (see build). Cast to the
                 # variable dtype on assign so both legacy `float32`
                 # checkpoints and any `int32`-saved ones load correctly.
                 value = ops.cast(value, target.dtype)
             target.assign(value)
+            # Release the previous input buffer before reading the next key.
+            del value
         for lora in factors:
             lora.assign(ops.zeros(lora.shape))
 
