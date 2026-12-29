@@ -1337,7 +1337,6 @@ class CoreOpsCorrectnessTest(testing.TestCase):
             np.array([[1, 2, 3], [4, 10, 11], [7, 12, 13]]),
         )
 
-    @pytest.mark.requires_trainable_backend
     def test_stop_gradient_non_tensor_input(self):
         x = np.arange(3.0)
         self.assertAllClose(ops.stop_gradient(x), x)
@@ -1357,6 +1356,7 @@ class CoreOpsCorrectnessTest(testing.TestCase):
         for i, o in enumerate(out):
             self.assertAllClose(o, x[:, i])
 
+    @pytest.mark.requires_trainable_backend
     def test_stop_gradient(self):
         class ExampleLayer(layers.Layer):
             def __init__(self):
