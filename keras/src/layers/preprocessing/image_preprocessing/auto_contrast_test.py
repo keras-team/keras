@@ -90,3 +90,23 @@ class AutoContrastTest(testing.TestCase):
         self.assertAllClose(
             ops.convert_to_numpy(ys[0]), np.array([[[0.0]], [[1]]])
         )
+
+    def test_auto_contrast_data_format_and_unbatched(self):
+        # Each channel covers a different range, so mixing channels up
+        # changes the result.
+        ramp = np.linspace(0, 50, 12, dtype="float32")
+        img = np.stack([ramp, ramp + 100, ramp + 200], axis=-1)
+        img = img.reshape((3, 4, 3))
+        img_first = np.transpose(img, (2, 0, 1))
+        expected = np.stack([ramp * 255 / 50] * 3, axis=-1).reshape((3, 4, 3))
+        expected_first = np.transpose(expected, (2, 0, 1))
+
+        layer = layers.AutoContrast(data_format="channels_last")
+        self.assertAllClose(layer(img[None]), expected[None], atol=1e-3)
+        self.assertAllClose(layer(img), expected, atol=1e-3)
+
+        layer = layers.AutoContrast(data_format="channels_first")
+        self.assertAllClose(
+            layer(img_first[None]), expected_first[None], atol=1e-3
+        )
+        self.assertAllClose(layer(img_first), expected_first, atol=1e-3)
