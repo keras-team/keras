@@ -2,6 +2,7 @@ import warnings
 
 from keras.src import backend
 from keras.src import initializers
+from keras.src import tree
 from keras.src.api_export import keras_export
 from keras.src.backend import config
 from keras.src.metrics.metric import Metric
@@ -106,10 +107,11 @@ class _IoUBase(Metric):
         if sample_weight is None:
             sample_weight = 1
         else:
-            # Python lists and scalars have no dtype to check.
-            if not hasattr(sample_weight, "dtype"):
-                sample_weight = backend.ops.convert_to_tensor(sample_weight)
-            if "float" in str(sample_weight.dtype) and "int" in str(self.dtype):
+            # Lists and scalars have no dtype, so check their values instead.
+            if "int" in str(self.dtype) and any(
+                "float" in str(getattr(w, "dtype", type(w)))
+                for w in tree.flatten(sample_weight)
+            ):
                 warnings.warn(
                     "You are passing weight as `float`, but dtype is `int`. "
                     "This may result in an incorrect weight due to type "
