@@ -1779,3 +1779,27 @@ class MultiAUCTest(testing.TestCase):
         auc_obj(self.y_true_good, self.y_pred)
         auc_obj.reset_state()
         self.assertAllClose(auc_obj.true_positives, np.zeros((5, 2)))
+
+
+class ThresholdMetricsFromLogitsTest(testing.TestCase):
+    def test_from_logits_matches_probabilities(self):
+        y_true = np.array([[0], [1], [0], [1]], dtype="float32")
+        probabilities = np.array(
+            [[0.11], [0.89], [0.37], [0.63]], dtype="float32"
+        )
+        logits = np.log(probabilities / (1 - probabilities))
+        metric_classes = [
+            metrics.SensitivityAtSpecificity,
+            metrics.SpecificityAtSensitivity,
+            metrics.PrecisionAtRecall,
+            metrics.RecallAtPrecision,
+        ]
+        for metric_class in metric_classes:
+            with self.subTest(metric=metric_class.__name__):
+                expected = metric_class(0.5)(y_true, probabilities)
+                result = metric_class(0.5, from_logits=True)(y_true, logits)
+                self.assertAllClose(result, expected, 1e-6)
+                config = metric_class(0.5, from_logits=True).get_config()
+                self.assertTrue(config["from_logits"])
+                restored = metric_class.from_config(config)
+                self.assertTrue(restored.from_logits)
