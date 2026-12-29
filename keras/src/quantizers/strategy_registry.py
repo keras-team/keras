@@ -170,6 +170,14 @@ class QuantizationStrategy:
             )
         return geometry
 
+    def check_lora_supported(self):
+        """Raises `NotImplementedError` if this mode does not support LoRA."""
+        if not self.supports_lora:
+            raise NotImplementedError(
+                f"lora is not currently supported with {self.name.upper()} "
+                "quantization."
+            )
+
     def check_quantizable(self, layer):
         """Raises `NotImplementedError` if this mode cannot quantize `layer`.
 

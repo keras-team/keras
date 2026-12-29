@@ -38,6 +38,21 @@ class _InterruptedDense(_FailingFinalizeDense):
     error = KeyboardInterrupt
 
 
+class _FailingAfterFinalizeDense(layers.Dense):
+    """A `Dense` that raises after finalizing its dtype policy."""
+
+    def _finalize_quantization_policy(self, strategy, config):
+        super()._finalize_quantization_policy(strategy, config)
+        raise RuntimeError("Injected after finalize.")
+
+
+class _LayerQuantizer(layers.Layer):
+    """A callable `Layer` used as an activation quantizer."""
+
+    def call(self, inputs):
+        return inputs, ops.ones((1,), dtype=inputs.dtype)
+
+
 class _OwnLoraDense(layers.Dense):
     """A `Dense` whose own `enable_lora` does not check the mode.
 
@@ -56,36 +71,6 @@ class _OwnLoraDense(layers.Dense):
         self.lora_enabled = True
         self.lora_rank = rank
         self.lora_alpha = rank
-
-
-class _FlagFirstLayer(layers.Layer):
-    """A layer on the per-layer protocol of v3.12 to v3.15.
-
-    Its own `quantized_build` sets `_is_quantized`, and its `quantize`
-    then assigns the quantized policy to a float layer.
-    """
-
-    def build(self, input_shape):
-        self.w = self.add_weight(shape=(input_shape[-1], 3), name="w")
-
-    def call(self, inputs):
-        return ops.matmul(inputs, self.w)
-
-    def quantized_build(self, input_shape, mode, config=None):
-        self.scale = self.add_weight(
-            shape=(3,), initializer="ones", trainable=False, name="scale"
-        )
-        self._is_quantized = True
-
-    def quantized_call(self, inputs):
-        return ops.matmul(inputs, self.w) * self.scale
-
-    def quantize(self, mode, type_check=True, config=None):
-        self._check_quantize_args(mode, self.compute_dtype)
-        self._tracker.unlock()
-        self.quantized_build(None, mode)
-        self._tracker.lock()
-        self.dtype_policy = f"{mode}_from_{self.dtype_policy.name}"
 
 
 _DENSE_CLASSES = {
@@ -115,10 +100,12 @@ def _built(kind):
     elif kind == "embedding":
         layer, inputs = layers.Embedding(10, 8), np.array([[1, 2]], "int32")
         layer.build()
-    else:
+    elif kind == "reversible":
         layer = layers.ReversibleEmbedding(10, 8, tie_weights=False)
         inputs = np.array([[1, 2]], "int32")
         layer.build()
+    else:
+        raise ValueError(f"Unknown layer kind: {kind!r}")
     return layer, inputs
 
 
@@ -138,13 +125,13 @@ _UNFIT_INT4 = Int4QuantizationConfig(
 class LayerTransitionsTest(testing.TestCase):
     def _snapshot(self, layer, inputs):
         # The first call sets attributes of its own, so it comes first.
-        outputs = ops.convert_to_numpy(layer(inputs))
+        outputs = ops.convert_to_numpy(layer(inputs)).copy()
         return {
             "outputs": outputs,
             "attributes": dict(vars(layer)),
             "trainable": list(layer._trainable_variables),
             "non_trainable": list(layer._non_trainable_variables),
-            "values": [ops.convert_to_numpy(v) for v in layer.weights],
+            "values": [ops.convert_to_numpy(v).copy() for v in layer.weights],
         }
 
     def assertUnchanged(self, layer, inputs, snapshot):
@@ -199,16 +186,43 @@ class LayerTransitionsTest(testing.TestCase):
         if entry is not None:
             policy_map["d"] = entry
             original = policy_map["d"]
+        policy_map["z"] = "bfloat16"
+        expected_keys = list(policy_map.keys())
         layer = layers.Dense(4, name="d", dtype=policy_map)
         layer.build((None, 8))
         with self.assertRaises(ValueError):
             layer.dtype_policy = "awq/4/128_from_float32"
         self.assertIs(layer.dtype_policy, policy_map)
+        self.assertEqual(list(policy_map.keys()), expected_keys)
         if entry is None:
             self.assertNotIn("d", policy_map)
         else:
             self.assertIs(policy_map["d"], original)
         self.assertIsNone(layer.quantization_mode)
+
+    @parameterized.named_parameters(("float", None), ("int8", "int8"))
+    def test_ambiguous_incoming_policy_map_leaves_layer_unchanged(self, mode):
+        layer, inputs = _built("dense")
+        if mode is not None:
+            layer.quantize(mode)
+        previous_policy = layer.dtype_policy
+        snapshot = self._snapshot(layer, inputs)
+        policy_map = dtype_policies.DTypePolicyMap("float32")
+        policy_map[f"{layer.name}.*"] = "float32"
+        policy_map[f".*{layer.name}"] = "bfloat16"
+        with self.assertRaisesRegex(ValueError, "multiple dtype policy"):
+            layer.dtype_policy = policy_map
+        self.assertIs(layer.dtype_policy, previous_policy)
+        self.assertUnchanged(layer, inputs, snapshot)
+
+    def test_assigning_same_policy_map_creates_no_self_cycle(self):
+        policy_map = dtype_policies.DTypePolicyMap("float32")
+        layer = layers.Dense(4, name="d", dtype=policy_map)
+        layer.build((None, 8))
+        layer.dtype_policy = layer.dtype_policy
+        self.assertIs(layer.dtype_policy, policy_map)
+        self.assertNotIn("d", policy_map)
+        self.assertEqual(layer.compute_dtype, "float32")
 
     def test_policy_resolves_an_ambiguous_dtype_policy_map(self):
         # Two keys of the map match the path. The exact key that the
@@ -251,10 +265,11 @@ class LayerTransitionsTest(testing.TestCase):
     def test_quantized_layer_accepts_another_source_dtype(self):
         layer, inputs = _built("dense")
         layer.quantize("int4")
+        expected = ops.convert_to_numpy(layer(inputs)).copy()
         layer.dtype_policy = "int4/128_from_mixed_bfloat16"
         self.assertEqual(layer.quantization_mode, "int4")
         self.assertEqual(layer.compute_dtype, "bfloat16")
-        self.assertEqual(layer(inputs).shape, (2, 6))
+        self.assertAllClose(layer(inputs), expected, rtol=1e-2, atol=1e-2)
 
     def test_parameter_check_reads_no_policy_name(self):
         # The check compares the mode and its parameters, not the policy
@@ -271,14 +286,6 @@ class LayerTransitionsTest(testing.TestCase):
         layer.dtype_policy = "int4/4_from_mixed_bfloat16"
         self.assertEqual(layer.compute_dtype, "bfloat16")
         self.assertEqual(tuple(layer.kernel_scale.shape), (2, 4))
-
-    def test_layer_that_sets_its_flag_before_its_policy(self):
-        layer = _FlagFirstLayer()
-        layer.build((None, 8))
-        layer.quantize("int8")
-        self.assertTrue(layer._is_quantized)
-        self.assertEqual(layer.dtype_policy.name, "int8_from_float32")
-        self.assertEqual(layer(np.ones((2, 8), "float32")).shape, (2, 3))
 
     # --- A failed quantization --------------------------------------------
 
@@ -327,6 +334,55 @@ class LayerTransitionsTest(testing.TestCase):
         self.assertUnchanged(layer, inputs, snapshot)
         self.assertIsNone(layer.quantization_mode)
 
+    @parameterized.named_parameters(("no_entry", None), ("entry", "float32"))
+    def test_failure_after_finalize_restores_shared_policy_map(self, entry):
+        policy_map = dtype_policies.DTypePolicyMap("float32")
+        if entry is not None:
+            policy_map["d"] = entry
+            original = policy_map["d"]
+        else:
+            policy_map["d.*"] = "float32"
+        policy_map["z"] = "bfloat16"
+        expected_keys = list(policy_map.keys())
+        layer = _FailingAfterFinalizeDense(6, name="d", dtype=policy_map)
+        inputs = np.ones((2, 8), "float32")
+        layer.build((None, 8))
+        snapshot = self._snapshot(layer, inputs)
+        with self.assertRaisesRegex(RuntimeError, "Injected after finalize"):
+            layer.quantize("int8", type_check=False)
+        self.assertUnchanged(layer, inputs, snapshot)
+        self.assertIs(layer.dtype_policy, policy_map)
+        self.assertEqual(list(policy_map.keys()), expected_keys)
+        if entry is None:
+            self.assertNotIn("d", policy_map)
+        else:
+            self.assertIs(policy_map["d"], original)
+        self.assertIsNone(layer.quantization_mode)
+        self.assertIsNone(layer.quantization_config)
+        self.assertFalse(layer._is_quantized)
+
+    def test_failed_quantize_untracks_layer_activation_quantizer(self):
+        layer, inputs = _built("dense")
+        snapshot = self._snapshot(layer, inputs)
+        children_before = (
+            set(dict(layer.named_children()))
+            if backend.backend() == "torch"
+            else None
+        )
+        config = Int8QuantizationConfig(
+            weight_quantizer=AbsMaxQuantizer(axis=(0, 1)),
+            activation_quantizer=_LayerQuantizer(),
+        )
+        with self.assertRaises(ValueError):
+            layer.quantize(config=config)
+        self.assertFalse(hasattr(layer, "inputs_quantizer"))
+        self.assertEqual(layer._flatten_layers(include_self=False), [])
+        if children_before is not None:
+            self.assertEqual(set(dict(layer.named_children())), children_before)
+        self.assertUnchanged(layer, inputs, snapshot)
+        layer.quantize("int8")
+        self.assertEqual(layer.quantization_mode, "int8")
+
     def test_interrupted_quantize_restores_the_float_layer(self):
         layer, inputs = _built("interrupted_dense")
         snapshot = self._snapshot(layer, inputs)
@@ -350,11 +406,12 @@ class LayerTransitionsTest(testing.TestCase):
         self.assertIsNone(layer.quantization_mode)
         self.assertIsNone(layer.quantization_config)
 
+    @parameterized.named_parameters(("int8", "int8"), ("float8", "float8"))
     @pytest.mark.skipif(
         backend.backend() != "tensorflow",
         reason="TensorFlow object-graph checkpoints.",
     )
-    def test_restored_layer_checkpoints_like_a_float_layer(self):
+    def test_restored_layer_checkpoints_like_a_float_layer(self, mode):
         import tensorflow as tf
 
         def model(cls):
@@ -362,16 +419,15 @@ class LayerTransitionsTest(testing.TestCase):
             dense = cls(6, name="d")
             return models.Model(inputs, dense(inputs)), dense
 
-        for mode in ("int8", "float8"):
-            model_a, dense = model(_FailingFinalizeDense)
-            with self.assertRaises(RuntimeError):
-                dense.quantize(mode, type_check=False)
-            path = tf.train.Checkpoint(model=model_a).save(
-                os.path.join(self.get_temp_dir(), mode)
-            )
-            model_b, _ = model(layers.Dense)
-            status = tf.train.Checkpoint(model=model_b).restore(path)
-            status.assert_consumed()
+        model_a, dense = model(_FailingFinalizeDense)
+        with self.assertRaises(RuntimeError):
+            dense.quantize(mode, type_check=False)
+        path = tf.train.Checkpoint(model=model_a).save(
+            os.path.join(self.get_temp_dir(), mode)
+        )
+        model_b, _ = model(layers.Dense)
+        status = tf.train.Checkpoint(model=model_b).restore(path)
+        status.assert_consumed()
 
     @pytest.mark.skipif(
         backend.backend() != "tensorflow",
@@ -461,6 +517,32 @@ class LayerTransitionsTest(testing.TestCase):
         layer.enable_lora(2)
         with self.assertRaisesRegex(ValueError, "expected .* variables"):
             layer.load_own_variables(store)
+
+    @parameterized.named_parameters(
+        ("float_bias_lora_from_int8_no_bias", True, None, False, "int8"),
+        ("int8_no_bias_lora_from_float_bias", False, "int8", True, None),
+    )
+    def test_same_count_cross_mode_lora_load_is_rejected(
+        self, target_bias, target_mode, source_bias, source_mode
+    ):
+        source = layers.Dense(6, use_bias=source_bias)
+        source.build((None, 8))
+        if source_mode is not None:
+            source.quantize(source_mode)
+        store = {}
+        source.save_own_variables(store)
+        target = layers.Dense(6, use_bias=target_bias)
+        target.build((None, 8))
+        if target_mode is not None:
+            target.quantize(target_mode)
+        target.enable_lora(2)
+        inputs = np.ones((2, 8), "float32")
+        before = [ops.convert_to_numpy(v).copy() for v in target.weights]
+        with self.assertRaisesRegex(ValueError, "dtype"):
+            target.load_own_variables(store)
+        for variable, value in zip(target.weights, before):
+            self.assertAllEqual(variable, value)
+        self.assertEqual(target(inputs).shape, (2, 6))
 
     @parameterized.named_parameters(
         ("float", "dense", None),

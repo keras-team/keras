@@ -677,6 +677,7 @@ class ReleasedProtocolTest(testing.TestCase):
         y_float = _numpy(layer(x))
 
         layer.quantize("int8")
+        self.assertTrue(layer._is_quantized)
         self.assertEqual(layer.quantization_mode, "int8")
         self.assertEqual(layer.dtype_policy.name, "int8_from_float32")
         # The forward pass is the layer's own `quantized_call`.
@@ -690,6 +691,7 @@ class ReleasedProtocolTest(testing.TestCase):
         other = ReleasedProtocolLayer()
         other.build((None, 8))
         other.dtype_policy = "int8_from_float32"
+        self.assertTrue(other._is_quantized)
         self.assertEqual(other.quantization_mode, "int8")
         self.assertLen(other.weights, 2)
 

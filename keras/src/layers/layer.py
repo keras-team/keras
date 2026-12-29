@@ -17,6 +17,7 @@ And some more magic:
 """
 
 import collections
+import contextlib
 import functools
 import inspect
 import warnings
@@ -42,6 +43,7 @@ from keras.src.backend.common import get_stateless_scope
 from keras.src.backend.common import global_state
 from keras.src.backend.common import in_stateless_scope
 from keras.src.backend.common import is_float_dtype
+from keras.src.backend.common import is_int_dtype
 from keras.src.backend.common import remat
 from keras.src.backend.common import set_keras_mask
 from keras.src.backend.common import standardize_dtype
@@ -836,41 +838,62 @@ class Layer(BackendLayer, Operation):
     def dtype_policy(self):
         return self._dtype_policy
 
+    @contextlib.contextmanager
+    def _preserve_dtype_policy_on_error(self):
+        """Restores the layer's dtype policy (and map entry) on error."""
+        previous = self._dtype_policy
+        in_map = isinstance(previous, DTypePolicyMap) and bool(self.path)
+        previous_entry = (
+            previous[self.path] if in_map and self.path in previous else None
+        )
+        try:
+            yield
+        except BaseException:
+            if in_map:
+                previous._set_layer_policy(self.path, previous_entry)
+            else:
+                self._dtype_policy = previous
+            raise
+
     @dtype_policy.setter
     def dtype_policy(self, value):
         policy = dtype_policies.get(value)
         previous = self._dtype_policy
+        in_map = isinstance(previous, DTypePolicyMap) and bool(self.path)
+        # Assigning a layer's own DTypePolicyMap back to itself must not
+        # insert the map as an entry inside itself.
+        if in_map and policy is previous:
+            return
         # Only the check of a quantized layer reads its previous policy. A
         # `DTypePolicyMap` whose keys match the path ambiguously raises on
         # that read, and the exact key stored below resolves it.
         previous_own = self._own_dtype_policy if self._is_quantized else None
-        in_map = isinstance(previous, DTypePolicyMap) and self.path
-        if in_map:
-            previous_entry = None
-            if self.path in previous:
-                previous_entry = previous[self.path]
-                del previous[self.path]
-            previous[self.path] = policy
-        else:
-            self._dtype_policy = policy
-        policy = self._own_dtype_policy
-        try:
+        with self._preserve_dtype_policy_on_error():
+            if in_map:
+                previous._set_layer_policy(self.path, policy)
+            else:
+                self._dtype_policy = policy
+            policy = self._own_dtype_policy
             if (
                 self._is_quantized
                 and previous_own.quantization_mode is not None
             ):
                 # The variables of the current mode exist, so only the
                 # source dtype of the policy may change.
-                if any(
-                    getattr(policy, name, None)
-                    != getattr(previous_own, name, None)
+                changed = [
+                    f"{name} ({getattr(previous_own, name, None)!r} -> "
+                    f"{getattr(policy, name, None)!r})"
                     for name in _QUANTIZATION_POLICY_ATTRIBUTES
-                ):
+                    if getattr(policy, name, None)
+                    != getattr(previous_own, name, None)
+                ]
+                if changed:
                     raise ValueError(
                         f"Layer '{self.name}' is quantized with "
                         f"dtype_policy='{previous_own.name}'. Its dtype "
                         "policy can change only its source dtype, not its "
-                        "quantization mode or parameters. Received: "
+                        "quantization mode or parameters. Changed: "
+                        f"{', '.join(changed)}. Received: "
                         f"dtype_policy='{policy.name}'"
                     )
             elif (
@@ -890,15 +913,6 @@ class Layer(BackendLayer, Operation):
                     policy.quantization_mode,
                     config=strategy.config_from_policy(policy),
                 )
-        except BaseException:
-            # A refused policy is not stored.
-            if in_map:
-                del previous[self.path]
-                if previous_entry is not None:
-                    previous[self.path] = previous_entry
-            else:
-                self._dtype_policy = previous
-            raise
 
     @property
     def _own_dtype_policy(self):
@@ -1498,11 +1512,8 @@ class Layer(BackendLayer, Operation):
     def _check_lora_supported(self, mode):
         """Raises if the quantization `mode` does not support LoRA."""
         strategy = strategy_registry.get_strategy(mode)
-        if strategy is not None and not strategy.supports_lora:
-            raise NotImplementedError(
-                f"lora is not currently supported with {mode.upper()} "
-                "quantization."
-            )
+        if strategy is not None:
+            strategy.check_lora_supported()
 
     def _check_quantized_build_attributes(self, geometry, before_build=False):
         """Raises if the layer lacks an attribute `geometry` reads."""
@@ -1630,7 +1641,7 @@ class Layer(BackendLayer, Operation):
         geometry._check_float_weight()
         strategy.check_quantizable(self)
         if self.lora_enabled:
-            self._check_lora_supported(mode)
+            strategy.check_lora_supported()
         return strategy
 
     def _swap_quantized(self, strategy, config, swap):
@@ -1645,6 +1656,13 @@ class Layer(BackendLayer, Operation):
             "trainable_variables": list(self._trainable_variables),
             "non_trainable_variables": list(self._non_trainable_variables),
         }
+        tracked_layers = list(self._layers)
+        # On PyTorch, child modules are registered outside `vars(self)`.
+        child_modules = (
+            dict(self.named_children())
+            if backend.backend() == "torch"
+            else None
+        )
         # On TensorFlow, the names of the attributes that hold a tracked
         # collection, which a SavedModel export reads.
         tracked_names = (
@@ -1652,29 +1670,50 @@ class Layer(BackendLayer, Operation):
         )
         self._tracker.unlock()
         try:
-            self.quantization_config = config
-            swap(self, config)
-            self._finalize_quantization_policy(strategy, config)
+            with self._preserve_dtype_policy_on_error():
+                self.quantization_config = config
+                swap(self, config)
+                self._finalize_quantization_policy(strategy, config)
         except BaseException:
-            self._restore_quantization_state(attributes, tracked, tracked_names)
+            self._restore_quantization_state(
+                attributes,
+                tracked,
+                tracked_layers,
+                tracked_names,
+                child_modules,
+            )
             raise
         finally:
             self._tracker.lock()
 
-    def _restore_quantization_state(self, attributes, tracked, tracked_names):
+    def _restore_quantization_state(
+        self, attributes, tracked, tracked_layers, tracked_names, child_modules
+    ):
         """Puts the layer back in the state `quantize` recorded.
 
         A failed quantization can delete the float weight, create the
         mode's variables and attributes, and record a config. This deletes
         every attribute that `attributes` (a copy of `vars(self)`) does not
-        hold, tracks the variables of `tracked` again in their stores and
-        order, and sets every other attribute back to its recorded value.
-        On TensorFlow it also sets `_tracked` back to `tracked_names`. A
+        hold, removes any newly tracked sublayers or Torch child modules,
+        tracks the variables of `tracked` again in their stores and order,
+        and sets every other attribute back to its recorded value. On
+        TensorFlow it also sets `_tracked` back to `tracked_names`. A
         TensorFlow checkpoint of the layer then holds only its float
         variables, and a SavedModel export reads no deleted attribute.
         """
         for name in set(vars(self)) - set(attributes):
             delattr(self, name)
+        if child_modules is not None:
+            for name in list(dict(self.named_children())):
+                if name not in child_modules:
+                    delattr(self, name)
+            for name, module in child_modules.items():
+                if getattr(self, name, None) is not module:
+                    setattr(self, name, module)
+        previous_layer_ids = {id(layer) for layer in tracked_layers}
+        for layer in list(self._layers):
+            if id(layer) not in previous_layer_ids:
+                self._tracker.untrack(layer)
         for variable in (
             self._trainable_variables + self._non_trainable_variables
         ):
@@ -1807,6 +1846,7 @@ class Layer(BackendLayer, Operation):
         mode = self.quantization_mode
         if mode not in self.variable_serialization_spec:
             raise self._quantization_mode_error(mode)
+        assignments = []
         idx = 0
         for entry in self.variable_serialization_spec[mode]:
             target = self._serialized_attribute(
@@ -1815,13 +1855,34 @@ class Layer(BackendLayer, Operation):
             if target is None:
                 continue
             value = store[str(idx)]
+            if (
+                entry == name
+                and hasattr(target, "dtype")
+                and hasattr(value, "dtype")
+            ):
+                target_dtype = standardize_dtype(target.dtype)
+                value_dtype = standardize_dtype(value.dtype)
+                if (
+                    is_int_dtype(target_dtype) and is_float_dtype(value_dtype)
+                ) or (
+                    is_float_dtype(target_dtype) and is_int_dtype(value_dtype)
+                ):
+                    raise ValueError(
+                        f"Layer '{self.name}' expects variable '{entry}' with "
+                        f"dtype '{target_dtype}', but received dtype "
+                        f"'{value_dtype}' during loading. Check that the "
+                        "layer's quantization mode and configuration match the "
+                        "saved weights."
+                    )
+            assignments.append((entry, target, value))
+            idx += 1
+        for entry, target, value in assignments:
             if entry == "g_idx":
                 # `g_idx` is stored as `float32` (see build). Cast to the
                 # variable dtype on assign so both legacy `float32`
                 # checkpoints and any `int32`-saved ones load correctly.
                 value = ops.cast(value, target.dtype)
             target.assign(value)
-            idx += 1
         for lora in factors:
             lora.assign(ops.zeros(lora.shape))
 
@@ -1876,14 +1937,14 @@ class Layer(BackendLayer, Operation):
                 f"{self._remat_mode} for this layer."
             )
         mode = self.quantization_mode
+        strategy = strategy_registry.get_strategy(mode)
+        if strategy is None:
+            raise self._quantization_mode_error(mode)
         if self.lora_enabled:
             # A layer whose own `enable_lora` skips this check fails here:
             # the forward pass of a mode without LoRA support has no term
             # for the update.
-            self._check_lora_supported(mode)
-        strategy = strategy_registry.get_strategy(mode)
-        if strategy is None:
-            raise self._quantization_mode_error(mode)
+            strategy.check_lora_supported()
         return strategy.call(self, *args, **kwargs)
 
     def _not_implemented_error(self, attr, msg=None):
@@ -1920,18 +1981,17 @@ class Layer(BackendLayer, Operation):
             store[f"{i}"] = v
 
     def _check_load_own_variables(self, store, skip=()):
-        skip = {id(v) for v in skip}
-        all_vars = [
-            v
-            for v in self._trainable_variables + self._non_trainable_variables
-            if id(v) not in skip
-        ]
-        if len(store.keys()) != len(all_vars):
+        all_vars = self._trainable_variables + self._non_trainable_variables
+        if skip:
+            skip_ids = {id(v) for v in skip}
+            all_vars = [v for v in all_vars if id(v) not in skip_ids]
+        num_store = len(store.keys())
+        if num_store != len(all_vars):
             if len(all_vars) == 0 and not self.built:
                 raise ValueError(
                     f"Layer '{self.name}' was never built "
                     "and thus it doesn't have any variables. "
-                    f"However the weights file lists {len(store.keys())} "
+                    f"However the weights file lists {num_store} "
                     "variables for this layer.\n"
                     "In most cases, this error indicates that either:\n\n"
                     "1. The layer is owned by a parent layer that "
@@ -1954,7 +2014,7 @@ class Layer(BackendLayer, Operation):
             raise ValueError(
                 f"Layer '{self.name}' expected {len(all_vars)} variables, "
                 "but received "
-                f"{len(store.keys())} variables during loading. "
+                f"{num_store} variables during loading. "
                 f"Expected: {[v.name for v in all_vars]}"
             )
 

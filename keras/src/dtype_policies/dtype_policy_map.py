@@ -238,6 +238,13 @@ class DTypePolicyMap(DTypePolicy, MutableMapping):
         # Let the dict to handle the key missing error
         return self._policy_map.pop(key)
 
+    def _set_layer_policy(self, path, policy):
+        """Sets or removes an exact layer entry without changing key order."""
+        if policy is None:
+            self._policy_map.pop(path, None)
+        else:
+            self._policy_map[path] = policy
+
     def __contains__(self, key):
         return key in self._policy_map
 
