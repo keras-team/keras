@@ -1,13 +1,17 @@
 # Tensorflow cpu-only version (needed for testing).
 tensorflow-cpu
+# TODO: Remove once a TensorFlow release includes
+# https://github.com/tensorflow/tensorflow/pull/131183 (NumPy 2.6 support).
+numpy<2.6
 
 # Torch cpu-only version (needed for testing).
 --extra-index-url https://download.pytorch.org/whl/cpu
 torch
 
-# Jax with cuda support.
+# Let pip see the JAX constraints from jax2onnx before selecting jax[tpu].
+-r requirements-common.txt
+
+# JAX with TPU support.
 --find-links https://storage.googleapis.com/jax-releases/libtpu_releases.html
 jax[tpu]
 flax
-
--r requirements-common.txt
