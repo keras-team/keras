@@ -90,8 +90,8 @@ class JaxOptimizer(base_optimizer.BaseOptimizer):
             )
             if self.ema_overwrite_frequency is not None:
                 should_overwrite_model_vars = (
-                    self.iterations + 1
-                ) % self.ema_overwrite_frequency == 0
+                    self._should_overwrite_model_variables()
+                )
                 should_overwrite_model_vars_int = (
                     should_overwrite_model_vars.astype("int32")
                 )
