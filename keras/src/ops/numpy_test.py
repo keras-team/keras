@@ -8604,6 +8604,44 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
             knp.NanToNum(nan=2, posinf=3, neginf=4)(x).shape, (3, 4)
         )
 
+    @parameterized.named_parameters(
+        named_product(dtype=["complex64", "complex128"])
+    )
+    @pytest.mark.skipif(
+        not backend.SUPPORTS_COMPLEX_DTYPES,
+        reason=f"{config.backend()} backend doesn't support complex dtypes.",
+    )
+    def test_nan_to_num_complex(self, dtype):
+        x = backend.ops.convert_to_tensor(
+            np.array(
+                [
+                    complex(np.inf, 0.0),
+                    complex(-np.inf, 0.0),
+                    complex(0.0, np.inf),
+                    complex(0.0, -np.inf),
+                    complex(np.inf, np.nan),
+                    complex(np.nan, -np.inf),
+                    complex(2.0, -3.0),
+                ],
+                dtype=dtype,
+            )
+        )
+        expected_x = self.convert_to_numpy(x)
+        expected = np.nan_to_num(expected_x)
+        expected_custom = np.nan_to_num(
+            expected_x, nan=1.0, posinf=2.0, neginf=-2.0
+        )
+        self.assertAllClose(knp.nan_to_num(x), expected)
+        self.assertAllClose(knp.NanToNum()(x), expected)
+        self.assertAllClose(
+            knp.nan_to_num(x, nan=1.0, posinf=2.0, neginf=-2.0),
+            expected_custom,
+        )
+        self.assertAllClose(
+            knp.NanToNum(nan=1.0, posinf=2.0, neginf=-2.0)(x),
+            expected_custom,
+        )
+
     @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
     def test_vectorize(self, backend_agnostic_ops):
         config._set_use_backend_agnostic_ops(backend_agnostic_ops)
