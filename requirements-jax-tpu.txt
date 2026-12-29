@@ -12,8 +12,5 @@ torch
 --find-links https://storage.googleapis.com/jax-releases/libtpu_releases.html
 jax[tpu]
 flax
-# Require jax2onnx>=0.22.0 so pip does not backtrack to older releases without
-# the jax<0.12.2 cap for Flax NNX compatibility (enpasos/jax2onnx#349).
-jax2onnx>=0.22.0
 
 -r requirements-common.txt
