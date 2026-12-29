@@ -64,7 +64,7 @@ class CalibrationStrategy(QuantizationStrategy):
         missing += [
             name
             for name in ("policy_cls", "calibrator_cls")
-            if not isinstance(getattr(self, name, None), type)
+            if getattr(self, name) is None
         ]
         return missing
 

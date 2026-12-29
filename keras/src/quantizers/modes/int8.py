@@ -250,22 +250,16 @@ class Int8Strategy(GeometryDispatchStrategy):
         embeddings_value, embeddings_scale, _ = self._encode_lookup(
             layer, geometry, layer._embeddings, config
         )
-        del layer._embeddings
         untied = geometry.reversible and not layer.tie_weights
         if untied:
             reverse_value, reverse_scale, _ = encode_reverse_lookup(
                 self, layer, geometry, config
             )
             del layer.reverse_embeddings
+        del layer._embeddings
         layer.quantized_build(embeddings_shape, self.name, config)
         layer._embeddings.assign(embeddings_value)
         layer.embeddings_scale.assign(embeddings_scale)
         if untied:
             layer.reverse_embeddings.assign(reverse_value)
             layer.reverse_embeddings_scale.assign(reverse_scale)
-
-    _handler_dependencies = {
-        _quantize_projection: "_encode_projection",
-        _quantize_lookup: "_encode_lookup",
-        _call_projection: "_get_projection_quantized_weight",
-    }

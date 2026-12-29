@@ -30,9 +30,6 @@ class TernaryStrategy(QuantizationStrategy):
 
     def check_quantizable(self, layer):
         geometry = self.require_geometry(layer)
-        self._check_kernel(layer, geometry, geometry.weight_shape)
-
-    def _check_kernel(self, layer, geometry, kernel_shape):
         # The ternary math is written for a 2-D `(input_dim, units)` kernel:
         # it packs the last axis and contracts through the geometry.
         if isinstance(geometry, EinsumProjectionGeometry):
@@ -41,6 +38,7 @@ class TernaryStrategy(QuantizationStrategy):
                 "kernel, not the einsum kernel of layer "
                 f"{layer.__class__.__name__}."
             )
+        kernel_shape = geometry.weight_shape
         if len(kernel_shape) != 2:
             raise NotImplementedError(
                 f"Quantization mode '{self.name}' supports only a 2-D kernel. "
@@ -50,17 +48,7 @@ class TernaryStrategy(QuantizationStrategy):
 
     def build(self, layer, input_shape, config):
         del config
-        geometry = self.require_geometry(layer)
-        self._check_kernel(layer, geometry, input_shape)
-        if hasattr(layer, "kernel_shape"):
-            recorded = geometry._validated_kernel_shape()
-            if tuple(input_shape) != recorded:
-                raise ValueError(
-                    f"Layer '{layer.name}' (of type "
-                    f"'{type(layer).__name__}') recorded "
-                    f"`kernel_shape={recorded}`, but `quantized_build` "
-                    f"received shape {tuple(input_shape)}."
-                )
+        self.check_quantizable(layer)
         input_dim, units = input_shape
         # Stored as `[in, packed(out)]` like every other packed projection:
         # five trits per byte (3^5 == 243 <= 256) along the output axis.

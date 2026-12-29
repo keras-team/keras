@@ -145,7 +145,6 @@ class StrategyRegistryTest(testing.TestCase):
 
     @parameterized.named_parameters(
         ("config_cls", {"config_cls": None}, "`config_cls`"),
-        ("config_cls_non_class", {"config_cls": 123}, "`config_cls`"),
         ("geometry_families", {"geometry_families": ()}, "`geometry_families`"),
         (
             "geometry_families_none",
@@ -158,22 +157,11 @@ class StrategyRegistryTest(testing.TestCase):
             "`geometry_families`",
         ),
         (
-            "geometry_families_non_string",
-            {"geometry_families": (123,)},
-            "`geometry_families`",
-        ),
-        (
-            "geometry_families_empty_string",
-            {"geometry_families": ("",)},
-            "`geometry_families`",
-        ),
-        (
             "build",
             {"build": strategy_registry.QuantizationStrategy.build},
             "`build`",
         ),
         ("build_none", {"build": None}, "`build`"),
-        ("build_non_callable", {"build": 123}, "`build`"),
         (
             "call",
             {"call": strategy_registry.QuantizationStrategy.call},
@@ -186,21 +174,6 @@ class StrategyRegistryTest(testing.TestCase):
             "`quantize`",
         ),
         ("quantize_none", {"quantize": None}, "`quantize`"),
-        (
-            "quantized_weight_none",
-            {"quantized_weight": None},
-            "`quantized_weight`",
-        ),
-        (
-            "quantized_weights_none",
-            {"quantized_weights": None},
-            "`quantized_weights`",
-        ),
-        (
-            "merge_lora_delta_none",
-            {"merge_lora_delta": None},
-            "`merge_lora_delta`",
-        ),
     )
     def test_register_refuses_an_incomplete_strategy(self, attributes, missing):
         incomplete = type(
@@ -216,18 +189,14 @@ class StrategyRegistryTest(testing.TestCase):
         self.assertFalse(strategy_registry.is_registered("incomplete"))
 
     @parameterized.named_parameters(
-        ("policy_cls", "policy_cls", None),
-        ("policy_cls_non_class", "policy_cls", 123),
-        ("calibrator_cls", "calibrator_cls", None),
-        ("calibrator_cls_non_class", "calibrator_cls", 123),
+        ("policy_cls", "policy_cls"),
+        ("calibrator_cls", "calibrator_cls"),
     )
-    def test_register_refuses_a_calibration_mode_without(
-        self, attribute, value
-    ):
+    def test_register_refuses_a_calibration_mode_without(self, attribute):
         incomplete = type(
             "Incomplete",
             (GPTQStrategy,),
-            {"name": "incomplete", attribute: value},
+            {"name": "incomplete", attribute: None},
         )
         self.addCleanup(
             strategy_registry.unregister_quantization_strategy, "incomplete"

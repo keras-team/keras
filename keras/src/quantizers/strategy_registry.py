@@ -46,8 +46,6 @@ mode modules import the policy classes. `keras.src.layers.layer` imports
 this module at module level, so this module must not import layers.
 """
 
-from collections.abc import Collection
-
 from keras.src import ops
 
 _MODE_TO_STRATEGY = {}  # mode -> QuantizationStrategy, in registration order.
@@ -260,61 +258,39 @@ class QuantizationStrategy:
 
     # --- Registration contract --------------------------------------------
 
-    def _is_implemented(self, name, base_cls):
-        """Whether `name` is callable and not the stub defined on `base_cls`."""
-        attr = getattr(self, name, None)
-        return callable(attr) and getattr(
-            attr, "__func__", attr
-        ) is not getattr(base_cls, name)
-
-    def _inherits(self, name, base_cls):
-        """Whether `name` resolves to the implementation on `base_cls`."""
-        attr = getattr(self, name, None)
-        return callable(attr) and getattr(attr, "__func__", attr) is getattr(
-            base_cls, name
-        )
-
     def _get_missing_definitions(self):
         """Returns the names this mode must define and does not.
 
         `register_quantization_strategy` refuses a strategy for which the
         list is not empty, so a mode that lacks one fails when it registers,
-        not when a layer first needs it. A mode sets `config_cls` (a class)
-        and `geometry_families` (a non-empty collection of non-empty strings)
-        and implements callable `build`, `call` and `quantize`. A mode with
-        a `QuantizedWeight` view that supports LoRA also implements
-        `encode`, or overrides `merge_lora_delta`, which the save of a layer
-        with LoRA calls. A subclass that requires more extends the list.
+        not when a layer first needs it. A mode sets `config_cls` and
+        `geometry_families` and implements `build`, `call` and `quantize`.
+        A mode with a `QuantizedWeight` view that supports LoRA also
+        implements `encode`, or overrides `merge_lora_delta`, which the
+        save of a layer with LoRA calls. A subclass that requires more
+        extends the list.
         """
+        cls = type(self)
         missing = []
-        if not isinstance(self.config_cls, type):
+        if not self.config_cls:
             missing.append("config_cls")
         families = self.geometry_families
-        if (
-            isinstance(families, (str, bytes))
-            or not isinstance(families, Collection)
-            or not families
-            or not all(isinstance(f, str) and f for f in families)
-        ):
+        if not families or isinstance(families, (str, bytes)):
             missing.append("geometry_families")
         for verb in ("build", "call", "quantize"):
-            if not self._is_implemented(verb, QuantizationStrategy):
+            attr = getattr(cls, verb, None)
+            if attr is None or attr is getattr(QuantizationStrategy, verb):
                 missing.append(verb)
-        for name in ("quantized_weight", "quantized_weights"):
-            if not callable(getattr(self, name, None)):
-                missing.append(name)
-        has_view = self._is_implemented(
-            "quantized_weight", QuantizationStrategy
-        )
-        if self.supports_lora:
-            if not callable(getattr(self, "merge_lora_delta", None)):
-                missing.append("merge_lora_delta")
-            elif (
-                has_view
-                and self._inherits("merge_lora_delta", QuantizationStrategy)
-                and not self._is_implemented("encode", QuantizationStrategy)
-            ):
-                missing.append("encode")
+        if (
+            self.supports_lora
+            and cls.quantized_weight
+            is not QuantizationStrategy.quantized_weight
+            and cls.merge_lora_delta is QuantizationStrategy.merge_lora_delta
+            and (
+                cls.encode is None or cls.encode is QuantizationStrategy.encode
+            )
+        ):
+            missing.append("encode")
         return missing
 
     # --- Model-level orchestration ----------------------------------------

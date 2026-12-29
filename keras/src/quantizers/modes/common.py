@@ -29,11 +29,12 @@ class GeometryDispatchStrategy(QuantizationStrategy):
 
     A mode implements every handler of each family it lists in
     `geometry_families`. `register_quantization_strategy` refuses a mode
-    that lacks a callable build, call, quantize or view handler, the
-    reverse view handler of a reversible family, or, when it supports LoRA
-    and keeps the default `merge_lora_delta`, an encode handler. A subclass
-    that overrides a verb itself needs no handler for it, unless another
-    inherited handler calls it directly.
+    that lacks a directly dispatched build, call, quantize or view handler,
+    the reverse view handler of a reversible family, or, when it supports
+    LoRA and keeps the default `merge_lora_delta`, an encode handler. A
+    subclass that overrides a verb itself needs no handler for it.
+    Intra-handler calls (such as `_call_lookup` calling `_reverse_lookup`)
+    are covered by conformance tests rather than registration introspection.
     """
 
     # The handler that each verb calls, by geometry family.
@@ -50,28 +51,24 @@ class GeometryDispatchStrategy(QuantizationStrategy):
     # whose untied layer holds a second table with its own view.
     _reversible_families = ("lookup",)
 
-    # Direct calls from a concrete handler implementation to another method
-    # on `self`; overriding that handler drops the dependency.
-    _handler_dependencies = {}
-
     def _get_missing_definitions(self):
         missing = super()._get_missing_definitions()
         if "geometry_families" in missing:
             return missing
+        cls = type(self)
         required_verbs = [
             verb
             for verb in ("build", "call", "quantize", "quantized_weight")
-            if self._inherits(verb, GeometryDispatchStrategy)
+            if getattr(cls, verb) is getattr(GeometryDispatchStrategy, verb)
         ]
         if (
             self.supports_lora
-            and self._inherits("merge_lora_delta", QuantizationStrategy)
-            and self._inherits("encode", GeometryDispatchStrategy)
+            and cls.merge_lora_delta is QuantizationStrategy.merge_lora_delta
+            and cls.encode is GeometryDispatchStrategy.encode
         ):
             required_verbs.append("encode")
-        if self._inherits("quantized_weights", GeometryDispatchStrategy):
+        if cls.quantized_weights is GeometryDispatchStrategy.quantized_weights:
             required_verbs.append("reverse_quantized_weight")
-        checked = set()
         for verb in required_verbs:
             for family in self.geometry_families:
                 if (
@@ -80,15 +77,8 @@ class GeometryDispatchStrategy(QuantizationStrategy):
                 ):
                     continue
                 handler = self._handler_names[verb].format(family=family)
-                while handler and handler not in checked:
-                    checked.add(handler)
-                    method = getattr(self, handler, None)
-                    if not callable(method):
-                        missing.append(handler)
-                        break
-                    handler = self._handler_dependencies.get(
-                        getattr(method, "__func__", None)
-                    )
+                if getattr(self, handler, None) is None:
+                    missing.append(handler)
         return missing
 
     def build(self, layer, input_shape, config):

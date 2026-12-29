@@ -63,8 +63,8 @@ quantizable layer must define:
   analysis `EinsumDense` prepares in `_set_quantization_info()` (called
   through the geometry's `prepare()`).
 - Lookups: `_embeddings`, `input_dim` and `output_dim`. A reversible
-  lookup adds `tie_weights`, `logit_soft_cap`, and, when untied, the
-  `reverse_embeddings` variables.
+  lookup adds `tie_weights`, `reverse_dtype` (may be `None`),
+  `logit_soft_cap`, and, when untied, the `reverse_embeddings` variable.
 
 LoRA is optional: `Layer` defines `lora_enabled = False`. A layer that
 supports it sets `lora_enabled` in `enable_lora()` and defines
@@ -269,6 +269,9 @@ class QuantizationGeometry:
     # records or the layer sets. `Layer.quantize` checks them before it
     # changes the layer.
     build_attributes = ()
+    # Subset of `build_attributes` that a layer's `build()` may set after
+    # calling `quantized_build()` (checked when `build()` returns instead).
+    deferred_build_attributes = ()
 
     def __init__(self, layer):
         self.layer = layer
@@ -289,19 +292,7 @@ class ProjectionGeometry(QuantizationGeometry):
 
     family = "projection"
     build_attributes = ("kernel_shape", "bias", "activation")
-
-    def _validated_kernel_shape(self):
-        kernel_shape = self.layer.kernel_shape
-        if isinstance(kernel_shape, (str, bytes, Iterator)) or not isinstance(
-            kernel_shape, Iterable
-        ):
-            raise ValueError(
-                f"Layer '{self.layer.name}' (of type "
-                f"'{type(self.layer).__name__}') must record `kernel_shape` "
-                "as a tuple of dimensions. "
-                f"Received: kernel_shape={kernel_shape!r}"
-            )
-        return tuple(kernel_shape)
+    deferred_build_attributes = ("bias",)
 
     def _check_float_weight(self):
         layer = self.layer
@@ -311,7 +302,7 @@ class ProjectionGeometry(QuantizationGeometry):
                 f"Layer '{layer.name}' (of type '{type(layer).__name__}') "
                 "does not define `_kernel`, so it cannot be quantized."
             )
-        declared_shape = self._validated_kernel_shape()
+        declared_shape = self.weight_shape
         actual_shape = tuple(kernel.shape)
         if actual_shape != declared_shape:
             raise ValueError(
@@ -327,7 +318,19 @@ class ProjectionGeometry(QuantizationGeometry):
         Quantized storage may be packed or flattened, so this is the
         logical shape every strategy reads rather than a variable's shape.
         """
-        return tuple(self.layer.kernel_shape)
+        kernel_shape = self.layer.kernel_shape
+        if isinstance(kernel_shape, tuple):
+            return kernel_shape
+        if isinstance(kernel_shape, (str, bytes, Iterator)) or not isinstance(
+            kernel_shape, Iterable
+        ):
+            raise ValueError(
+                f"Layer '{self.layer.name}' (of type "
+                f"'{type(self.layer).__name__}') must record `kernel_shape` "
+                "as a tuple of dimensions. "
+                f"Received: kernel_shape={kernel_shape!r}"
+            )
+        return tuple(kernel_shape)
 
     def prepare(self):
         """Computes any layout analysis the geometry needs (idempotent)."""
@@ -560,13 +563,56 @@ class LookupGeometry(QuantizationGeometry):
     """Geometry of an embeddings table indexed by integer inputs."""
 
     family = "lookup"
+    build_attributes = ("input_dim", "output_dim")
 
     @property
     def weight_shape(self):
         return (self.layer.input_dim, self.layer.output_dim)
+
+    def _check_float_weight(self):
+        layer = self.layer
+        embeddings = getattr(layer, "_embeddings", None)
+        if embeddings is None:
+            raise NotImplementedError(
+                f"Layer '{layer.name}' (of type '{type(layer).__name__}') "
+                "does not define `_embeddings`, so it cannot be quantized."
+            )
+        declared_shape = self.weight_shape
+        actual_shape = tuple(embeddings.shape)
+        if actual_shape != declared_shape:
+            raise ValueError(
+                f"Layer '{layer.name}' (of type '{type(layer).__name__}') "
+                f"has shape {declared_shape} from `input_dim`/`output_dim`, "
+                f"but its float `_embeddings` has shape {actual_shape}."
+            )
 
 
 class ReversibleLookupGeometry(LookupGeometry):
     """Lookup geometry with a reverse projection (`ReversibleEmbedding`)."""
 
     reversible = True
+    build_attributes = LookupGeometry.build_attributes + (
+        "tie_weights",
+        "reverse_dtype",
+        "logit_soft_cap",
+    )
+
+    def _check_float_weight(self):
+        super()._check_float_weight()
+        layer = self.layer
+        if not layer.tie_weights:
+            reverse_embeddings = getattr(layer, "reverse_embeddings", None)
+            if reverse_embeddings is None:
+                raise ValueError(
+                    f"Layer '{layer.name}' (of type '{type(layer).__name__}') "
+                    "is untied (`tie_weights=False`) but does not define "
+                    "`reverse_embeddings`, so it cannot be quantized."
+                )
+            expected_shape = (layer.output_dim, layer.input_dim)
+            actual_shape = tuple(reverse_embeddings.shape)
+            if actual_shape != expected_shape:
+                raise ValueError(
+                    f"Layer '{layer.name}' (of type '{type(layer).__name__}') "
+                    f"expects `reverse_embeddings` of shape {expected_shape}, "
+                    f"but got shape {actual_shape}."
+                )
