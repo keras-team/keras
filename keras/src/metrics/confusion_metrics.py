@@ -563,7 +563,13 @@ class SensitivitySpecificityBase(Metric):
     """
 
     def __init__(
-        self, value, num_thresholds=200, class_id=None, name=None, dtype=None
+        self,
+        value,
+        num_thresholds=200,
+        class_id=None,
+        name=None,
+        dtype=None,
+        from_logits=False,
     ):
         super().__init__(name=name, dtype=dtype)
         # Metric should be maximized during optimization.
@@ -576,6 +582,7 @@ class SensitivitySpecificityBase(Metric):
             )
         self.value = value
         self.class_id = class_id
+        self.from_logits = from_logits
 
         # Compute `num_thresholds` thresholds in [0, 1]
         if num_thresholds == 1:
@@ -620,6 +627,8 @@ class SensitivitySpecificityBase(Metric):
                 Can be a tensor whose rank is either 0, or the same rank as
                 `y_true`, and must be broadcastable to `y_true`.
         """
+        if self.from_logits:
+            y_pred = activations.sigmoid(y_pred)
         metrics_utils.update_confusion_matrix_variables(
             {
                 metrics_utils.ConfusionMatrix.TRUE_POSITIVES: self.true_positives,  # noqa: E501
@@ -643,7 +652,7 @@ class SensitivitySpecificityBase(Metric):
         self.false_negatives.assign(backend.ops.numpy.zeros((num_thresholds,)))
 
     def get_config(self):
-        config = {"class_id": self.class_id}
+        config = {"class_id": self.class_id, "from_logits": self.from_logits}
         base_config = super().get_config()
         return {**base_config, **config}
 
@@ -707,10 +716,11 @@ class SensitivityAtSpecificity(SensitivitySpecificityBase):
             `num_classes` is the last dimension of predictions.
         name: (Optional) string name of the metric instance.
         dtype: (Optional) data type of the metric result.
-
+        from_logits: (Optional) bool indicating whether `y_pred` is a logit
+            tensor. By default, we assume that `y_pred` encodes a probability
+            distribution.
     Example:
-
-    >>> m = keras.metrics.SensitivityAtSpecificity(0.5)
+        >>> m = keras.metrics.SensitivityAtSpecificity(0.5)
     >>> m.update_state([0, 0, 0, 1, 1], [0, 0.3, 0.8, 0.3, 0.8])
     >>> m.result()
     0.5
@@ -738,6 +748,7 @@ class SensitivityAtSpecificity(SensitivitySpecificityBase):
         class_id=None,
         name=None,
         dtype=None,
+        from_logits=False,
     ):
         if specificity < 0 or specificity > 1:
             raise ValueError(
@@ -752,6 +763,7 @@ class SensitivityAtSpecificity(SensitivitySpecificityBase):
             class_id=class_id,
             name=name,
             dtype=dtype,
+            from_logits=from_logits,
         )
 
     def result(self):
@@ -811,10 +823,11 @@ class SpecificityAtSensitivity(SensitivitySpecificityBase):
             `num_classes` is the last dimension of predictions.
         name: (Optional) string name of the metric instance.
         dtype: (Optional) data type of the metric result.
-
+        from_logits: (Optional) bool indicating whether `y_pred` is a logit
+            tensor. By default, we assume that `y_pred` encodes a probability
+            distribution.
     Example:
-
-    >>> m = keras.metrics.SpecificityAtSensitivity(0.5)
+        >>> m = keras.metrics.SpecificityAtSensitivity(0.5)
     >>> m.update_state([0, 0, 0, 1, 1], [0, 0.3, 0.8, 0.3, 0.8])
     >>> m.result()
     0.66666667
@@ -842,6 +855,7 @@ class SpecificityAtSensitivity(SensitivitySpecificityBase):
         class_id=None,
         name=None,
         dtype=None,
+        from_logits=False,
     ):
         if sensitivity < 0 or sensitivity > 1:
             raise ValueError(
@@ -856,6 +870,7 @@ class SpecificityAtSensitivity(SensitivitySpecificityBase):
             class_id=class_id,
             name=name,
             dtype=dtype,
+            from_logits=from_logits,
         )
 
     def result(self):
@@ -906,10 +921,11 @@ class PrecisionAtRecall(SensitivitySpecificityBase):
             `num_classes` is the last dimension of predictions.
         name: (Optional) string name of the metric instance.
         dtype: (Optional) data type of the metric result.
-
+        from_logits: (Optional) bool indicating whether `y_pred` is a logit
+            tensor. By default, we assume that `y_pred` encodes a probability
+            distribution.
     Example:
-
-    >>> m = keras.metrics.PrecisionAtRecall(0.5)
+        >>> m = keras.metrics.PrecisionAtRecall(0.5)
     >>> m.update_state([0, 0, 0, 1, 1], [0, 0.3, 0.8, 0.3, 0.8])
     >>> m.result()
     0.5
@@ -931,7 +947,13 @@ class PrecisionAtRecall(SensitivitySpecificityBase):
     """
 
     def __init__(
-        self, recall, num_thresholds=200, class_id=None, name=None, dtype=None
+        self,
+        recall,
+        num_thresholds=200,
+        class_id=None,
+        name=None,
+        dtype=None,
+        from_logits=False,
     ):
         if recall < 0 or recall > 1:
             raise ValueError(
@@ -946,6 +968,7 @@ class PrecisionAtRecall(SensitivitySpecificityBase):
             class_id=class_id,
             name=name,
             dtype=dtype,
+            from_logits=from_logits,
         )
 
     def result(self):
@@ -996,10 +1019,11 @@ class RecallAtPrecision(SensitivitySpecificityBase):
             `num_classes` is the last dimension of predictions.
         name: (Optional) string name of the metric instance.
         dtype: (Optional) data type of the metric result.
-
+        from_logits: (Optional) bool indicating whether `y_pred` is a logit
+            tensor. By default, we assume that `y_pred` encodes a probability
+            distribution.
     Example:
-
-    >>> m = keras.metrics.RecallAtPrecision(0.8)
+        >>> m = keras.metrics.RecallAtPrecision(0.8)
     >>> m.update_state([0, 0, 1, 1], [0, 0.5, 0.3, 0.9])
     >>> m.result()
     0.5
@@ -1027,6 +1051,7 @@ class RecallAtPrecision(SensitivitySpecificityBase):
         class_id=None,
         name=None,
         dtype=None,
+        from_logits=False,
     ):
         if precision < 0 or precision > 1:
             raise ValueError(
@@ -1041,6 +1066,7 @@ class RecallAtPrecision(SensitivitySpecificityBase):
             class_id=class_id,
             name=name,
             dtype=dtype,
+            from_logits=from_logits,
         )
 
     def result(self):
