@@ -13,7 +13,9 @@ from keras.src.quantizers.awq_config import AWQConfig
 from keras.src.quantizers.geometry import LookupGeometry
 from keras.src.quantizers.geometry import ProjectionGeometry
 from keras.src.quantizers.gptq_config import GPTQConfig
+from keras.src.quantizers.modes.calibration import GPTQStrategy
 from keras.src.quantizers.quantization_config import QuantizationConfig
+from keras.src.quantizers.quantization_test_utils import Pointwise1D
 
 
 class StrategyRegistryTest(testing.TestCase):
@@ -31,7 +33,7 @@ class StrategyRegistryTest(testing.TestCase):
 
     def test_register_requires_name(self):
         class Nameless(strategy_registry.QuantizationStrategy):
-            requires_config = True
+            pass
 
         with self.assertRaisesRegex(ValueError, "non-empty string `name`"):
             strategy_registry.register_quantization_strategy(Nameless)
@@ -39,7 +41,6 @@ class StrategyRegistryTest(testing.TestCase):
     def test_register_rejects_duplicates(self):
         class Duplicate(strategy_registry.QuantizationStrategy):
             name = "int8"
-            requires_config = True
 
         with self.assertRaisesRegex(ValueError, "already registered"):
             strategy_registry.register_quantization_strategy(Duplicate)
@@ -54,9 +55,8 @@ class StrategyRegistryTest(testing.TestCase):
         # built-in mode without capturing its policy strings.
         prefixed_name = name
 
-        class Prefixed(strategy_registry.QuantizationStrategy):
+        class Prefixed(ToyHalfStrategy):
             name = prefixed_name
-            requires_config = True
 
         strategy_registry.register_quantization_strategy(Prefixed)
         try:
@@ -72,13 +72,11 @@ class StrategyRegistryTest(testing.TestCase):
     def test_register_allows_custom_prefix_overlap(self):
         # Policy strings route by the exact mode name, so two modes may
         # share a prefix without ambiguity.
-        class Custom(strategy_registry.QuantizationStrategy):
+        class Custom(ToyHalfStrategy):
             name = "custom"
-            requires_config = True
 
-        class CustomTwo(strategy_registry.QuantizationStrategy):
+        class CustomTwo(ToyHalfStrategy):
             name = "custom2"
-            requires_config = True
 
         strategy_registry.register_quantization_strategy(Custom)
         try:
@@ -100,7 +98,6 @@ class StrategyRegistryTest(testing.TestCase):
 
         class Reserved(strategy_registry.QuantizationStrategy):
             name = reserved_name
-            requires_config = True
 
         with self.assertRaisesRegex(ValueError, error):
             strategy_registry.register_quantization_strategy(Reserved)
@@ -117,9 +114,8 @@ class StrategyRegistryTest(testing.TestCase):
         # not capture it.
         registered_name = mode_name
 
-        class Mode(strategy_registry.QuantizationStrategy):
+        class Mode(ToyHalfStrategy):
             name = registered_name
-            requires_config = True
 
         strategy_registry.register_quantization_strategy(Mode)
         try:
@@ -133,9 +129,8 @@ class StrategyRegistryTest(testing.TestCase):
         # Registering returns its argument, so a decorated strategy stays
         # a class and can still be subclassed.
         @strategy_registry.register_quantization_strategy
-        class Decorated(strategy_registry.QuantizationStrategy):
+        class Decorated(ToyHalfStrategy):
             name = "decorated"
-            requires_config = True
 
         try:
             self.assertIsInstance(Decorated, type)
@@ -148,15 +143,98 @@ class StrategyRegistryTest(testing.TestCase):
         finally:
             strategy_registry.unregister_quantization_strategy("decorated")
 
-    def test_register_requires_config_source(self):
-        # A mode must be able to produce a config: via config_cls, via
-        # requires_config (explicit config mandatory), or by overriding
-        # default_config. Registration fails otherwise, not first use.
-        class NoConfig(strategy_registry.QuantizationStrategy):
-            name = "noconfig"
+    @parameterized.named_parameters(
+        ("config_cls", {"config_cls": None}, "`config_cls`"),
+        ("geometry_families", {"geometry_families": ()}, "`geometry_families`"),
+        (
+            "geometry_families_none",
+            {"geometry_families": None},
+            "`geometry_families`",
+        ),
+        (
+            "geometry_families_string",
+            {"geometry_families": "projection"},
+            "`geometry_families`",
+        ),
+        (
+            "build",
+            {"build": strategy_registry.QuantizationStrategy.build},
+            "`build`",
+        ),
+        ("build_none", {"build": None}, "`build`"),
+        (
+            "call",
+            {"call": strategy_registry.QuantizationStrategy.call},
+            "`call`",
+        ),
+        ("call_none", {"call": None}, "`call`"),
+        (
+            "quantize",
+            {"quantize": strategy_registry.QuantizationStrategy.quantize},
+            "`quantize`",
+        ),
+        ("quantize_none", {"quantize": None}, "`quantize`"),
+    )
+    def test_register_refuses_an_incomplete_strategy(self, attributes, missing):
+        incomplete = type(
+            "Incomplete",
+            (ToyHalfStrategy,),
+            {"name": "incomplete", **attributes},
+        )
+        self.addCleanup(
+            strategy_registry.unregister_quantization_strategy, "incomplete"
+        )
+        with self.assertRaisesRegex(ValueError, f"does not define {missing}"):
+            strategy_registry.register_quantization_strategy(incomplete)
+        self.assertFalse(strategy_registry.is_registered("incomplete"))
 
-        with self.assertRaisesRegex(ValueError, "must define `config_cls`"):
-            strategy_registry.register_quantization_strategy(NoConfig)
+    @parameterized.named_parameters(
+        ("policy_cls", "policy_cls"),
+        ("calibrator_cls", "calibrator_cls"),
+    )
+    def test_register_refuses_a_calibration_mode_without(self, attribute):
+        incomplete = type(
+            "Incomplete",
+            (GPTQStrategy,),
+            {"name": "incomplete", attribute: None},
+        )
+        self.addCleanup(
+            strategy_registry.unregister_quantization_strategy, "incomplete"
+        )
+        with self.assertRaisesRegex(
+            ValueError, f"does not define `{attribute}`"
+        ):
+            strategy_registry.register_quantization_strategy(incomplete)
+        self.assertFalse(strategy_registry.is_registered("incomplete"))
+
+    @parameterized.named_parameters(
+        ("inherited_encode", {}),
+        ("encode_none", {"encode": None}),
+    )
+    def test_register_refuses_a_lora_mode_with_a_view_and_no_encode(
+        self, extra
+    ):
+        class ViewNoEncode(ToyHalfStrategy):
+            name = "view_no_encode"
+
+            def quantized_weight(self, layer):
+                return None
+
+        candidate = type("ViewNoEncodeCase", (ViewNoEncode,), extra)
+        self.addCleanup(
+            strategy_registry.unregister_quantization_strategy,
+            "view_no_encode",
+        )
+        with self.assertRaisesRegex(ValueError, "does not define `encode`"):
+            strategy_registry.register_quantization_strategy(candidate)
+        self.assertFalse(strategy_registry.is_registered("view_no_encode"))
+
+        # Without LoRA, the save never merges, so `encode` is not needed.
+        class ViewNoLoRA(candidate):
+            supports_lora = False
+
+        strategy_registry.register_quantization_strategy(ViewNoLoRA)
+        self.assertTrue(strategy_registry.is_registered("view_no_encode"))
 
 
 class PolicyCodecCorpusTest(testing.TestCase):
@@ -374,7 +452,11 @@ class ToyDense(layers.Dense):
 
 
 class ToyModeRegistrationTest(testing.TestCase):
-    """End-to-end test of a new mode: a strategy and a spec entry."""
+    """Registry dispatch, through a toy strategy and a spec entry.
+
+    The registration mechanism accepts the toy strategy, but Keras neither
+    supports nor documents modes beyond the built-in ones.
+    """
 
     def setUp(self):
         super().setUp()
@@ -565,3 +647,41 @@ class ProjectionOnlyModeTest(testing.TestCase):
         self.assertIsNone(model.get_layer("emb").quantization_mode)
         self.assertEqual(model.get_layer("proj").quantization_mode, "float8")
         model(np.array([[1, 2, 3]]))
+
+    def test_ternary_refuses_a_kernel_that_is_not_2d(self):
+        layer = Pointwise1D(4)
+        layer.build((None, 5, 6))
+        original_kernel = layer._kernel
+        kernel_values = ops.convert_to_numpy(original_kernel)
+        x = np.ones((2, 5, 6), "float32")
+        expected = layer(x)
+        with self.assertRaisesRegex(NotImplementedError, "only a 2-D kernel"):
+            layer.quantize("ternary")
+        self.assertIsNone(layer.quantization_mode)
+        self.assertIsNone(layer.quantization_config)
+        self.assertFalse(layer._is_quantized)
+        self.assertIs(layer._kernel, original_kernel)
+        self.assertAllEqual(layer._kernel, kernel_values)
+        self.assertAllClose(layer(x), expected)
+
+    def test_ternary_build_refuses_a_kernel_that_is_not_2d(self):
+        layer = Pointwise1D(4, dtype="ternary_from_float32")
+        with self.assertRaisesRegex(NotImplementedError, "only a 2-D kernel"):
+            layer.build((None, 5, 6))
+
+    def test_model_quantize_skips_a_kernel_that_is_not_2d(self):
+        model = models.Sequential(
+            [
+                layers.Input((5, 6)),
+                Pointwise1D(4, name="pointwise"),
+                layers.Dense(3, name="dense"),
+            ]
+        )
+        pointwise = model.get_layer("pointwise")
+        dense = model.get_layer("dense")
+        report = model.quantize("ternary", verbose=False)
+        self.assertIn((pointwise.path, report.SKIP_NO_SUPPORT), report.skipped)
+        self.assertIn(dense.path, [path for path, *_ in report.quantized])
+        self.assertIsNone(pointwise.quantization_mode)
+        self.assertEqual(dense.quantization_mode, "ternary")
+        model(np.ones((2, 5, 6), "float32"))

@@ -253,6 +253,15 @@ class Layer(BackendLayer, Operation):
                 # policy name and the config it holds, which must agree.
                 obj._check_config_matches_policy(obj.quantization_config)
                 original_build_method(*args, **kwargs)
+                if obj._is_quantized:
+                    geometry = obj._quantization_geometry()
+                    if geometry is not None:
+                        try:
+                            obj._check_quantized_build_attributes(geometry)
+                        except ValueError:
+                            obj._is_quantized = False
+                            obj.built = False
+                            raise
             # Record build config.
             signature = inspect.signature(original_build_method)
             obj._build_shapes_dict = signature.bind(*args, **kwargs).arguments
@@ -1448,16 +1457,21 @@ class Layer(BackendLayer, Operation):
                 "quantization."
             )
 
-    def _check_quantized_build_attributes(self, geometry):
-        """Raises if `build()` did not set an attribute `geometry` reads."""
-        missing = [a for a in geometry.build_attributes if not hasattr(self, a)]
+    def _check_quantized_build_attributes(self, geometry, before_build=False):
+        """Raises if the layer lacks an attribute `geometry` reads."""
+        required = geometry.build_attributes
+        if before_build:
+            deferred = geometry.deferred_build_attributes
+            required = tuple(a for a in required if a not in deferred)
+        missing = [a for a in required if not hasattr(self, a)]
         if missing:
             raise ValueError(
                 f"Layer '{self.name}' (of type '{type(self).__name__}') "
-                f"cannot be quantized: its `build()` did not set "
-                f"{', '.join(missing)}. "
-                "A subclass that overrides `build()` must call "
-                "`super().build()`."
+                f"cannot be quantized: it did not set {', '.join(missing)}. "
+                f"Its {type(geometry).__name__} reads "
+                f"{', '.join(geometry.build_attributes)} from the layer; a "
+                "subclass of a built-in layer that overrides `build()` must "
+                "also call `super().build()`."
             )
 
     def quantized_build(self, input_shape, mode, config=None):
@@ -1467,6 +1481,17 @@ class Layer(BackendLayer, Operation):
                 # The layer has no quantization support at all.
                 raise self._not_implemented_error(self.quantized_build)
             raise self._quantization_mode_error(mode)
+        if not self.built:
+            geometry = strategy.require_geometry(self)
+            self._check_quantized_build_attributes(geometry, before_build=True)
+            declared_shape = geometry.weight_shape
+            if tuple(input_shape) != declared_shape:
+                raise ValueError(
+                    f"Layer '{self.name}' (of type '{type(self).__name__}') "
+                    f"has `weight_shape={declared_shape}` (from "
+                    "`kernel_shape` or table dimensions), but "
+                    f"`quantized_build` received shape {tuple(input_shape)}."
+                )
         if config is not None:
             # The config the variables are built from is the one the layer
             # reports afterwards, whichever path called this.
@@ -1553,6 +1578,7 @@ class Layer(BackendLayer, Operation):
         if strategy is None or not self._supports_quantization_mode(strategy):
             raise self._quantization_mode_error(mode)
         self._check_quantized_build_attributes(geometry)
+        geometry._check_float_weight()
         strategy.check_quantizable(self)
         if self.lora_enabled:
             self._check_lora_supported(mode)
