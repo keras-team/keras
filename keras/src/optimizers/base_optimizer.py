@@ -299,8 +299,8 @@ class BaseOptimizer(KerasSaveable):
         """Add an optimizer variable from the model variable.
 
         Create an optimizer variable based on the information of model variable.
-        For example, in SGD optimizer momemtum, for each model variable, a
-        corresponding momemtum variable is created of the same shape and dtype.
+        For example, in SGD optimizer momentum, for each model variable, a
+        corresponding momentum variable is created of the same shape and dtype.
 
         Args:
             reference_variable: `keras.Variable`. The corresponding model
@@ -309,7 +309,7 @@ class BaseOptimizer(KerasSaveable):
                 be created. If not provided, it will be set to `"var"`. The
                 variable name will follow the pattern
                 `{variable_name}_{reference_variable.name}`,
-                e.g., `momemtum/dense_1`. Defaults to `None`.
+                e.g., `momentum/dense_1`. Defaults to `None`.
             initializer: Initializer object to use to populate the initial
                 variable value, or string name of a built-in initializer
                 (e.g. `"random_normal"`). If unspecified, defaults to
@@ -340,8 +340,8 @@ class BaseOptimizer(KerasSaveable):
         """Add optimizer variables from the list of trainable model variables.
 
         Create an optimizer variable based on the information of the supplied
-        model variables.  For example, in SGD optimizer momemtum, for each model
-        variable, a corresponding momemtum variable is created of the same shape
+        model variables.  For example, in SGD optimizer momentum, for each model
+        variable, a corresponding momentum variable is created of the same shape
         and dtype.
 
         Note that trainable variables with `v.overwrite_with_gradient == True`
@@ -356,7 +356,7 @@ class BaseOptimizer(KerasSaveable):
                 list of strings, will create an optimizer variable for each
                 prefix.  The variable name will follow the pattern
                 `{variable_name}_{trainable_variable.name}`, e.g.,
-                `momemtum/dense_1`.
+                `momentum/dense_1`.
             initializer: Initializer object(s) to use to populate the initial
                 variable value(s), or string name of a built-in initializer
                 (e.g. `"random_normal"`). If unspecified, defaults to
