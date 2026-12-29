@@ -8,9 +8,10 @@ numpy<2.6
 --extra-index-url https://download.pytorch.org/whl/cpu
 torch
 
+# Let pip see the JAX constraints from jax2onnx before selecting jax[tpu].
+-r requirements-common.txt
+
 # JAX with TPU support.
 --find-links https://storage.googleapis.com/jax-releases/libtpu_releases.html
 jax[tpu]
 flax
-
--r requirements-common.txt
