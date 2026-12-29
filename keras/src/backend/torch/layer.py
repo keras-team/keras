@@ -63,3 +63,15 @@ class TorchLayer(torch.nn.Module):
         if hasattr(self, "_torch_params"):
             if variable.path in self.torch_params:
                 self.torch_params.pop(variable.path)
+
+    def _get_backend_tracking_state(self):
+        # PyTorch registers child modules outside `vars(self)`.
+        return dict(self.named_children())
+
+    def _restore_backend_tracking_state(self, state):
+        children = dict(self.named_children())
+        for name in children.keys() - state.keys():
+            delattr(self, name)
+        for name, module in state.items():
+            if getattr(self, name, None) is not module:
+                setattr(self, name, module)

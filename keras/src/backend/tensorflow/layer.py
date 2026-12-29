@@ -150,3 +150,10 @@ class TFLayer(KerasAutoTrackable):
             return self(inputs)
 
         return serving_default
+
+    def _get_backend_tracking_state(self):
+        # Names of attributes holding tracked collections for SavedModel export.
+        return list(self._tracked)
+
+    def _restore_backend_tracking_state(self, state):
+        self._tracked[:] = state

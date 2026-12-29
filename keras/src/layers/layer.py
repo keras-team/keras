@@ -849,21 +849,20 @@ class Layer(BackendLayer, Operation):
         try:
             yield
         except BaseException:
+            self._dtype_policy = previous
             if in_map:
                 previous._set_layer_policy(self.path, previous_entry)
-            else:
-                self._dtype_policy = previous
             raise
 
     @dtype_policy.setter
     def dtype_policy(self, value):
         policy = dtype_policies.get(value)
         previous = self._dtype_policy
-        in_map = isinstance(previous, DTypePolicyMap) and bool(self.path)
-        # Assigning a layer's own DTypePolicyMap back to itself must not
-        # insert the map as an entry inside itself.
-        if in_map and policy is previous:
-            return
+        in_map = (
+            isinstance(previous, DTypePolicyMap)
+            and bool(self.path)
+            and not isinstance(policy, DTypePolicyMap)
+        )
         # Only the check of a quantized layer reads its previous policy. A
         # `DTypePolicyMap` whose keys match the path ambiguously raises on
         # that read, and the exact key stored below resolves it.
@@ -880,13 +879,24 @@ class Layer(BackendLayer, Operation):
             ):
                 # The variables of the current mode exist, so only the
                 # source dtype of the policy may change.
-                changed = [
-                    f"{name} ({getattr(previous_own, name, None)!r} -> "
-                    f"{getattr(policy, name, None)!r})"
-                    for name in _QUANTIZATION_POLICY_ATTRIBUTES
-                    if getattr(policy, name, None)
-                    != getattr(previous_own, name, None)
-                ]
+                # On legacy bare "int4" policies (`block_size` absent -> None),
+                # `None` and `-1` both mean per-channel unless an explicit
+                # config chose grouped quantization.
+                both_int4_per_channel = (
+                    previous_own.quantization_mode == "int4"
+                    and policy.quantization_mode == "int4"
+                    and getattr(self.quantization_config, "block_size", None)
+                    in (None, -1)
+                )
+                changed = []
+                for name in _QUANTIZATION_POLICY_ATTRIBUTES:
+                    old = getattr(previous_own, name, None)
+                    new = getattr(policy, name, None)
+                    if name == "block_size" and both_int4_per_channel:
+                        old = -1 if old is None else old
+                        new = -1 if new is None else new
+                    if old != new:
+                        changed.append(f"{name} ({old!r} -> {new!r})")
                 if changed:
                     raise ValueError(
                         f"Layer '{self.name}' is quantized with "
@@ -1657,17 +1667,7 @@ class Layer(BackendLayer, Operation):
             "non_trainable_variables": list(self._non_trainable_variables),
         }
         tracked_layers = list(self._layers)
-        # On PyTorch, child modules are registered outside `vars(self)`.
-        child_modules = (
-            dict(self.named_children())
-            if backend.backend() == "torch"
-            else None
-        )
-        # On TensorFlow, the names of the attributes that hold a tracked
-        # collection, which a SavedModel export reads.
-        tracked_names = (
-            list(self._tracked) if hasattr(self, "_tracked") else None
-        )
+        backend_state = self._get_backend_tracking_state()
         self._tracker.unlock()
         try:
             with self._preserve_dtype_policy_on_error():
@@ -1676,40 +1676,32 @@ class Layer(BackendLayer, Operation):
                 self._finalize_quantization_policy(strategy, config)
         except BaseException:
             self._restore_quantization_state(
-                attributes,
-                tracked,
-                tracked_layers,
-                tracked_names,
-                child_modules,
+                attributes, tracked, tracked_layers, backend_state
             )
             raise
         finally:
             self._tracker.lock()
 
     def _restore_quantization_state(
-        self, attributes, tracked, tracked_layers, tracked_names, child_modules
+        self, attributes, tracked, tracked_layers, backend_state
     ):
         """Puts the layer back in the state `quantize` recorded.
 
         A failed quantization can delete the float weight, create the
         mode's variables and attributes, and record a config. This deletes
-        every attribute that `attributes` (a copy of `vars(self)`) does not
-        hold, removes any newly tracked sublayers or Torch child modules,
-        tracks the variables of `tracked` again in their stores and order,
-        and sets every other attribute back to its recorded value. On
-        TensorFlow it also sets `_tracked` back to `tracked_names`. A
-        TensorFlow checkpoint of the layer then holds only its float
-        variables, and a SavedModel export reads no deleted attribute.
+        every attribute added or replaced since `attributes` (a copy of
+        `vars(self)`) was recorded, removes newly tracked sublayers, tracks
+        the variables of `tracked` again in their stores and order, restores
+        the recorded attributes, and calls `_restore_backend_tracking_state`.
         """
         for name in set(vars(self)) - set(attributes):
             delattr(self, name)
-        if child_modules is not None:
-            for name in list(dict(self.named_children())):
-                if name not in child_modules:
-                    delattr(self, name)
-            for name, module in child_modules.items():
-                if getattr(self, name, None) is not module:
-                    setattr(self, name, module)
+        # Delete replaced attributes before re-tracking so backend checkpoint
+        # dependencies (for example on TensorFlow when overwriting with None)
+        # are cleared without touching the restored variables.
+        for name, old_value in attributes.items():
+            if getattr(self, name, old_value) is not old_value:
+                delattr(self, name)
         previous_layer_ids = {id(layer) for layer in tracked_layers}
         for layer in list(self._layers):
             if id(layer) not in previous_layer_ids:
@@ -1723,10 +1715,9 @@ class Layer(BackendLayer, Operation):
                 self._tracker.add_to_store(store, variable)
                 self._post_track_variable(variable)
         for name, value in attributes.items():
-            if name not in vars(self) or vars(self)[name] is not value:
+            if name not in vars(self):
                 setattr(self, name, value)
-        if tracked_names is not None:
-            self._tracked[:] = tracked_names
+        self._restore_backend_tracking_state(backend_state)
 
     def _quantization_geometry(self):
         """Returns this layer's quantization geometry, or `None`.
@@ -1848,7 +1839,8 @@ class Layer(BackendLayer, Operation):
         if mode not in spec:
             raise self._quantization_mode_error(mode)
         # Preserve checkpoint indices while checking the primary weight first,
-        # even for custom specs that list another variable before it.
+        # even for specs that list another variable before it (GPTQ, AWQ).
+        primary_weights = (name, f"quantized_{name}")
         assignments = []
         for entry in spec[mode]:
             target = self._serialized_attribute(
@@ -1857,14 +1849,14 @@ class Layer(BackendLayer, Operation):
             if target is None:
                 continue
             assignment = (str(len(assignments)), entry, target)
-            if entry == name:
+            if entry in primary_weights:
                 assignments.insert(0, assignment)
             else:
                 assignments.append(assignment)
         for key, entry, target in assignments:
             value = store[key]
             if (
-                entry == name
+                entry in primary_weights
                 and hasattr(target, "dtype")
                 and hasattr(value, "dtype")
             ):

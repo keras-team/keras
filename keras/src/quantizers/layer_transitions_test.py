@@ -271,14 +271,93 @@ class LayerTransitionsTest(testing.TestCase):
         self.assertEqual(layer.compute_dtype, "bfloat16")
         self.assertAllClose(layer(inputs), expected, rtol=1e-2, atol=1e-2)
 
-    def test_parameter_check_reads_no_policy_name(self):
-        # The check compares the mode and its parameters, not the policy
-        # name.
+    def test_replacing_policy_map_replaces_instead_of_nesting(self):
+        old_map = dtype_policies.DTypePolicyMap("float32")
+        old_map["d"] = "float32"
+        old_entry = old_map["d"]
+        layer = layers.Dense(4, name="d", dtype=old_map)
+        inputs = np.ones((2, 8), "float32")
+        layer.build((None, 8))
+
+        quantized_map = dtype_policies.DTypePolicyMap("float32")
+        quantized_map["d"] = "int4/4_from_float32"
+        layer.dtype_policy = quantized_map
+        self.assertIs(layer.dtype_policy, quantized_map)
+        self.assertIs(old_map["d"], old_entry)
+        self.assertEqual(layer.quantization_mode, "int4")
+        self.assertEqual(layer.compute_dtype, "float32")
+        self.assertEqual(tuple(layer.kernel_scale.shape), (2, 4))
+
+        source_map = dtype_policies.DTypePolicyMap("float32")
+        source_map["d"] = "int4/4_from_mixed_bfloat16"
+        layer.dtype_policy = source_map
+        self.assertIs(layer.dtype_policy, source_map)
+        self.assertEqual(layer.quantization_mode, "int4")
+        self.assertEqual(layer.compute_dtype, "bfloat16")
+        self.assertEqual(quantized_map["d"].name, "int4/4_from_float32")
+
+        snapshot = self._snapshot(layer, inputs)
+        bad_map = dtype_policies.DTypePolicyMap("float32")
+        bad_map["d"] = "int4/-1_from_float32"
+        with self.assertRaisesRegex(ValueError, "only its source dtype"):
+            layer.dtype_policy = bad_map
+        self.assertIs(layer.dtype_policy, source_map)
+        self.assertEqual(source_map["d"].name, "int4/4_from_mixed_bfloat16")
+        self.assertUnchanged(layer, inputs, snapshot)
+
+        plain_layer = layers.Dense(4, name="p", dtype=old_map)
+        plain_layer.build((None, 8))
+        plain_map = dtype_policies.DTypePolicyMap("float32")
+        plain_map["p"] = "mixed_bfloat16"
+        plain_layer.dtype_policy = plain_map
+        self.assertIs(plain_layer.dtype_policy, plain_map)
+        self.assertEqual(plain_layer.compute_dtype, "bfloat16")
+        self.assertNotIn("p", old_map)
+
+    @parameterized.named_parameters(
+        (
+            "bare_to_canonical",
+            "int4_from_float32",
+            "int4/-1_from_mixed_bfloat16",
+        ),
+        (
+            "canonical_to_bare",
+            "int4/-1_from_float32",
+            "int4_from_mixed_bfloat16",
+        ),
+    )
+    def test_legacy_bare_int4_accepts_canonical_per_channel_source_change(
+        self, initial_policy, target_policy
+    ):
+        layer, inputs = _built("dense")
+        layer.dtype_policy = initial_policy
+        scale_before = layer.kernel_scale
+        expected = ops.convert_to_numpy(layer(inputs)).copy()
+        layer.dtype_policy = target_policy
+        self.assertEqual(layer.quantization_mode, "int4")
+        self.assertEqual(layer.compute_dtype, "bfloat16")
+        self.assertIs(layer.kernel_scale, scale_before)
+        self.assertAllClose(layer(inputs), expected, rtol=1e-2, atol=1e-2)
+
+    def test_grouped_bare_int4_rejects_per_channel_source_change(self):
+        layer = layers.Dense(
+            6,
+            dtype="int4_from_float32",
+            quantization_config=Int4QuantizationConfig(block_size=4),
+        )
+        inputs = np.ones((2, 8), "float32")
+        layer.build((None, 8))
+        snapshot = self._snapshot(layer, inputs)
+        with self.assertRaisesRegex(ValueError, "only its source dtype"):
+            layer.dtype_policy = "int4/-1_from_mixed_bfloat16"
+        self.assertEqual(layer.dtype_policy.name, "int4_from_float32")
+        self.assertUnchanged(layer, inputs, snapshot)
+
+    def test_policy_map_preserves_int4_block_size(self):
         policy_map = dtype_policies.DTypePolicyMap()
         policy_map["d"] = "int4/4_from_float32"
         layer = layers.Dense(4, name="d", dtype=policy_map)
         layer.build((None, 8))
-        policy_map.get_config()
         entry = policy_map["d"]
         with self.assertRaisesRegex(ValueError, "only its source dtype"):
             layer.dtype_policy = "int4/-1_from_float32"
@@ -361,8 +440,16 @@ class LayerTransitionsTest(testing.TestCase):
         self.assertIsNone(layer.quantization_config)
         self.assertFalse(layer._is_quantized)
 
-    def test_failed_quantize_untracks_layer_activation_quantizer(self):
+    @parameterized.named_parameters(
+        ("absent_attrs", False), ("predeclared_none", True)
+    )
+    def test_failed_quantize_untracks_layer_activation_quantizer(
+        self, predeclared_none
+    ):
         layer, inputs = _built("dense")
+        if predeclared_none:
+            layer.kernel_scale = None
+            layer.inputs_quantizer = None
         snapshot = self._snapshot(layer, inputs)
         children_before = (
             set(dict(layer.named_children()))
@@ -375,7 +462,11 @@ class LayerTransitionsTest(testing.TestCase):
         )
         with self.assertRaises(ValueError):
             layer.quantize(config=config)
-        self.assertFalse(hasattr(layer, "inputs_quantizer"))
+        if predeclared_none:
+            self.assertIsNone(layer.kernel_scale)
+            self.assertIsNone(layer.inputs_quantizer)
+        else:
+            self.assertFalse(hasattr(layer, "inputs_quantizer"))
         self.assertEqual(layer._flatten_layers(include_self=False), [])
         if children_before is not None:
             self.assertEqual(set(dict(layer.named_children())), children_before)
@@ -427,6 +518,31 @@ class LayerTransitionsTest(testing.TestCase):
         )
         model_b, _ = model(layers.Dense)
         status = tf.train.Checkpoint(model=model_b).restore(path)
+        status.assert_consumed()
+
+    @pytest.mark.skipif(
+        backend.backend() != "tensorflow",
+        reason="TensorFlow object-graph checkpoints.",
+    )
+    def test_restored_predeclared_none_attrs_checkpoint_like_float(self):
+        import tensorflow as tf
+
+        layer = _FailingFinalizeDense(6, name="d")
+        layer.kernel_scale = None
+        layer.inputs_quantizer = None
+        layer.build((None, 8))
+        config = Int8QuantizationConfig(activation_quantizer=_LayerQuantizer())
+        with self.assertRaisesRegex(RuntimeError, "Injected"):
+            layer.quantize(config=config, type_check=False)
+        self.assertIsNone(layer.kernel_scale)
+        self.assertIsNone(layer.inputs_quantizer)
+        self.assertEqual(layer._flatten_layers(include_self=False), [])
+        path = tf.train.Checkpoint(layer=layer).save(
+            os.path.join(self.get_temp_dir(), "predeclared_none")
+        )
+        clean = layers.Dense(6, name="d")
+        clean.build((None, 8))
+        status = tf.train.Checkpoint(layer=clean).restore(path)
         status.assert_consumed()
 
     @pytest.mark.skipif(
@@ -535,14 +651,28 @@ class LayerTransitionsTest(testing.TestCase):
         target.build((None, 8))
         if target_mode is not None:
             target.quantize(target_mode)
-        target.enable_lora(2)
+        target.enable_lora(2, b_initializer="ones")
         inputs = np.ones((2, 8), "float32")
-        before = [ops.convert_to_numpy(v).copy() for v in target.weights]
+        before = self._snapshot(target, inputs)
         with self.assertRaisesRegex(ValueError, "dtype"):
             target.load_own_variables(store)
-        for variable, value in zip(target.weights, before):
-            self.assertAllEqual(variable, value)
-        self.assertEqual(target(inputs).shape, (2, 6))
+        self.assertUnchanged(target, inputs, before)
+
+    @parameterized.named_parameters(("gptq", "gptq"), ("awq", "awq"))
+    def test_calibration_checkpoint_rejects_float_primary_weight_before_bias(
+        self, mode
+    ):
+        layer = layers.Dense(6, dtype=f"{mode}/4/4_from_float32")
+        inputs = np.ones((2, 8), "float32")
+        layer.build((None, 8))
+        snapshot = self._snapshot(layer, inputs)
+        store = {}
+        layer.save_own_variables(store)
+        store["0"] = np.ones(layer.bias.shape, "float32")
+        store["1"] = np.ones(layer.quantized_kernel.shape, "float32")
+        with self.assertRaisesRegex(ValueError, "quantized_kernel.*dtype"):
+            layer.load_own_variables(store)
+        self.assertUnchanged(layer, inputs, snapshot)
 
     @parameterized.named_parameters(
         ("float", "dense", None),
@@ -552,14 +682,23 @@ class LayerTransitionsTest(testing.TestCase):
     )
     def test_lora_layer_loads_its_merged_store(self, kind, mode):
         layer, inputs = _built(kind)
+        name = "embeddings" if kind == "embedding" else "kernel"
+        base_weight = getattr(layer, f"_{name}")
+        base_weight.assign(ops.ones(base_weight.shape, dtype=base_weight.dtype))
         if mode is not None:
             layer.quantize(mode)
-        layer.enable_lora(2)
+        base_output = ops.convert_to_numpy(layer(inputs)).copy()
+        layer.enable_lora(2, a_initializer="ones", b_initializer="ones")
+        expected_output = ops.convert_to_numpy(layer(inputs)).copy()
+        self.assertFalse(np.allclose(expected_output, base_output))
         store = {}
         layer.save_own_variables(store)
         target, _ = _built(kind)
         if mode is not None:
             target.quantize(mode)
-        target.enable_lora(2)
+        target.enable_lora(2, a_initializer="ones", b_initializer="ones")
         target.load_own_variables(store)
-        self.assertAllClose(target(inputs), layer(inputs))
+        self.assertAllClose(target(inputs), expected_output)
+        for suffix in ("a", "b"):
+            factor = getattr(target, f"lora_{name}_{suffix}")
+            self.assertAllEqual(factor, np.zeros(factor.shape, dtype="float32"))
