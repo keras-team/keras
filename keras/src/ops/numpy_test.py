@@ -5613,6 +5613,39 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
         )
 
     @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_trapezoid_negative_axis(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
+        y = np.random.random((2, 3, 4))
+        x = np.random.random((2, 3, 4))
+
+        for axis in [-1, -2, -3]:
+            self.assertAllClose(
+                knp.trapezoid(y, axis=axis), np.trapezoid(y, axis=axis)
+            )
+            self.assertAllClose(
+                knp.trapezoid(y, dx=0.5, axis=axis),
+                np.trapezoid(y, dx=0.5, axis=axis),
+            )
+            self.assertAllClose(
+                knp.trapezoid(y, x=x, axis=axis),
+                np.trapezoid(y, x=x, axis=axis),
+            )
+
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_trapezoid_1d_x(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
+        y = np.random.random((2, 3, 4))
+
+        for axis in [0, 1, -1, -2]:
+            x = np.cumsum(np.random.random((y.shape[axis],)))
+            self.assertAllClose(
+                knp.trapezoid(y, x=x, axis=axis),
+                np.trapezoid(y, x=x, axis=axis),
+            )
+
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
     def test_vander(self, backend_agnostic_ops):
         config._set_use_backend_agnostic_ops(backend_agnostic_ops)
         self.addCleanup(config._set_use_backend_agnostic_ops, False)
