@@ -613,6 +613,25 @@ class CompileLoss(losses_module.Loss):
                     f"Expected keys {self.output_names} in loss dict, but "
                     f"found loss.keys()={list(self._user_loss.keys())}"
                 )
+        elif (
+            self.output_names
+            and isinstance(loss_weights, dict)
+            and not isinstance(y_pred, dict)
+        ):
+            if set(self.output_names) == set(loss_weights.keys()):
+                loss_weights = [
+                    loss_weights[name] for name in self.output_names
+                ]
+            else:
+                raise ValueError(
+                    f"Expected keys {self.output_names} in loss_weights dict, "
+                    f"but found loss_weights.keys()={list(loss_weights.keys())}"
+                )
+
+        if not tree.is_nested(loss):
+            loss = tree.map_structure(lambda x: loss, y_pred)
+            if loss_weights is not None and not tree.is_nested(loss_weights):
+                loss_weights = tree.map_structure(lambda x: loss_weights, loss)
 
         # Pytree leaf container
         class WeightedLoss:
