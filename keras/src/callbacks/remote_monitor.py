@@ -58,11 +58,11 @@ class RemoteMonitor(Callback):
         send = {}
         send["epoch"] = epoch
         for k, v in logs.items():
-            # np.ndarray and np.generic are not scalar types
-            # therefore we must unwrap their scalar values and
-            # pass to the json-serializable dict 'send'
+            # np.ndarray and np.generic are not JSON-serializable, so we
+            # convert them to Python scalars, or to lists for vector-valued
+            # metrics such as `F1Score(average=None)`.
             if isinstance(v, (np.ndarray, np.generic)):
-                send[k] = v.item()
+                send[k] = v.item() if v.size == 1 else v.tolist()
             else:
                 send[k] = v
         try:

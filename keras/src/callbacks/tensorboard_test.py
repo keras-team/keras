@@ -14,6 +14,7 @@ from tensorboard.compat.proto import event_pb2
 from keras.src import callbacks
 from keras.src import layers
 from keras.src import losses
+from keras.src import metrics
 from keras.src import models
 from keras.src import ops
 from keras.src import optimizers
@@ -360,6 +361,36 @@ class TestTensorBoardV2(testing.TestCase):
                 ),
             },
         )
+
+    @pytest.mark.requires_trainable_backend
+    def test_tensorboard_vector_metrics(self):
+        model = models.Sequential([layers.Dense(3, activation="softmax")])
+        model.compile(
+            optimizer="sgd",
+            loss="categorical_crossentropy",
+            metrics=[metrics.F1Score()],
+        )
+        logdir, train_dir, validation_dir = self._get_log_dirs()
+        x = np.ones((4, 2))
+        y = np.eye(3)[[0, 1, 2, 0]]
+
+        model.fit(
+            x,
+            y,
+            batch_size=2,
+            validation_data=(x, y),
+            callbacks=[
+                callbacks.TensorBoard(logdir, update_freq=1),
+            ],
+            verbose=0,
+        )
+        summary_file = list_summaries(logdir)
+
+        tags = {(d.logdir, d.tag) for d in summary_file.scalars}
+        for i in range(3):
+            self.assertIn((train_dir, f"batch_f1_score_{i}"), tags)
+            self.assertIn((train_dir, f"epoch_f1_score_{i}"), tags)
+            self.assertIn((validation_dir, f"epoch_f1_score_{i}"), tags)
 
     @pytest.mark.requires_trainable_backend
     def test_tensorboard_learning_rate_schedules(self):

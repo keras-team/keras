@@ -57,6 +57,19 @@ class TerminateOnNaNTest(testing.TestCase):
                 monitor.root + monitor.path, json=send, headers=monitor.headers
             )
 
+    def test_RemoteMonitor_vector_metric(self):
+        if requests is None:
+            self.skipTest("`requests` required to run this test")
+
+        with mock.patch("requests.post") as requests_post:
+            monitor = callbacks.RemoteMonitor(send_as_json=True)
+            logs = {"f1_score": np.array([0.0, 0.5, 1.0])}
+            monitor.on_epoch_end(0, logs=logs)
+            send = {"epoch": 0, "f1_score": [0.0, 0.5, 1.0]}
+            requests_post.assert_called_once_with(
+                monitor.root + monitor.path, json=send, headers=monitor.headers
+            )
+
     def test_RemoteMonitorWithJsonPayload(self):
         if requests is None:
             self.skipTest("`requests` required to run this test")

@@ -261,6 +261,16 @@ class TensorBoard(Callback):
         return tensorboardx.SummaryWriter(log_dir, filename_suffix=suffix)
 
     def _write_scalar(self, writer, name, value, step):
+        # Metrics such as `F1Score(average=None)` return one value per class.
+        # Write each element as its own scalar.
+        if getattr(value, "shape", None):
+            value = ops.convert_to_numpy(value).reshape(-1)
+            if value.size > 1:
+                for i, element in enumerate(value):
+                    self._write_scalar(writer, f"{name}_{i}", element, step)
+                return
+            value = value[0]
+
         if tensorflow.available:
             with writer.as_default():
                 self.summary.scalar(name, value, step=step)
