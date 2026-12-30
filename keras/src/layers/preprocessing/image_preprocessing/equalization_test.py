@@ -141,11 +141,9 @@ class EqualizationTest(testing.TestCase):
         xs = (rng.random((2, 8, 8, 3)) * 255).astype(np.float32)
         expected = layer(xs)
 
-        # As the model output.
         model = models.Model(inputs, outputs)
         self.assertAllClose(model(xs), expected)
 
-        # Followed by another layer.
         model = models.Model(inputs, layers.Rescaling(1.0 / 255)(outputs))
         self.assertIn(layer, model.layers)
         self.assertAllClose(model(xs), ops.divide(expected, 255))
