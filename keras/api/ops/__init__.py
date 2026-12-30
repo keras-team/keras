@@ -110,6 +110,7 @@ from keras.src.ops.nn import normalize as normalize
 from keras.src.ops.nn import one_hot as one_hot
 from keras.src.ops.nn import polar as polar
 from keras.src.ops.nn import psnr as psnr
+from keras.src.ops.nn import ragged_dot as ragged_dot
 from keras.src.ops.nn import relu as relu
 from keras.src.ops.nn import relu6 as relu6
 from keras.src.ops.nn import rms_normalization as rms_normalization
