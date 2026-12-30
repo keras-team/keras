@@ -139,10 +139,13 @@ class CallbackList(Callback):
             self._executor = None
 
     def _async_dispatch(self, fn, *args):
+        pending = []
         for future in self._futures:
             if future.done():
                 future.result()
-                self._futures.remove(future)
+            else:
+                pending.append(future)
+        self._futures = pending
         future = self._executor.submit(fn, *args)
         self._futures.append(future)
 

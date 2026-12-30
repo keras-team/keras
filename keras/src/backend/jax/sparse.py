@@ -235,7 +235,7 @@ def elementwise_binary_union(linear, use_sparsify):
                             unique_indices=True,
                         )
                     else:
-                        ValueError(
+                        raise ValueError(
                             "Unsupported sparse format: "
                             f"{x1.__class__} and {x2.__class__}"
                         )
