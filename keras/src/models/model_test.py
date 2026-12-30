@@ -242,6 +242,16 @@ class ModelTest(testing.TestCase):
         )
         self.assertIsInstance(new_model, Functional)
 
+    def test_subclass_config_keeps_autocast(self):
+        class CustomModel(Model):
+            def __init__(self, **kwargs):
+                super().__init__(**kwargs)
+
+        model = CustomModel(autocast=False)
+        restored = CustomModel.from_config(model.get_config())
+        self.assertFalse(restored.autocast)
+        self.assertNotIn("autocast", CustomModel().get_config())
+
     def test_reviving_functional_from_config_custom_model(self):
         class CustomModel(Model):
             def __init__(self, *args, param=1, **kwargs):
