@@ -23,6 +23,7 @@ from keras.src.backend.common import KerasTensor
 from keras.src.backend.common import dtypes
 from keras.src.backend.common import result_type
 from keras.src.backend.common import standardize_dtype
+from keras.src.backend.common.backend_utils import probability_floor
 from keras.src.backend.torch.distributed_test_utils import (
     TorchDistributedTestMixin,
 )
@@ -2640,6 +2641,22 @@ class NNOpsCorrectnessTest(testing.TestCase):
         )
         self.assertAllClose(result, [0.001822, 0.000459, 0.169846])
 
+    def test_crossentropy_small_probabilities(self):
+        # Probabilities below `epsilon()` must not be clipped, otherwise the
+        # loss is constant and its gradient is zero for confident mistakes.
+        output = np.array([[1e-20, 1.0, 0.0]], dtype="float32")
+        expected = -np.log(1e-20)
+        result = knn.categorical_crossentropy(
+            np.array([[1.0, 0.0, 0.0]], dtype="float32"), output
+        )
+        self.assertAllClose(result, [expected], rtol=1e-5)
+        result = knn.sparse_categorical_crossentropy(np.array([0]), output)
+        self.assertAllClose(result, [expected], rtol=1e-5)
+        result = knn.binary_crossentropy(
+            np.array([1.0], dtype="float32"), output[0, :1]
+        )
+        self.assertAllClose(result, [expected], rtol=1e-5)
+
     @parameterized.named_parameters(
         named_product(
             target_dtype=[
@@ -2728,7 +2745,9 @@ class NNOpsCorrectnessTest(testing.TestCase):
         if from_logits:
             expected = [np.log(2.0 + np.e)]
         else:
-            expected = [-np.log(config.epsilon())]
+            # The zero probability of the target class is clipped at the
+            # probability floor of the float dtype `output` is cast to.
+            expected = [-np.log(probability_floor(expected_dtype))]
 
         for fn, op, t in (
             (knn.categorical_crossentropy, knn.CategoricalCrossentropy, target),
