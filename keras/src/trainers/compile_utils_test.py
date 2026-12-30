@@ -837,6 +837,122 @@ class TestCompileLoss(testing.TestCase):
         loss = compile_loss(y_true, y_pred)
         self.assertEqual(loss, 0.0)
 
+    @parameterized.named_parameters(
+        ("two_first", 2, 0),
+        ("two_last", 2, 1),
+        ("three_first", 3, 0),
+        ("three_middle", 3, 1),
+        ("three_last", 3, 2),
+    )
+    def test_partial_target_preserves_batch(self, output_count, active):
+        if output_count == 2:
+            prediction = np.array([[1.0], [2.0]], dtype="float32")
+            y_true = np.array([[2.0], [1.0]], dtype="float32")
+            expected = 1.0
+        else:
+            prediction = np.array([[1.0], [2.0], [-0.5]], dtype="float32")
+            y_true = np.array([[2.0], [1.0], [0.25]], dtype="float32")
+            expected = 41 / 48
+        y_pred = [prediction + 3 * (i + 1) for i in range(output_count)]
+        y_pred[active] = prediction
+        loss_conf = [None] * output_count
+        loss_conf[active] = "mse"
+        for target in ([y_true], y_true):
+            compile_loss = CompileLoss(loss=loss_conf)
+            # Both the lazy build and the subsequent call need the whole batch.
+            for _ in range(2):
+                self.assertAllClose(
+                    compile_loss(target, y_pred), expected, atol=2e-6
+                )
+
+    def test_target_leaf_with_empty_prediction_sibling(self):
+        y_true = np.array([[2.0], [1.0]], dtype="float32")
+        prediction = np.array([[1.0], [2.0]], dtype="float32")
+        for target in ([[], y_true], y_true):
+            compile_loss = CompileLoss(loss="mse")
+            self.assertAllClose(compile_loss(target, [[], prediction]), 1.0)
+
+    @parameterized.parameters((3, 2, 3), (2, 3, 2))
+    def test_partial_target_batch_transitions(self, *batch_sizes):
+        compile_loss = CompileLoss(
+            loss=[None, "mse"], output_names=["unused", "live"]
+        )
+        for step, batch_size in enumerate(batch_sizes):
+            prediction = np.arange(1, batch_size + 1, dtype="float32")[:, None]
+            y_true = prediction[::-1].copy() + step * 0.5
+            weight = np.arange(1, batch_size + 1, dtype="float32") + step
+            original_target, original_weight = y_true.copy(), weight.copy()
+            # Independent scalar arithmetic, with reduction by example count.
+            expected = (
+                sum(
+                    float(w) * (float(p) - float(y)) ** 2
+                    for w, p, y in zip(weight, prediction[:, 0], y_true[:, 0])
+                )
+                / batch_size
+            )
+            if step == 1:
+                target = (np.zeros_like(y_true), y_true)
+                predictions = (-prediction, prediction)
+            elif step == 2:
+                target = {"live": y_true, "unused": np.zeros_like(y_true)}
+                predictions = [-prediction, prediction]
+            else:
+                target = y_true
+                predictions = [-prediction, prediction]
+            self.assertAllClose(
+                compile_loss(target, predictions, weight), expected
+            )
+            self.assertAllEqual(y_true, original_target)
+            self.assertAllEqual(weight, original_weight)
+
+    def test_named_targets_preserve_output_association(self):
+        class NumericMSE(loss.Loss):
+            def __call__(self, y_true, y_pred, sample_weight=None):
+                # Diagnose a discarded name before Loss converts string data.
+                if isinstance(y_true, str):
+                    raise TypeError("Expected a numeric target")
+                return super().__call__(y_true, y_pred, sample_weight)
+
+            def call(self, y_true, y_pred):
+                return ops.mean(ops.square(y_true - y_pred), axis=-1)
+
+        a = np.array([[2.0], [1.0]], dtype="float32")
+        b = np.array([[7.0], [3.0]], dtype="float32")
+        predictions = [
+            np.array([[1.0], [2.0]], dtype="float32"),
+            np.array([[3.0], [5.0]], dtype="float32"),
+        ]
+        for targets in ({"a": b, "z": a}, {"z": a, "a": b}):
+            compile_loss = CompileLoss(
+                loss=[NumericMSE(), "mae"], output_names=["z", "a"]
+            )
+            self.assertAllClose(compile_loss(targets, predictions), 4.0)
+        compile_loss = CompileLoss(
+            loss=[NumericMSE(), "mae"], output_names=["z", "a"]
+        )
+        with self.assertRaisesRegex(TypeError, "Expected a numeric target"):
+            compile_loss({"wrong_z": a, "wrong_a": b}, predictions)
+
+    def test_partial_targets_with_repeated_and_zero_weight_losses(self):
+        a = np.array([[2.0], [1.0]], dtype="float32")
+        b = np.array([[7.0], [3.0]], dtype="float32")
+        p = np.array([[1.0], [2.0]], dtype="float32")
+        q = np.array([[3.0], [5.0]], dtype="float32")
+        repeated = CompileLoss(loss=[["mse", "mae"], None])
+        self.assertAllClose(repeated([a, b], [p, q]), 2.0)
+        weighted = CompileLoss(
+            loss=["mse", None, "mae"], loss_weights=[0.0, 1.0, 2.0]
+        )
+        self.assertAllClose(weighted([a, b], [p, q, q]), 6.0)
+        self.assertAllClose([m.result() for m in weighted.metrics], [1.0, 3.0])
+
+    @parameterized.parameters(1, 2, 3)
+    def test_bare_target_cannot_supply_two_losses(self, batch_size):
+        target = np.ones((batch_size, 1), dtype="float32")
+        compile_loss = CompileLoss(loss=["mse", "mse"])
+        with self.assertRaisesRegex(ValueError, "different structures"):
+            compile_loss(target, [target, target])
+
     def test_loss_error_includes_output_name_and_shapes(self):
         class FailingLoss(loss.Loss):
             def call(self, y_true, y_pred):
