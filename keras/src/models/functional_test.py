@@ -1,3 +1,4 @@
+import copy
 import os
 import warnings
 
@@ -1026,3 +1027,14 @@ class FunctionalTest(testing.TestCase):
         }
         with self.assertRaisesRegex(ValueError, "Missing node: node_b"):
             Functional.from_config(model_config)
+
+    def test_from_config_does_not_modify_config(self):
+        inputs = Input((3,))
+        outputs = layers.Dense(2)(inputs)
+        model = Functional(inputs, outputs)
+        config = model.get_config()
+        expected = copy.deepcopy(config)
+        Functional.from_config(config)
+        self.assertEqual(config, expected)
+        # The same config can be used again.
+        Functional.from_config(config)

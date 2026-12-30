@@ -349,6 +349,7 @@ class LossScaleOptimizer(optimizer.Optimizer):
 
     @classmethod
     def from_config(cls, config, custom_objects=None):
+        config = config.copy()
         inner_optimizer = serialization_lib.deserialize_keras_object(
             config.pop("inner_optimizer"),
             custom_objects=custom_objects,

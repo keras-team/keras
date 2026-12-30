@@ -1,3 +1,5 @@
+import copy
+
 import numpy as np
 import pytest
 
@@ -228,3 +230,12 @@ class TimeDistributedTest(testing.TestCase):
             r"The `mask` passed to the `TimeDistributed` layer has a shape.*",
         ):
             td(inputs, mask=mask_both_mismatch)
+
+    def test_from_config_does_not_modify_config(self):
+        layer = layers.TimeDistributed(layers.Dense(2))
+        config = layer.get_config()
+        expected = copy.deepcopy(config)
+        layers.TimeDistributed.from_config(config)
+        self.assertEqual(config, expected)
+        # The same config can be used again.
+        layers.TimeDistributed.from_config(config)
