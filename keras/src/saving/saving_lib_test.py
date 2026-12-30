@@ -812,6 +812,37 @@ class SavingTest(testing.TestCase):
         self.assertAllClose(model.predict(ref_input), ref_output, atol=1e-6)
 
     @pytest.mark.requires_trainable_backend
+    def test_restore_auto_scaled_optimizer_with_float32_policy(self):
+        path = os.path.join(self.get_temp_dir(), "model.keras")
+        self.addCleanup(
+            keras.config.set_dtype_policy, keras.config.dtype_policy()
+        )
+        keras.config.set_dtype_policy("mixed_float16")
+        model = keras.Sequential(
+            [
+                keras.Input((1,)),
+                keras.layers.Dense(1, kernel_initializer="zeros"),
+            ]
+        )
+        model.compile(optimizer="adam", loss="mse")
+        x = np.full((1, 1), 0.1, dtype="float32")
+        model.train_on_batch(x, x)
+        model.save(path)
+
+        keras.config.set_dtype_policy("float32")
+        restored = keras.models.load_model(path)
+        self.assertIsInstance(
+            restored.optimizer, keras.optimizers.LossScaleOptimizer
+        )
+        self.assertLen(
+            restored.optimizer.variables, len(model.optimizer.variables)
+        )
+        for actual, expected in zip(
+            restored.optimizer.variables, model.optimizer.variables
+        ):
+            self.assertAllClose(actual, expected)
+
+    @pytest.mark.requires_trainable_backend
     def test_compile_arg(self):
         temp_filepath = os.path.join(self.get_temp_dir(), "mymodel.keras")
         model = _get_basic_functional_model()
