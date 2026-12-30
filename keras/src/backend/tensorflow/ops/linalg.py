@@ -159,8 +159,8 @@ def norm(x, ord=None, axis=None, keepdims=False):
                     tf.linalg.svd(x, compute_uv=False), axis=-1
                 )
             if keepdims:
-                x = tf.expand_dims(x, axis[0])
-                x = tf.expand_dims(x, axis[1])
+                for ax in sorted((row_axis, col_axis)):
+                    x = tf.expand_dims(x, ax)
         else:
             raise ValueError(
                 f"Invalid `ord` argument for matrix norm. Received: ord={ord}"

@@ -628,6 +628,69 @@ class LinalgOpsCorrectnessTest(testing.TestCase):
         )
         self.assertAllClose(output, expected_result, atol=1e-5)
 
+    @parameterized.named_parameters(
+        named_product(
+            ord=[2, -2, "nuc"],
+            axis=[
+                (1, 2),
+                (2, 1),
+                (-2, -1),
+                (-1, -2),
+                (0, 2),
+                (2, 0),
+                (-3, -1),
+                (-1, -3),
+            ],
+            keepdims=[False, True],
+        )
+    )
+    def test_norm_batched_matrix_rank3(self, ord, axis, keepdims):
+        x = np.random.random((2, 3, 4)).astype("float32")
+        output = linalg.norm(x, ord=ord, axis=axis, keepdims=keepdims)
+        expected_result = np.linalg.norm(
+            x, ord=ord, axis=axis, keepdims=keepdims
+        )
+        self.assertEqual(output.shape, expected_result.shape)
+        self.assertAllClose(output, expected_result, atol=1e-5)
+
+    @parameterized.named_parameters(
+        named_product(
+            ord=[2, -2, "nuc"],
+            axis=[
+                (2, 3),
+                (3, 2),
+                (-2, -1),
+                (-1, -2),
+                (1, 3),
+                (3, 1),
+                (-3, -1),
+                (-1, -3),
+                (-4, -2),
+            ],
+            keepdims=[False, True],
+        )
+    )
+    def test_norm_batched_matrix_rank4(self, ord, axis, keepdims):
+        x = np.random.random((2, 3, 4, 5)).astype("float32")
+        output = linalg.norm(x, ord=ord, axis=axis, keepdims=keepdims)
+        expected_result = np.linalg.norm(
+            x, ord=ord, axis=axis, keepdims=keepdims
+        )
+        self.assertEqual(output.shape, expected_result.shape)
+        self.assertAllClose(output, expected_result, atol=1e-5)
+
+    def test_norm_batched_matrix_broadcast_division(self):
+        eye = np.eye(2, dtype="float32")
+        x = np.stack([eye, 2 * eye])
+        for ord, expected_first in [
+            (2, eye),
+            (-2, eye),
+            ("nuc", 0.5 * eye),
+        ]:
+            norm = linalg.norm(x, ord=ord, axis=(-2, -1), keepdims=True)
+            self.assertEqual(norm.shape, (2, 1, 1))
+            self.assertAllClose((x / norm)[0], expected_first, atol=1e-5)
+
     def test_qr(self):
         x = np.random.random((4, 5))
         q, r = linalg.qr(x, mode="reduced")
