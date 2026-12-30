@@ -326,3 +326,10 @@ class TestImageNetUtils(testing.TestCase):
             ),
             (3, None, None),
         )
+
+    def test_validate_pooling(self):
+        for pooling in (None, "avg", "max"):
+            utils.validate_pooling(pooling)
+        for pooling in ("average", "Max", ""):
+            with self.assertRaisesRegex(ValueError, "pooling"):
+                utils.validate_pooling(pooling)

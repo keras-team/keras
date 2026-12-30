@@ -189,6 +189,7 @@ def DenseNet(
             "format. Switch to `channels_last` by editing your local "
             "config file at ~/.keras/keras.json"
         )
+    imagenet_utils.validate_pooling(pooling)
     if not (weights in {"imagenet", None} or file_utils.exists(weights)):
         raise ValueError(
             "The `weights` argument should be either "

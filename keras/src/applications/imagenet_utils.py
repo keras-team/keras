@@ -438,6 +438,22 @@ def correct_pad(inputs, kernel_size):
     )
 
 
+def validate_pooling(pooling):
+    """Validates the `pooling` argument of the applications.
+
+    Args:
+      pooling: The pooling mode passed to an application.
+
+    Raises:
+      ValueError: if `pooling` is not `None`, `"avg"` or `"max"`.
+    """
+    if pooling not in (None, "avg", "max"):
+        raise ValueError(
+            "The `pooling` argument should be one of `None`, `'avg'` or "
+            f"`'max'`. Received: pooling={pooling}"
+        )
+
+
 def validate_activation(classifier_activation, weights):
     """validates that the classifer_activation is compatible with the weights.
 
