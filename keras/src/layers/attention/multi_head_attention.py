@@ -881,8 +881,30 @@ class MultiHeadAttention(Layer):
         )
         output_spec = KerasTensor(output_shape, dtype=self.compute_dtype)
         if return_attention_scores:
-            length = query.shape[1]
-            attention_shape = (query.shape[0], self.num_heads, length, length)
+            if key_shape is None:
+                key_shape = value.shape
+            # The scores have shape `(<batch dims>, num_heads,
+            # <query attention dims>, <key attention dims>)`, see
+            # `_build_attention_equation`.
+            rank = len(query.shape) + 1
+            if self._attention_axes is None:
+                attention_axes = tuple(range(1, rank - 2))
+            else:
+                attention_axes = tuple(
+                    axis if axis >= 0 else (rank - 1) + axis
+                    for axis in self._attention_axes
+                )
+            query_dims = tuple(query.shape[:-1]) + (self.num_heads,)
+            key_dims = tuple(key_shape[:-1]) + (self.num_heads,)
+            attention_shape = (
+                tuple(
+                    query_dims[i]
+                    for i in range(rank - 1)
+                    if i not in attention_axes
+                )
+                + tuple(query_dims[i] for i in attention_axes)
+                + tuple(key_dims[i] for i in attention_axes)
+            )
             return output_spec, KerasTensor(
                 attention_shape, dtype=self.compute_dtype
             )
