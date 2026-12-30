@@ -98,6 +98,19 @@ class MelSpectrogramTest(testing.TestCase):
             )
         self.assertEqual(tuple(out.shape), ref_shape)
 
+    def test_top_db_per_sample(self):
+        layer = layers.MelSpectrogram(
+            fft_length=128, sequence_stride=64, num_mel_bins=16, top_db=40.0
+        )
+        clip = np.zeros(512)
+        clip[256] = 1.0
+        batch = np.stack([clip, clip * 0.01, np.zeros_like(clip)])
+
+        batched = self.convert_to_numpy(layer(batch))
+        for i, sample in enumerate(batch):
+            self.assertAllClose(batched[i], layer(sample))
+        self.assertAllClose(np.ptp(batched[1]), layer.top_db)
+
     def test_tf_data_compatibility(self):
         input_shape = (2, 16000)
         output_shape = (2, 80, 126)
