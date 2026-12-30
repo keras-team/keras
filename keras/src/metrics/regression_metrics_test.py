@@ -276,6 +276,21 @@ class RootMeanSquaredErrorTest(testing.TestCase):
         result = rmse_obj(y_true, y_pred, sample_weight=sample_weight)
         self.assertAllClose(np.sqrt(13), result, atol=1e-3)
 
+    def test_keras_mask(self):
+        from keras.src import ops
+        from keras.src.backend.common import set_keras_mask
+
+        rmse_obj = metrics.RootMeanSquaredError()
+        y_true = np.array([[2.0, 4.0, 50.0], [6.0, 8.0, 50.0]])
+        y_pred = ops.convert_to_tensor([[1.0, 3.0, 0.0], [2.0, 3.0, 0.0]])
+        set_keras_mask(
+            y_pred,
+            ops.convert_to_tensor([[True, True, False], [True, True, False]]),
+        )
+        result = rmse_obj(y_true, y_pred)
+        # Valid errors: [-1, -1, -4, -5], squares: [1, 1, 16, 25], mean = 43/4
+        self.assertAllClose(np.sqrt(43.0 / 4.0), result, atol=1e-3)
+
 
 class LogCoshErrorTest(testing.TestCase):
     def setup(self):

@@ -6,6 +6,8 @@ import numpy as np
 from keras.src import backend
 from keras.src import ops
 from keras.src.backend import config
+from keras.src.backend.common import get_keras_mask
+from keras.src.losses.loss import apply_mask
 from keras.src.losses.loss import squeeze_or_expand_to_same_rank
 from keras.src.utils.python_utils import to_list
 
@@ -446,6 +448,11 @@ def update_confusion_matrix_variables(
         )
 
     variable_dtype = list(variables_to_update.values())[0].dtype
+    mask = get_keras_mask(y_pred)
+    if mask is not None:
+        sample_weight = apply_mask(
+            sample_weight, mask, dtype=variable_dtype, reduction="sum"
+        )
 
     y_true = backend.ops.cast(y_true, dtype=variable_dtype)
     y_pred = backend.ops.cast(y_pred, dtype=variable_dtype)

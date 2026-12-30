@@ -1779,3 +1779,18 @@ class MultiAUCTest(testing.TestCase):
         auc_obj(self.y_true_good, self.y_pred)
         auc_obj.reset_state()
         self.assertAllClose(auc_obj.true_positives, np.zeros((5, 2)))
+
+    def test_keras_mask_respected(self):
+        from keras.src import ops
+        from keras.src.backend.common import set_keras_mask
+
+        y_true = np.array([[1.0, 0.0, 1.0], [0.0, 1.0, 0.0]])
+        y_pred = ops.convert_to_tensor([[0.9, 0.1, 0.0], [0.2, 0.8, 1.0]])
+        set_keras_mask(
+            y_pred,
+            ops.convert_to_tensor([[True, True, False], [True, True, False]]),
+        )
+
+        for metric_cls in (metrics.Precision, metrics.Recall, metrics.AUC):
+            metric_obj = metric_cls()
+            self.assertAllClose(metric_obj(y_true, y_pred), 1.0, atol=1e-5)

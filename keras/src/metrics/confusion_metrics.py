@@ -5,6 +5,8 @@ from keras.src import backend
 from keras.src import initializers
 from keras.src.api_export import keras_export
 from keras.src.backend import config
+from keras.src.backend.common import get_keras_mask
+from keras.src.losses.loss import apply_mask
 from keras.src.metrics import metrics_utils
 from keras.src.metrics.metric import Metric
 from keras.src.utils.python_utils import to_list
@@ -1353,6 +1355,12 @@ class AUC(Metric):
         # multi_label is False. Otherwise the averaging of individual label AUCs
         # is handled in AUC.result
         label_weights = None if self.multi_label else self.label_weights
+
+        mask = get_keras_mask(y_pred)
+        if mask is not None:
+            sample_weight = apply_mask(
+                sample_weight, mask, dtype=self.dtype, reduction="sum"
+            )
 
         if self._from_logits:
             y_pred = activations.sigmoid(y_pred)

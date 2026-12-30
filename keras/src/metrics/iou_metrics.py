@@ -4,6 +4,8 @@ from keras.src import backend
 from keras.src import initializers
 from keras.src.api_export import keras_export
 from keras.src.backend import config
+from keras.src.backend.common import get_keras_mask
+from keras.src.losses.loss import apply_mask
 from keras.src.metrics.metric import Metric
 from keras.src.metrics.metrics_utils import confusion_matrix
 
@@ -88,6 +90,7 @@ class _IoUBase(Metric):
             Update op.
         """
 
+        mask = get_keras_mask(y_pred)
         if not self.sparse_y_true:
             y_true = backend.ops.numpy.argmax(y_true, axis=self.axis)
         if not self.sparse_y_pred:
@@ -119,6 +122,10 @@ class _IoUBase(Metric):
         sample_weight = backend.ops.convert_to_tensor(
             sample_weight, dtype=self.dtype
         )
+        if mask is not None:
+            sample_weight = apply_mask(
+                sample_weight, mask, dtype=self.dtype, reduction="sum"
+            )
 
         if len(sample_weight.shape) > 1:
             sample_weight = backend.ops.numpy.reshape(sample_weight, [-1])
