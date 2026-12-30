@@ -222,6 +222,28 @@ class TimeseriesDatasetTest(testing.TestCase):
             self.assertLess(np.max(np.array(batch[0])), 90)
             self.assertGreater(np.min(np.array(batch[0])), 9)
 
+    @parameterized.named_parameters(
+        ("tf", "tf"),
+        ("grain", "grain"),
+    )
+    def test_start_index_with_short_targets(self, format):
+        # Targets of the last windows are missing: `len(targets) < len(data)`.
+        data = np.arange(100)
+        sequence_length = 10
+        dataset = timeseries_dataset_utils.timeseries_dataset_from_array(
+            data,
+            data[sequence_length:],
+            sequence_length=sequence_length,
+            batch_size=None,
+            start_index=70,
+            format=format,
+        )
+        samples = [(np.array(x), np.array(y)) for x, y in dataset]
+        self.assertLen(samples, 20)
+        for i, (inputs, target) in enumerate(samples):
+            self.assertAllClose(inputs, np.arange(70 + i, 80 + i))
+            self.assertAllClose(target, 80 + i)
+
     def test_errors(self):
         # bad start index
         with self.assertRaisesRegex(ValueError, "`start_index` must be "):
@@ -231,6 +253,10 @@ class TimeseriesDatasetTest(testing.TestCase):
         with self.assertRaisesRegex(ValueError, "`start_index` must be "):
             _ = timeseries_dataset_utils.timeseries_dataset_from_array(
                 np.arange(10), None, 3, start_index=11
+            )
+        with self.assertRaisesRegex(ValueError, "`start_index` must be "):
+            _ = timeseries_dataset_utils.timeseries_dataset_from_array(
+                np.arange(10), np.arange(5), 3, start_index=5
             )
         # bad end index
         with self.assertRaisesRegex(ValueError, "`end_index` must be "):

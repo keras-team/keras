@@ -155,6 +155,12 @@ def timeseries_dataset_from_array(
                 f"data. Received: start_index={start_index}, for data "
                 f"of length {len(data)}"
             )
+        if targets is not None and start_index >= len(targets):
+            raise ValueError(
+                "`start_index` must be lower than the length of the "
+                f"targets. Received: start_index={start_index}, for targets "
+                f"of length {len(targets)}"
+            )
     if end_index:
         if start_index and end_index <= start_index:
             raise ValueError(
@@ -253,7 +259,7 @@ def _timeseries_dataset_tf(
     # usage).
     num_seqs = end_index - start_index - (sequence_length - 1) * sampling_rate
     if targets is not None:
-        num_seqs = min(num_seqs, len(targets))
+        num_seqs = min(num_seqs, len(targets) - start_index)
     if num_seqs < 2147483647:
         index_dtype = "int32"
     else:
@@ -328,7 +334,7 @@ def _timeseries_dataset_grain(
     # Compute number of sequences and start positions
     num_seqs = end_index - start_index - (sequence_length - 1) * sampling_rate
     if targets is not None:
-        num_seqs = min(num_seqs, len(targets))
+        num_seqs = min(num_seqs, len(targets) - start_index)
 
     start_positions = np.arange(0, num_seqs, sequence_stride)
     if shuffle:
