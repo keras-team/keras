@@ -3,6 +3,7 @@ from keras.src import backend
 from keras.src.api_export import keras_export
 from keras.src.backend.common import standardize_dtype
 from keras.src.layers.layer import Layer
+from keras.src.utils import dtype_utils
 
 
 def _large_negative_number(dtype):
@@ -54,6 +55,7 @@ class Softmax(Layer):
         self._build_at_init()
 
     def call(self, inputs, mask=None):
+        inputs = dtype_utils.cast_int_and_bool(inputs, self.compute_dtype)
         if mask is not None:
             if len(mask.shape) > len(inputs.shape):
                 raise ValueError(

@@ -1,6 +1,7 @@
 from keras.src import backend
 from keras.src.api_export import keras_export
 from keras.src.layers.convolutional.base_conv import BaseConv
+from keras.src.utils import dtype_utils
 
 
 @keras_export(["keras.layers.Conv1D", "keras.layers.Convolution1D"])
@@ -142,6 +143,7 @@ class Conv1D(BaseConv):
         return causal_padding
 
     def call(self, inputs):
+        inputs = dtype_utils.cast_int_and_bool(inputs, self.compute_dtype)
         padding = self.padding
         if self.padding == "causal":
             # Apply causal padding to inputs.

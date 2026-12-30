@@ -5,6 +5,7 @@ from keras.src import regularizers
 from keras.src.api_export import keras_export
 from keras.src.layers.input_spec import InputSpec
 from keras.src.layers.layer import Layer
+from keras.src.utils import dtype_utils
 
 
 @keras_export("keras.layers.PReLU")
@@ -72,6 +73,7 @@ class PReLU(Layer):
         self.input_spec = InputSpec(ndim=len(input_shape), axes=axes)
 
     def call(self, inputs):
+        inputs = dtype_utils.cast_int_and_bool(inputs, self.compute_dtype)
         pos = activations.relu(inputs)
         neg = -self.alpha * activations.relu(-inputs)
         return pos + neg

@@ -547,3 +547,23 @@ class DiscretizationTest(testing.TestCase):
         layer = layers.Discretization(num_bins=4)
         layer.adapt(CustomDataset())
         self.assertLen(layer.bin_boundaries, 3)
+
+    @parameterized.named_parameters(
+        ("multi_hot_float16", "multi_hot", "float16"),
+        ("multi_hot_bfloat16", "multi_hot", "bfloat16"),
+        ("count_float16", "count", "float16"),
+        ("count_bfloat16", "count", "bfloat16"),
+    )
+    def test_half_precision_output_modes(self, output_mode, dtype):
+        inputs = np.array([[-1.0, 0.2, 0.6], [0.1, 0.8, 1.5]], dtype="float32")
+        layer = layers.Discretization(
+            bin_boundaries=[0.0, 0.5, 1.0],
+            output_mode=output_mode,
+            dtype=dtype,
+        )
+        symbolic = layer(
+            layers.Input(batch_shape=inputs.shape, dtype="float32")
+        )
+        outputs = layer(inputs)
+        self.assertEqual(symbolic.dtype, layer.compute_dtype)
+        self.assertDType(outputs, layer.compute_dtype)

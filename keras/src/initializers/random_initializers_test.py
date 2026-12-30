@@ -1,12 +1,15 @@
 import numpy as np
+from absl.testing import parameterized
 
 from keras.src import backend
 from keras.src import initializers
+from keras.src import layers
 from keras.src import random
 from keras.src import testing
 from keras.src import utils
 from keras.src.initializers.random_initializers import compute_fans
 from keras.src.layers.attention.multi_head_attention import MultiHeadAttention
+from keras.src.testing.test_utils import named_product
 
 
 class RandomInitializersTest(testing.TestCase):
@@ -313,3 +316,25 @@ class RandomInitializersTest(testing.TestCase):
             input_axes=[0], output_axes=[1, 2]
         )
         self.run_class_serialization_test(initializer)
+
+    @parameterized.named_parameters(
+        named_product(dtype=["float16", "bfloat16", "float32"])
+    )
+    def test_orthogonal_dtypes(self, dtype):
+        initializer = initializers.Orthogonal(seed=1)
+        q = initializer((4, 4), dtype=dtype)
+        self.assertDType(q, dtype)
+        q_np = backend.ops.convert_to_numpy(q).astype("float32")
+        self.assertAllClose(q_np @ q_np.T, np.eye(4), atol=2e-2, rtol=2e-2)
+
+    @parameterized.named_parameters(
+        named_product(
+            layer_cls=[layers.SimpleRNN, layers.LSTM, layers.GRU],
+            dtype=["float16", "bfloat16"],
+        )
+    )
+    def test_rnn_build_half_precision_orthogonal(self, layer_cls, dtype):
+        layer = layer_cls(4, dtype=dtype)
+        layer.build((None, 3, 2))
+        for weight in layer.weights:
+            self.assertDType(weight, dtype)

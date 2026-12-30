@@ -120,7 +120,7 @@ class CategoryEncoding(DataLayer):
             inputs,
             output_mode=self.output_mode,
             depth=self.num_tokens,
-            dtype=self.dtype,
+            dtype=self.compute_dtype,
             sparse=self.sparse,
             count_weights=count_weights,
             backend_module=self.backend,

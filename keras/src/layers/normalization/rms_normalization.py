@@ -1,6 +1,7 @@
 from keras.src import ops
 from keras.src.api_export import keras_export
 from keras.src.layers.layer import Layer
+from keras.src.utils import dtype_utils
 
 
 @keras_export("keras.layers.RMSNormalization")
@@ -71,9 +72,11 @@ class RMSNormalization(Layer):
             The RMS-normalized tensor of the same shape (batch_size, input_dim),
             scaled by the learned `scale` parameter.
         """
-        return ops.rms_normalization(
+        x = dtype_utils.cast_int_and_bool(x, self.compute_dtype)
+        outputs = ops.rms_normalization(
             x, scale=self.scale, axis=self.axis, epsilon=self.epsilon
         )
+        return ops.cast(outputs, self.compute_dtype)
 
     def compute_output_shape(self, input_shape):
         if isinstance(self.axis, int):

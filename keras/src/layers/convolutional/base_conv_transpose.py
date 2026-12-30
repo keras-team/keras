@@ -11,6 +11,7 @@ from keras.src.backend.common.backend_utils import (
 )
 from keras.src.layers.input_spec import InputSpec
 from keras.src.layers.layer import Layer
+from keras.src.utils import dtype_utils
 from keras.src.utils.argument_validation import standardize_padding
 from keras.src.utils.argument_validation import standardize_tuple
 
@@ -213,6 +214,7 @@ class BaseConvTranspose(Layer):
             self.bias = None
 
     def call(self, inputs):
+        inputs = dtype_utils.cast_int_and_bool(inputs, self.compute_dtype)
         outputs = backend.ops.nn.conv_transpose(
             inputs,
             self.kernel,

@@ -645,10 +645,12 @@ class IndexLookup(Layer):
         return input_shape[:-1] + (depth,)
 
     def compute_output_spec(self, inputs):
-        if self.output_mode == "int":
-            output_dtype = "int64"
-        else:
+        if self.invert:
+            output_dtype = self.vocabulary_dtype
+        elif self.output_mode == "tf_idf":
             output_dtype = config.floatx()
+        else:
+            output_dtype = "int64"
         output_shape = self.compute_output_shape(inputs.shape)
         return KerasTensor(output_shape, dtype=output_dtype)
 

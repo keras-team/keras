@@ -3,6 +3,7 @@ import os
 import numpy as np
 import pytest
 import tensorflow as tf
+from absl.testing import parameterized
 from tensorflow import data as tf_data
 
 from keras.src import layers
@@ -343,7 +344,36 @@ class IndexLookupLayerTest(testing.TestCase):
         symbolic_input = layers.Input(shape=(3, 4), dtype="int32")
         output_spec = layer.compute_output_spec(symbolic_input)
         self.assertEqual(output_spec.shape, (None, 3, 4, 4))
-        self.assertEqual(output_spec.dtype, config.floatx())
+        self.assertEqual(output_spec.dtype, "int64")
+
+    @parameterized.named_parameters(
+        ("int", "int", False, "int64"),
+        ("one_hot", "one_hot", False, "int64"),
+        ("multi_hot", "multi_hot", False, "int64"),
+        ("count", "count", False, "int64"),
+        ("tf_idf", "tf_idf", False, None),
+        ("invert_int", "int", True, "int64"),
+        ("invert_string", "int", True, "string"),
+    )
+    def test_compute_output_spec_dtypes(self, output_mode, invert, expected):
+        if expected == "string":
+            layer = layers.StringLookup(
+                vocabulary=["a", "b", "c"],
+                output_mode=output_mode,
+                invert=invert,
+            )
+            symbolic_input = layers.Input(shape=(3,), dtype="int64")
+        else:
+            kwargs = {"vocabulary": [1, 2, 3], "output_mode": output_mode}
+            if invert:
+                kwargs["invert"] = True
+            if output_mode == "tf_idf":
+                kwargs["idf_weights"] = [1.0, 2.0, 3.0]
+                expected = config.floatx()
+            layer = layers.IntegerLookup(**kwargs)
+            symbolic_input = layers.Input(shape=(3,), dtype="int32")
+        output_spec = layer.compute_output_spec(symbolic_input)
+        self.assertEqual(output_spec.dtype, expected)
 
     @pytest.mark.skipif(
         config.backend() != "tensorflow",

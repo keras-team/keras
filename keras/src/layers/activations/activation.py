@@ -1,6 +1,7 @@
 from keras.src import activations
 from keras.src.api_export import keras_export
 from keras.src.layers.layer import Layer
+from keras.src.utils import dtype_utils
 
 
 @keras_export("keras.layers.Activation")
@@ -30,6 +31,7 @@ class Activation(Layer):
         self._build_at_init()
 
     def call(self, inputs):
+        inputs = dtype_utils.cast_int_and_bool(inputs, self.compute_dtype)
         return self.activation(inputs)
 
     def compute_output_shape(self, input_shape):
