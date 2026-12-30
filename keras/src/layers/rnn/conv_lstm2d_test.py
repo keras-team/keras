@@ -85,6 +85,20 @@ class ConvLSTM2DTest(testing.TestCase):
             output, expected_output, tpu_atol=1e-3, tpu_rtol=1e-3
         )
 
+    def test_masking(self):
+        sequence = np.random.random((2, 4, 5, 5, 2)).astype("float32")
+        mask = np.array([[True, True, False, False], [True, True, True, True]])
+        layer = layers.ConvLSTM2D(
+            filters=3,
+            kernel_size=3,
+            padding="same",
+            data_format="channels_last",
+        )
+        output = layer(sequence, mask=mask)
+        # The masked timesteps keep the output of the last unmasked one.
+        self.assertAllClose(output[:1], layer(sequence[:1, :2]))
+        self.assertAllClose(output[1:], layer(sequence[1:]))
+
     def test_symbolic_invalid_strides_dilation_rate(self):
         with self.assertRaisesRegex(
             ValueError,

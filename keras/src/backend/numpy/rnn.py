@@ -147,15 +147,22 @@ def rnn(
 
             def _step(states, current_input):
                 current_input, current_mask = current_input
-                is_masked = np.all(
-                    np.logical_not(current_mask), axis=-1, keepdims=True
-                )
+                is_masked = np.all(np.logical_not(current_mask), axis=-1)
+
+                def _where_masked(masked_value, value):
+                    # Broadcast the per-sample mask over all the other
+                    # dims, e.g. the spatial dims of ConvLSTM states.
+                    mask_t = np.reshape(
+                        is_masked,
+                        is_masked.shape + (1,) * (len(value.shape) - 1),
+                    )
+                    return np.where(mask_t, masked_value, value)
 
                 output_t, new_states = step_function(current_input, states)
 
                 if zero_output_for_mask:
-                    masked_outs = np.where(
-                        is_masked, np.zeros_like(output_t), output_t
+                    masked_outs = _where_masked(
+                        np.zeros_like(output_t), output_t
                     )
                 else:
                     # Assume the first state is the previous output.
@@ -163,10 +170,10 @@ def rnn(
                     if tree.is_nested(output_tm1):
                         # Stacked RNN case: assume first state of last cell.
                         output_tm1 = states[-1][0]
-                    masked_outs = np.where(is_masked, output_tm1, output_t)
+                    masked_outs = _where_masked(output_tm1, output_t)
 
                 new_states = tree.map_structure(
-                    lambda s, ns: np.where(is_masked, s, ns),
+                    _where_masked,
                     states,
                     new_states,
                 )
