@@ -1,6 +1,7 @@
 import os
 
 import pytest
+from absl.testing import parameterized
 from tensorflow import data as tf_data
 
 from keras.src import layers
@@ -518,6 +519,58 @@ class FeatureSpaceTest(testing.TestCase):
         self.assertEqual(tuple(out["int_1"].shape), (10, 32))
         self.assertEqual(tuple(out["text_1"].shape), (10, 3))
         self.assertAllClose(out["float_1"], float_out, atol=1e-3)
+
+    @parameterized.named_parameters(
+        ("string_lookup", "string_1", [[0, 1, 0], [0, 0, 1], [1, 0, 0]]),
+        ("integer_lookup", "int_1", [[0, 1, 0], [0, 0, 1], [1, 0, 0]]),
+        ("discretization", "float_1", [[1, 0, 0], [0, 1, 0], [0, 0, 1]]),
+    )
+    def test_predefined_vocabulary_or_bin_boundaries(self, name, expected):
+        cls = feature_space.FeatureSpace
+        data = {
+            "string_1": ["a", "b", "c"],
+            "int_1": [10, 20, 30],
+            "float_1": [-0.5, 0.5, 1.5],
+        }
+
+        def get_feature():
+            return {
+                "string_1": cls.feature(
+                    dtype="string",
+                    preprocessor=layers.StringLookup(vocabulary=["a", "b"]),
+                    output_mode="one_hot",
+                ),
+                "int_1": cls.feature(
+                    dtype="int32",
+                    preprocessor=layers.IntegerLookup(vocabulary=[10, 20]),
+                    output_mode="one_hot",
+                ),
+                "float_1": cls.float_discretized(
+                    num_bins=None, bin_boundaries=[0.0, 1.0]
+                ),
+            }[name]
+
+        # No need to adapt.
+        fs = cls({name: get_feature()}, output_mode="concat")
+        self.assertAllClose(fs({name: data[name]}), expected)
+
+        # The first call can also happen inside of `tf.data`.
+        fs = cls({name: get_feature()}, output_mode="concat")
+        ds = tf_data.Dataset.from_tensor_slices({name: data[name]})
+        self.assertAllClose(next(iter(ds.batch(3).map(fs))), expected)
+
+        # Other features can still be adapted.
+        data = {name: data[name], "float_2": [1.0, 2.0, 3.0]}
+        fs = cls(
+            {name: get_feature(), "float_2": "float_normalized"},
+            output_mode="dict",
+        )
+        fs.adapt(tf_data.Dataset.from_tensor_slices(data))
+        out = fs(data)
+        self.assertAllClose(out[name], expected)
+        self.assertAllClose(
+            out["float_2"], [[-1.224745], [0.0], [1.224745]], atol=1e-5
+        )
 
     @pytest.mark.skipif(
         config.backend() in ("numpy", "torch"),

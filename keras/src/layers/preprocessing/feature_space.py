@@ -502,9 +502,21 @@ class FeatureSpace(Layer):
             if isinstance(preprocessor, layers.Normalization):
                 if preprocessor.input_mean is not None:
                     continue
-            # Special case: a TextVectorization layer with provided vocabulary.
-            elif isinstance(preprocessor, layers.TextVectorization):
+            # Special case: a lookup or TextVectorization layer with provided
+            # vocabulary.
+            elif isinstance(
+                preprocessor,
+                (
+                    layers.IntegerLookup,
+                    layers.StringLookup,
+                    layers.TextVectorization,
+                ),
+            ):
                 if preprocessor._has_input_vocabulary:
+                    continue
+            # Special case: a Discretization layer with provided bin boundaries.
+            elif isinstance(preprocessor, layers.Discretization):
+                if preprocessor.num_bins is None:
                     continue
             if hasattr(preprocessor, "adapt"):
                 adaptable_preprocessors.append(name)
@@ -693,11 +705,16 @@ class FeatureSpace(Layer):
                 if isinstance(
                     preprocessor, (layers.IntegerLookup, layers.StringLookup)
                 ):
-                    cardinality = preprocessor.vocabulary_size()
+                    # The layer may be built inside a `tf.data` function.
+                    with tf.init_scope():
+                        cardinality = preprocessor.vocabulary_size()
                 elif isinstance(preprocessor, layers.CategoryEncoding):
                     cardinality = preprocessor.num_tokens
                 elif isinstance(preprocessor, layers.Discretization):
-                    cardinality = preprocessor.num_bins
+                    if preprocessor.num_bins is not None:
+                        cardinality = preprocessor.num_bins
+                    else:
+                        cardinality = len(preprocessor.bin_boundaries) + 1
                 elif isinstance(
                     preprocessor, (layers.HashedCrossing, layers.Hashing)
                 ):
