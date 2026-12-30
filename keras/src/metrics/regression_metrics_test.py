@@ -448,6 +448,32 @@ class R2ScoreTest(testing.TestCase):
             reference_result=0.0,
         )
 
+    @parameterized.parameters(
+        ([1.0, 2.0], 1.0),
+        ([1.0, 3.0], 0.5),
+        ([0.0, 3.0], 0.0),
+    )
+    def test_r2_variance_weighted_constant_outputs(self, prediction, expected):
+        self._run_test(
+            [[1.0, 2.0]] * 3,
+            [prediction] * 3,
+            None,
+            class_aggregation="variance_weighted_average",
+            num_regressors=0,
+            reference_result=expected,
+        )
+
+    def test_r2_variance_weighted_one_constant_output(self):
+        # The imperfect constant output should still have zero weight.
+        self._run_test(
+            [[1.0, 2.0], [1.0, 3.0], [1.0, 4.0]],
+            [[0.0, 2.0], [0.0, 3.0], [0.0, 4.0]],
+            None,
+            class_aggregation="variance_weighted_average",
+            num_regressors=0,
+            reference_result=1.0,
+        )
+
     def test_r2_nan_total_mse_propagates(self):
         # y_true has normal (nonzero) variance, but one prediction is NaN
         # (e.g. from a diverged model). This must surface as NaN, not be
