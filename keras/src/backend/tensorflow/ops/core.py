@@ -853,7 +853,31 @@ def remat(f):
         A function wrapping f that defines a custom gradient, which
         recomputes f on the backwards pass of a gradient call.
     """
-    return tf.recompute_grad(f)
+
+    def wrapper(*args, **kwargs):
+        # `tf.recompute_grad` only supports positional arguments in graph
+        # mode, so the differentiable tensors are passed positionally and
+        # everything else (e.g. `training=True` or boolean masks) is closed
+        # over.
+        flat = tree.flatten((args, kwargs))
+        is_tensor = [
+            isinstance(x, tf.Tensor)
+            and (x.dtype.is_floating or x.dtype.is_complex)
+            for x in flat
+        ]
+        tensors = [x for x, t in zip(flat, is_tensor) if t]
+
+        def fn(*tensors):
+            tensors = iter(tensors)
+            merged = [
+                next(tensors) if t else x for x, t in zip(flat, is_tensor)
+            ]
+            fn_args, fn_kwargs = tree.pack_sequence_as((args, kwargs), merged)
+            return f(*fn_args, **fn_kwargs)
+
+        return tf.recompute_grad(fn)(*tensors)
+
+    return wrapper
 
 
 class name_scope(base_name_scope):
