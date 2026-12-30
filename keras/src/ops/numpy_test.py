@@ -8542,6 +8542,32 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
             np.nansum(x_3d, axis=(1, 2)),
         )
 
+    @parameterized.named_parameters(
+        named_product(dtype=["float16", "bfloat16"])
+    )
+    @pytest.mark.skipif(
+        backend.backend() in ("numpy", "tensorflow"),
+        reason="TODO: NumPy and TensorFlow sum 16-bit floats in 16 bits.",
+    )
+    def test_16_bit_float_reductions(self, dtype):
+        # Rounding each partial sum or product to 16 bits loses precision, so
+        # these ops must accumulate 16-bit floats in float32.
+        tenths = np.full((10000,), 0.1)
+        near_one = np.full((100,), 1.0078125)  # 1 + 2**-7, exact in 16 bits.
+        rtol = 1e-3 if dtype == "float16" else 1e-2
+        for op, reference, values in (
+            (knp.sum, np.sum, tenths),
+            (knp.nansum, np.nansum, np.append(tenths, np.nan)),
+            (knp.prod, np.prod, near_one),
+            (knp.nanprod, np.nanprod, np.append(near_one, np.nan)),
+            (knp.trace, np.trace, np.diag(tenths[:1000])),
+        ):
+            x = ops.cast(values, dtype)
+            expected = reference(ops.convert_to_numpy(ops.cast(x, "float32")))
+            self.assertAllClose(
+                ops.cast(op(x), "float32"), expected, rtol=rtol, msg=op.__name__
+            )
+
     @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
     def test_nanvar(self, backend_agnostic_ops):
         config._set_use_backend_agnostic_ops(backend_agnostic_ops)
