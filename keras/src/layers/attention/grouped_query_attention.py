@@ -139,7 +139,9 @@ class GroupedQueryAttention(Layer):
         self.sliding_window = argument_validation.validate_int(
             "sliding_window", sliding_window, allow_none=True, min_value=1
         )
-        self._flash_attention = flash_attention or is_flash_attention_enabled()
+        if flash_attention is None:
+            flash_attention = is_flash_attention_enabled()
+        self._flash_attention = flash_attention
         self.kernel_initializer = initializers.get(kernel_initializer)
         self.bias_initializer = initializers.get(bias_initializer)
         self.kernel_regularizer = regularizers.get(kernel_regularizer)
