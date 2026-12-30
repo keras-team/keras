@@ -179,6 +179,18 @@ def irfft(x, fft_length=None):
     return tf.signal.irfft(complex_input, fft_length)
 
 
+def _periodic_window(name, length, dtype):
+    # `tf.signal.*_window(periodic=True)` only makes the window periodic for
+    # even lengths. A periodic window is a symmetric window of length + 1
+    # without its last sample, which also holds for odd lengths.
+    if length == 1:
+        return tf.ones((1,), dtype=dtype)
+    window_fn = (
+        tf.signal.hann_window if name == "hann" else tf.signal.hamming_window
+    )
+    return window_fn(length + 1, periodic=False, dtype=dtype)[:length]
+
+
 def stft(
     x, sequence_length, sequence_stride, fft_length, window="hann", center=True
 ):
@@ -211,14 +223,7 @@ def stft(
 
     if window is not None:
         if isinstance(window, str):
-            if window == "hann":
-                win_array = tf.signal.hann_window(
-                    sequence_length, periodic=True, dtype=x.dtype
-                )
-            else:
-                win_array = tf.signal.hamming_window(
-                    sequence_length, periodic=True, dtype=x.dtype
-                )
+            win_array = _periodic_window(window, sequence_length, x.dtype)
         else:
             win_array = convert_to_tensor(window, dtype=x.dtype)
         if len(win_array.shape) != 1 or win_array.shape[-1] != sequence_length:
@@ -264,14 +269,7 @@ def istft(
 
     if window is not None:
         if isinstance(window, str):
-            if window == "hann":
-                win_array = tf.signal.hann_window(
-                    sequence_length, periodic=True, dtype=dtype
-                )
-            else:
-                win_array = tf.signal.hamming_window(
-                    sequence_length, periodic=True, dtype=dtype
-                )
+            win_array = _periodic_window(window, sequence_length, dtype)
         else:
             win_array = convert_to_tensor(window, dtype=dtype)
         if len(win_array.shape) != 1 or win_array.shape[-1] != sequence_length:
