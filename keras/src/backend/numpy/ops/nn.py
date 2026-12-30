@@ -971,7 +971,8 @@ def sparse_categorical_crossentropy(target, output, from_logits=False, axis=-1):
         output = np.clip(output, config.epsilon(), 1.0 - config.epsilon())
         log_prob = np.log(output)
     target = one_hot(target, output.shape[axis], axis=axis, dtype=dtype)
-    return cast(-np.sum(target * log_prob, axis=axis), dtype)
+    loss = -np.sum(np.where(target > 0, log_prob, 0.0), axis=axis)
+    return cast(loss, dtype)
 
 
 def binary_crossentropy(target, output, from_logits=False):
