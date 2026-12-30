@@ -26,12 +26,12 @@ def cholesky(a, upper=False):
 
 
 def cholesky_inverse(a, upper=False):
-    identity = jnp.eye(a.shape[-1], dtype=a.dtype)
+    identity = jnp.broadcast_to(jnp.eye(a.shape[-1], dtype=a.dtype), a.shape)
     inv_chol = solve_triangular(a, identity, lower=not upper)
     if upper:
-        a_inv = jnp.matmul(inv_chol, jnp.transpose(inv_chol))
+        a_inv = jnp.matmul(inv_chol, jnp.swapaxes(inv_chol, -2, -1))
     else:
-        a_inv = jnp.matmul(jnp.transpose(inv_chol), inv_chol)
+        a_inv = jnp.matmul(jnp.swapaxes(inv_chol, -2, -1), inv_chol)
     return a_inv
 
 
