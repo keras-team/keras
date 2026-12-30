@@ -149,6 +149,23 @@ class IoUTest(testing.TestCase):
         result = iou_lib.compute_iou(sample_y_true, sample_y_pred, "yxyx")
         self.assertAllClose(result, expected_result)
 
+    def test_masking_with_mixed_ranks(self):
+        masked_box = [-1, -1, -1, -1]
+        boxes1 = np.array([[100, 101, 200, 201], masked_box])
+        boxes2 = np.array([[101, 102, 201, 202], [0, 2, 1, 3], masked_box])
+        # Rows represent boxes1, columns boxes2
+        expected_result = np.array(
+            [[[0.96097656633, 0.0, -1.0], [-1.0, -1.0, -1.0]]]
+        )
+
+        for b1, b2 in (
+            (boxes1[None], boxes2[None]),
+            (boxes1[None], boxes2),
+            (boxes1, boxes2[None]),
+        ):
+            result = iou_lib.compute_iou(b1, b2, "yxyx", use_masking=True)
+            self.assertAllClose(result, expected_result)
+
 
 class CIoUTest(testing.TestCase):
     def test_compute_single_ciou(self):
@@ -231,3 +248,17 @@ class CIoUTest(testing.TestCase):
         self.assertAllClose(ciou_bb1_bb2, result[1][0])
         self.assertAllClose(ciou_far_away_bb1_bb2, result[0][1])
         self.assertAllClose(ciou_far_away_bb1_bb2, result[1][1])
+
+    def test_compute_ciou_relative_format(self):
+        image_shape = (400, 500, 3)
+        scale = np.array([400, 500, 400, 500], dtype="float32")
+        bb1 = np.array([[100, 101, 200, 201]], dtype="float32")
+        bb2 = np.array([[150, 150, 250, 250]], dtype="float32")
+
+        result = iou_lib.compute_ciou(
+            bb1 / scale, bb2 / scale, "rel_yxyx", image_shape=image_shape
+        )
+        self.assertAllClose(result, [0.036492417])
+
+        with self.assertRaisesRegex(ValueError, "`image_shape` argument must"):
+            iou_lib.compute_ciou(bb1 / scale, bb2 / scale, "rel_yxyx")
