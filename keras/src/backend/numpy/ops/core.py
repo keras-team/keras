@@ -82,22 +82,25 @@ def cond(pred, true_fn, false_fn):
 
 
 def vectorized_map(function, elements):
-    if not isinstance(elements, (list, tuple)):
-        return np.stack([function(x) for x in elements])
-    else:
-        if not elements:
-            raise ValueError("`elements` cannot be empty.")
-        batch_size = elements[0].shape[0]
-        for i, x in enumerate(elements):
-            if x.shape[0] != batch_size:
-                raise ValueError(
-                    "All elements passed to `vectorized_map` must have the "
-                    f"same batch size (dimension 0). Element at index 0 has "
-                    f"batch size {batch_size}, but element at index {i} has "
-                    f"batch size {x.shape[0]}."
-                )
-        output_store = [function(list(x)) for x in zip(*elements)]
-        return np.stack(output_store)
+    flat_elements = tree.flatten(elements)
+    if not flat_elements:
+        raise ValueError("`elements` cannot be empty.")
+    batch_size = flat_elements[0].shape[0]
+    for i, x in enumerate(flat_elements):
+        if x.shape[0] != batch_size:
+            raise ValueError(
+                "All elements passed to `vectorized_map` must have the "
+                f"same batch size (dimension 0). Element at index 0 has "
+                f"batch size {batch_size}, but element at index {i} has "
+                f"batch size {x.shape[0]}."
+            )
+    outputs = [
+        function(tree.pack_sequence_as(elements, [x[i] for x in flat_elements]))
+        for i in range(batch_size)
+    ]
+    if not outputs:
+        raise ValueError("`elements` cannot have a batch size of 0.")
+    return tree.map_structure(lambda *ys: np.stack(ys), *outputs)
 
 
 # Shape / dtype inference util
