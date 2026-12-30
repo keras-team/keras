@@ -1,7 +1,9 @@
 import numpy as np
 from scipy.stats import pearsonr
 
+from keras.src import ops
 from keras.src import testing
+from keras.src.backend.common import set_keras_mask
 from keras.src.metrics import ConcordanceCorrelation
 from keras.src.metrics import PearsonCorrelation
 from keras.src.metrics import correlation_metrics
@@ -77,3 +79,68 @@ class CorrelationsTest(testing.TestCase):
         self.assertEqual(config["axis"], -1)
         self.assertEqual(config["dtype"], "float32")
         self.assertEqual(config["name"], "concordance_correlation")
+
+    def test_pearson_zero_variance_row(self):
+        """A constant row gives 0 instead of NaN, on either side."""
+        y_a = np.array([[0.1, 0.5, 0.9], [2.0, 2.0, 2.0]], dtype="float32")
+        y_b = np.array([[0.2, 0.4, 1.0], [1.0, 2.0, 3.0]], dtype="float32")
+        expected = [pearsonr(y_a[0], y_b[0]).statistic, 0.0]
+        # Constant row in `y_true`.
+        result = correlation_metrics.pearson_correlation(y_a, y_b)
+        self.assertAllClose(result, expected)
+        # Constant row in `y_pred`.
+        result = correlation_metrics.pearson_correlation(y_b, y_a)
+        self.assertAllClose(result, expected)
+
+    def test_pearson_epoch_sequence_matches_scipy_with_degenerate_as_zero(
+        self,
+    ):
+        """clean -> degenerate -> clean: every running result is finite and
+        equals the mean of per-row scipy `pearsonr` values, counting the
+        zero-variance row as 0.0."""
+        y_true_clean = np.array(
+            [[0.1, 0.5, 0.9], [0.3, 0.1, 0.7]], dtype="float32"
+        )
+        y_pred_clean = np.array(
+            [[0.2, 0.4, 1.0], [0.5, 0.2, 0.6]], dtype="float32"
+        )
+        y_true_deg = np.array([[0.1, 0.5, 0.9], [2.0, 2.0, 2.0]], "float32")
+        y_pred_deg = np.array([[0.2, 0.4, 1.0], [1.0, 2.0, 3.0]], "float32")
+
+        clean = [
+            pearsonr(t, p).statistic for t, p in zip(y_true_clean, y_pred_clean)
+        ]
+        deg = [pearsonr(y_true_deg[0], y_pred_deg[0]).statistic, 0.0]
+
+        m = PearsonCorrelation(axis=-1, dtype="float32")
+        m.update_state(y_true_clean, y_pred_clean)
+        self.assertAllClose(m.result(), np.mean(clean))
+        m.update_state(y_true_deg, y_pred_deg)
+        self.assertAllClose(m.result(), np.mean(clean + deg))
+        m.update_state(y_true_clean, y_pred_clean)
+        self.assertAllClose(m.result(), np.mean(clean + deg + clean))
+
+    def test_pearson_degenerate_row_with_weights_and_keras_mask(self):
+        y_true = np.array([[0.1, 0.5, 0.9], [2.0, 2.0, 2.0]], "float32")
+        y_pred = np.array([[0.2, 0.4, 1.0], [1.0, 2.0, 3.0]], "float32")
+        real_row = pearsonr(y_true[0], y_pred[0]).statistic
+
+        # sample_weight zeroes out the degenerate row.
+        m = PearsonCorrelation(axis=-1, dtype="float32")
+        m.update_state(y_true, y_pred, sample_weight=np.array([1.0, 0.0]))
+        self.assertAllClose(m.result(), real_row)
+
+        # Keras mask hides the degenerate row.
+        m = PearsonCorrelation(axis=-1, dtype="float32")
+        masked_pred = ops.convert_to_tensor(y_pred)
+        set_keras_mask(masked_pred, ops.convert_to_tensor([True, False]))
+        m.update_state(ops.convert_to_tensor(y_true), masked_pred)
+        self.assertAllClose(m.result(), real_row)
+
+        # Keras mask hides the real row, so only the degenerate row (0.0)
+        # is counted.
+        m = PearsonCorrelation(axis=-1, dtype="float32")
+        masked_pred = ops.convert_to_tensor(y_pred)
+        set_keras_mask(masked_pred, ops.convert_to_tensor([False, True]))
+        m.update_state(ops.convert_to_tensor(y_true), masked_pred)
+        self.assertAllClose(m.result(), 0.0)
