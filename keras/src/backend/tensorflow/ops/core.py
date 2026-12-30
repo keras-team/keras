@@ -2,6 +2,7 @@ import builtins
 
 import numpy as np
 import tensorflow as tf
+from tensorflow.compiler.tf2xla.python.xla import dynamic_slice
 from tensorflow.compiler.tf2xla.python.xla import dynamic_update_slice
 
 from keras.src import tree
@@ -785,8 +786,26 @@ def slice(inputs, start_indices, shape):
     return tf.slice(inputs, start_indices, shape)
 
 
+@tf.custom_gradient
+def _slice_update(inputs, updates, start_indices):
+    # `dynamic_update_slice` has no registered gradient, so define it here.
+    outputs = dynamic_update_slice(inputs, updates, start_indices)
+
+    def grad(dy):
+        updates_grad = dynamic_slice(dy, start_indices, tf.shape(updates))
+        inputs_grad = dynamic_update_slice(
+            dy, tf.zeros_like(updates), start_indices
+        )
+        return inputs_grad, updates_grad, None
+
+    return outputs, grad
+
+
 def slice_update(inputs, start_indices, updates):
-    return dynamic_update_slice(inputs, updates, start_indices)
+    inputs = tf.convert_to_tensor(inputs)
+    updates = tf.convert_to_tensor(updates, dtype=inputs.dtype)
+    start_indices = tf.convert_to_tensor(start_indices)
+    return _slice_update(inputs, updates, start_indices)
 
 
 def switch(index, branches, *operands):
