@@ -2481,6 +2481,14 @@ def nan_to_num(x, nan=0.0, posinf=None, neginf=None):
     dtype_as_dtype = tf.as_dtype(dtype)
     if dtype_as_dtype.is_integer or not dtype_as_dtype.is_numeric:
         return x
+    if dtype_as_dtype.is_complex:
+        real = nan_to_num(
+            tf.math.real(x), nan=nan, posinf=posinf, neginf=neginf
+        )
+        imag = nan_to_num(
+            tf.math.imag(x), nan=nan, posinf=posinf, neginf=neginf
+        )
+        return tf.complex(real, imag)
 
     # Replace NaN with `nan`
     x = tf.where(tf.math.is_nan(x), tf.constant(nan, dtype), x)
