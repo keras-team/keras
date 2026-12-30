@@ -920,6 +920,50 @@ class MultiHeadAttentionTest(testing.TestCase):
         self.assertEqual(symbolic_out[0].shape, out[0].shape)
         self.assertEqual(symbolic_out[1].shape, out[1].shape)
 
+    @parameterized.named_parameters(
+        ("cross_attention", (2, 3, 5), (2, 4, 5), None, (2, 4, 3, 4)),
+        ("key_and_value", (2, 3, 5), (2, 4, 5), None, (2, 4, 3, 4), True),
+        ("attention_axes", (2, 3, 4, 5), (2, 3, 6, 5), (2,), (2, 3, 4, 4, 6)),
+        (
+            "two_attention_axes",
+            (2, 3, 4, 5),
+            (2, 6, 7, 5),
+            (1, 2),
+            (2, 4, 3, 4, 6, 7),
+        ),
+        (
+            "negative_attention_axes",
+            (2, 3, 4, 5),
+            (2, 3, 6, 5),
+            (-2,),
+            (2, 3, 4, 4, 6),
+        ),
+    )
+    def test_symbolic_attention_scores_shape(
+        self,
+        query_shape,
+        value_shape,
+        attention_axes,
+        scores_shape,
+        use_key=False,
+    ):
+        mha = layers.MultiHeadAttention(
+            num_heads=4, key_dim=2, attention_axes=attention_axes
+        )
+        query = layers.Input(batch_shape=query_shape)
+        value = layers.Input(batch_shape=value_shape)
+        key = layers.Input(batch_shape=value_shape) if use_key else None
+        _, symbolic_scores = mha(
+            query, value, key=key, return_attention_scores=True
+        )
+        self.assertEqual(symbolic_scores.shape, scores_shape)
+
+        query = np.random.random(query_shape)
+        value = np.random.random(value_shape)
+        key = np.random.random(value_shape) if use_key else None
+        _, scores = mha(query, value, key=key, return_attention_scores=True)
+        self.assertEqual(tuple(scores.shape), scores_shape)
+
     def test_dtype_policy_map(self):
         quantized_policy = dtype_policies.QuantizedDTypePolicy(
             "int8", "float32"
