@@ -35,12 +35,32 @@ def uniform(shape, minval=0.0, maxval=1.0, dtype=None, seed=None):
 
 def categorical(logits, num_samples, dtype="int32", seed=None):
     seed = jax_draw_seed(seed)
-    output_shape = list(logits.shape)
-    output_shape[1] = num_samples
-    output_shape = tuple(output_shape)
-    output = jax.random.categorical(
-        seed, logits[..., None], shape=output_shape, axis=1
+    if num_samples <= 1:
+        output_shape = list(logits.shape)
+        output_shape[1] = num_samples
+        output_shape = tuple(output_shape)
+        output = jax.random.categorical(
+            seed, logits[..., None], shape=output_shape, axis=1
+        )
+        return output.astype(dtype)
+    # Inverse-CDF sampling avoids materializing a (batch, classes, num_samples)
+    # Gumbel noise tensor inside jax.random.categorical, cutting temporary
+    # memory from O(batch * classes * num_samples) to O(batch * classes).
+    compute_dtype = (
+        jax.numpy.float32
+        if logits.dtype in (jax.numpy.float16, jax.numpy.bfloat16)
+        else logits.dtype
     )
+    probs = jax.nn.softmax(logits.astype(compute_dtype), axis=-1)
+    cdf = jax.numpy.cumsum(probs, axis=-1)
+    cdf = cdf.at[:, -1].set(1.0)
+    u = jax.random.uniform(
+        seed, shape=(logits.shape[0], num_samples), dtype=compute_dtype
+    )
+    output = jax.vmap(
+        lambda c, ui: jax.numpy.searchsorted(c, ui, side="right")
+    )(cdf, u)
+    output = jax.numpy.clip(output, 0, logits.shape[-1] - 1)
     return output.astype(dtype)
 
 
