@@ -530,15 +530,17 @@ class QuantizationConformanceTest(testing.TestCase):
 
     @parameterized.named_parameters(CALIBRATED_PAIRS)
     def test_policy_setter_refuses_calibration_modes(self, mode_name, kind):
-        # Assigning a calibration policy raises and leaves the existing weight
-        # variables and values unchanged (policy rollback is handled in a
-        # follow-up PR).
+        # Assigning a calibration policy raises and leaves the layer float,
+        # with its existing weight variables, values, policy and mode
+        # unchanged.
         case = MODES[mode_name]
         layer = build_layer(kind)
         before = _snapshot(layer)
         with self.assertRaisesRegex(ValueError, "Implicitly enabling"):
             layer.dtype_policy = case.policy_name
         self._assert_unchanged(layer, before)
+        self.assertEqual(layer.dtype_policy.name, "float32")
+        self.assertIsNone(layer.quantization_mode)
 
     @parameterized.named_parameters(CALIBRATED_PAIRS)
     def test_layer_quantize_refuses_calibration_modes(self, mode_name, kind):
@@ -675,6 +677,7 @@ class ReleasedProtocolTest(testing.TestCase):
         y_float = _numpy(layer(x))
 
         layer.quantize("int8")
+        self.assertTrue(layer._is_quantized)
         self.assertEqual(layer.quantization_mode, "int8")
         self.assertEqual(layer.dtype_policy.name, "int8_from_float32")
         # The forward pass is the layer's own `quantized_call`.
@@ -688,6 +691,7 @@ class ReleasedProtocolTest(testing.TestCase):
         other = ReleasedProtocolLayer()
         other.build((None, 8))
         other.dtype_policy = "int8_from_float32"
+        self.assertTrue(other._is_quantized)
         self.assertEqual(other.quantization_mode, "int8")
         self.assertLen(other.weights, 2)
 

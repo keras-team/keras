@@ -482,6 +482,14 @@ class Operation(KerasSaveable):
         """Can be overridden for per backend post untrack actions."""
         pass
 
+    def _get_backend_tracking_state(self):
+        """Returns opaque backend tracking state for rollback on failure."""
+        return None
+
+    def _restore_backend_tracking_state(self, state):
+        """Restores state returned by `_get_backend_tracking_state()`."""
+        pass
+
 
 class ElementwiseUnaryOperation(Operation):
     """Base class for elementwise unary operations.
