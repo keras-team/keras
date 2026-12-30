@@ -137,6 +137,11 @@ class PiecewiseConstantDecayTest(testing.TestCase):
         x_int64.assign(4)
         self.assertAllClose(decayed_lr(x_int64), 0.7, 1e-6)
 
+    def test_empty_boundaries_are_constant(self):
+        decayed_lr = schedules.PiecewiseConstantDecay(boundaries=[], values=[0.1])
+        self.assertAllClose(decayed_lr(0), 0.1, 1e-6)
+        self.assertAllClose(decayed_lr(100), 0.1, 1e-6)
+
 
 class LinearDecayTest(testing.TestCase):
     def test_config(self):

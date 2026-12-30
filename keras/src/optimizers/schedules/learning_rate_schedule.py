@@ -272,6 +272,10 @@ class PiecewiseConstantDecay(LearningRateSchedule):
             result_dtype = values[0].dtype
             result_value = backend.ops.numpy.array(0, dtype=result_dtype)
 
+            # No boundaries means a constant schedule: always values[0].
+            if not boundaries:
+                return values[0]
+
             # For each range between boundaries, we check whether the step is
             # within that range, cast the resulting boolean to a number,
             # and multiply the result by the corresponding value for the range.
