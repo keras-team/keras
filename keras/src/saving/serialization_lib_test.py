@@ -376,6 +376,17 @@ class SerializationLibTest(testing.TestCase):
         y2 = new_lmbda(x)
         self.assertAllClose(y1, y2, atol=1e-5)
 
+    def test_safe_mode_none_is_safe(self):
+        # Regression test: explicit `safe_mode=None` outside a
+        # `SafeModeScope` must fail closed like the default. Only an
+        # explicit `safe_mode=False` disables safe mode.
+        obj = {"activation": lambda x: x**2}
+        with self.assertRaisesRegex(ValueError, "arbitrary code execution"):
+            self.roundtrip(obj, safe_mode=None)
+
+        _, new_obj, _ = self.roundtrip(obj, safe_mode=False)
+        self.assertEqual(obj["activation"](3), new_obj["activation"](3))
+
     def test_dict_inputs_outputs(self):
         input_foo = keras.Input((2,), name="foo")
         input_bar = keras.Input((2,), name="bar")
