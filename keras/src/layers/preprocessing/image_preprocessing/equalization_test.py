@@ -2,6 +2,7 @@ import numpy as np
 from absl.testing import parameterized
 
 from keras.src import layers
+from keras.src import models
 from keras.src import ops
 from keras.src import testing
 from keras.src.utils.module_utils import tensorflow as tf
@@ -128,6 +129,24 @@ class EqualizationTest(testing.TestCase):
             layer = layers.Equalization(value_range=(0, 255), bins=bins)
             equalized = ops.convert_to_numpy(layer(xs))
             self.assertAllInRange(equalized, 0, 255)
+
+    def test_functional_model(self):
+        layer = layers.Equalization(value_range=(0, 255))
+        inputs = layers.Input(shape=(8, 8, 3))
+        outputs = layer(inputs)
+        self.assertIsNot(outputs, inputs)
+        self.assertEqual(outputs.shape, (None, 8, 8, 3))
+
+        rng = np.random.default_rng(seed=42)
+        xs = (rng.random((2, 8, 8, 3)) * 255).astype(np.float32)
+        expected = layer(xs)
+
+        model = models.Model(inputs, outputs)
+        self.assertAllClose(model(xs), expected)
+
+        model = models.Model(inputs, layers.Rescaling(1.0 / 255)(outputs))
+        self.assertIn(layer, model.layers)
+        self.assertAllClose(model(xs), ops.divide(expected, 255))
 
     def test_tf_data_compatibility(self):
         layer = layers.Equalization(value_range=(0, 255))
