@@ -199,8 +199,8 @@ def _split_dataset_torch(
         the left and right splits.
     """
     import torch
+    from torch.utils.data import Subset
     from torch.utils.data import TensorDataset
-    from torch.utils.data import random_split
 
     dataset_type_spec = _get_type_spec(dataset)
     if dataset_type_spec is None:
@@ -246,12 +246,15 @@ def _split_dataset_torch(
             generator.manual_seed(seed)
         else:
             generator.seed()
+        indices = torch.randperm(total_length, generator=generator).tolist()
     else:
-        generator = None
+        indices = list(range(total_length))
 
-    left_split, right_split = random_split(
-        dataset, [left_size, right_size], generator=generator
-    )
+    # Like the TensorFlow path, take the left split from the start and the
+    # right split from the end, so samples left out by smaller sizes are
+    # dropped.
+    left_split = Subset(dataset, indices[:left_size])
+    right_split = Subset(dataset, indices[-right_size:])
 
     return left_split, right_split
 
