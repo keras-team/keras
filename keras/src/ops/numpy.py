@@ -3940,24 +3940,30 @@ class Hstack(Operation):
         return backend.ops.numpy.hstack(xs)
 
     def compute_output_spec(self, xs):
-        first_shape = xs[0].shape
+        # `np.hstack` applies `atleast_1d` to every input, then concatenates
+        # along the first axis for 1-D inputs and the second axis otherwise.
+        shapes = [tuple(x.shape) or (1,) for x in xs]
+        first_shape = shapes[0]
+        axis = 0 if len(first_shape) == 1 else 1
         total_size_on_axis = 0
         dtypes_to_resolve = []
-        for x in xs:
-            if not shape_equal(x.shape, first_shape, axis=[1], allow_none=True):
+        for x, shape in zip(xs, shapes):
+            if len(shape) != len(first_shape) or not shape_equal(
+                shape, first_shape, axis=[axis], allow_none=True
+            ):
                 raise ValueError(
                     "Every value in `xs` must have the same shape except on "
                     f"the `axis` dim. But found element of shape {x.shape}, "
                     f"which is different from the first element's "
-                    f"shape {first_shape}."
+                    f"shape {xs[0].shape}."
                 )
-            if total_size_on_axis is None or x.shape[1] is None:
+            if total_size_on_axis is None or shape[axis] is None:
                 total_size_on_axis = None
             else:
-                total_size_on_axis += x.shape[1]
+                total_size_on_axis += shape[axis]
             dtypes_to_resolve.append(getattr(x, "dtype", type(x)))
         output_shape = list(first_shape)
-        output_shape[1] = total_size_on_axis
+        output_shape[axis] = total_size_on_axis
         dtype = dtypes.result_type(*dtypes_to_resolve)
         return KerasTensor(output_shape, dtype=dtype)
 
