@@ -13516,6 +13516,40 @@ class NumpyDtypeTest(testing.TestCase):
             knp.Where().symbolic_call(condition, x, 1.0), expected_dtype
         )
 
+    @pytest.mark.skipif(
+        config.backend() not in config._X64_BACKENDS,
+        reason="Needs `explicit_x64` support.",
+    )
+    def test_numpy_float64_scalar_and_where_explicit_x64(self):
+        if config.backend() == "torch":
+            from keras.src.backend.torch.ops.core import get_device
+
+            if "mps" in str(get_device()):
+                self.skipTest("MPS does not support float64.")
+        with x64_mode_scope("explicit_x64"):
+            x = ops.convert_to_tensor(np.array([1.0, 2.0], dtype="float32"))
+            x_sym = KerasTensor((2,), dtype="float32")
+            scalar = np.float64(2.0)
+            for op in (
+                knp.add,
+                knp.maximum,
+                knp.copysign,
+                knp.outer,
+                knp.append,
+            ):
+                self.assertDType(op(x, scalar), "float64")
+                self.assertEqual(op(x_sym, scalar).dtype, "float64")
+
+            cond = ops.convert_to_tensor([True, False], dtype="bool")
+            cond_sym = KerasTensor((2,), dtype="bool")
+            zero_d = ops.convert_to_tensor(2.0, dtype="float64")
+            zero_d_sym = KerasTensor((), dtype="float64")
+            for rhs, rhs_sym in ((scalar, scalar), (zero_d, zero_d_sym)):
+                self.assertDType(knp.where(cond, x, rhs), "float64")
+                self.assertEqual(
+                    knp.where(cond_sym, x_sym, rhs_sym).dtype, "float64"
+                )
+
     @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
     def test_zeros_like(self, dtype):
         import jax.numpy as jnp
