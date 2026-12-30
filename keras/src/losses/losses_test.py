@@ -1478,6 +1478,14 @@ class SparseCategoricalCrossentropyTest(testing.TestCase):
         loss = cce_obj(y_true, logits)
         self.assertAllClose(loss, [[0.0, 1.480129]])
 
+    def test_list_inputs(self):
+        y_true = [0, 1, 2]
+        y_pred = [[0.8, 0.1, 0.1], [0.05, 0.9, 0.05], [0.1, 0.8, 0.1]]
+        loss = losses.sparse_categorical_crossentropy(
+            y_true, y_pred, ignore_class=0
+        )
+        self.assertAllClose(loss, [0.0, 0.105361, 2.302585])
+
     def test_binary_segmentation(self):
         y_true = np.array(
             [[0, 1, 1, 0], [1, 0, 1, 0], [0, 0, 1, 1], [1, 1, 0, 1]]
