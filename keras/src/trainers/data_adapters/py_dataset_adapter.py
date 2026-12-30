@@ -290,6 +290,9 @@ class PyDatasetAdapter(DataAdapter):
             if i >= self.num_batches - 1:
                 self.enqueuer.stop()
                 return
+            # With steps_per_epoch, the same iterator can span several epochs.
+            if self._within_epoch and not self.enqueuer.is_running():
+                self.enqueuer.start(self._epoch, resume=True)
 
     def _get_iterator(self):
         if self.enqueuer is None:
@@ -359,7 +362,8 @@ class PyDatasetAdapter(DataAdapter):
             )
         self._within_epoch = True
         self.py_dataset.on_epoch_begin()
-        if self.enqueuer:
+        # A finite iterator starts its workers when it is first read or resumed.
+        if self.enqueuer and self.py_dataset.num_batches is None:
             self.enqueuer.start(self._epoch)
 
     def on_epoch_end(self):
@@ -533,7 +537,7 @@ class PyDatasetEnqueuer:
         """
         return self.running
 
-    def start(self, epoch):
+    def start(self, epoch, *, resume=False):
         """Starts the handler's workers.
 
         This method is thread safe but is called from the main thread.
@@ -541,10 +545,15 @@ class PyDatasetEnqueuer:
 
         Args:
             epoch: Integer, the current epoch.
+            resume: Continue the same finite iterator after a partial epoch.
         """
         with self.start_stop_lock:
             if self.running:
                 return
+            self._resume = resume
+            if not resume and self.py_dataset.num_batches is not None:
+                # Discard batches prefetched by a previous finite iterator.
+                self.ready_queue = queue.Queue()
             self.epoch = epoch
             self.running = True
             self.run_thread = threading.Thread(target=self._run)
@@ -686,9 +695,8 @@ class OrderedEnqueuer(PyDatasetEnqueuer):
         This method is the run method of worker threads.
         """
         try:
-            if self.py_dataset.num_batches is not None:
-                # For finite datasets, `self.indices` is created here so that
-                # shuffling creates different a order each time.
+            if self.py_dataset.num_batches is not None and not self._resume:
+                # Shuffle once per finite iterator, even if it spans epochs.
                 indices = range(self.py_dataset.num_batches)
                 if self.shuffle:
                     indices = list(indices)
