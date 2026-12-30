@@ -634,3 +634,16 @@ class TestDistillerFeatureExtractionTrainingFlag(TestCase):
 
         mean_after, _ = self._batch_norm_state(student)
         self.assertNotAllClose(mean_after, mean_before)
+
+    def test_fit_runs_student_feature_extractor_only_once_per_step(self):
+        distiller, student = self._build_distiller(self._make_batch_norm)
+        x = np.array([[10.0, 20.0], [14.0, 24.0]], dtype="float32")
+        y = np.zeros((2, 2), dtype="float32")
+
+        distiller.train_on_batch(x, y)
+
+        mean_after, _ = self._batch_norm_state(student)
+        # _make_batch_norm uses momentum=0.5; a single forward pass moves
+        # moving_mean from 0.0 to 0.5 * [12, 22] = [6.0, 11.0] (two passes
+        # would yield [9.0, 16.5]).
+        self.assertAllClose(mean_after, np.array([6.0, 11.0]), atol=1e-4)
