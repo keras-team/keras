@@ -326,7 +326,10 @@ class ExportOpenVINOTest(testing.TestCase):
 
         core = ov.Core()
         ov_model = core.read_model(temp_filepath)
-        compiled_model = core.compile_model(ov_model, "CPU")
+        # Some CPUs default to BF16, but the reference uses float32.
+        compiled_model = core.compile_model(
+            ov_model, "CPU", {"INFERENCE_PRECISION_HINT": "f32"}
+        )
 
         ov_inputs = [ref_b] if len(ov_model.inputs) == 1 else [ref_a, ref_b]
         ov_output = compiled_model(ov_inputs)[compiled_model.output(0)]
