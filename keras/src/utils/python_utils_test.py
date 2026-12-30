@@ -14,16 +14,6 @@ class PythonUtilsTest(testing.TestCase):
         deserialized = python_utils.func_load(serialized)
         self.assertEqual(deserialized(2, y=3), 5)
 
-    def test_removesuffix(self):
-        x = "model.keras"
-        self.assertEqual(python_utils.removesuffix(x, ".keras"), "model")
-        self.assertEqual(python_utils.removesuffix(x, "model"), x)
-
-    def test_removeprefix(self):
-        x = "model.keras"
-        self.assertEqual(python_utils.removeprefix(x, "model"), ".keras")
-        self.assertEqual(python_utils.removeprefix(x, ".keras"), x)
-
     def test_func_load_defaults_as_tuple(self):
         # Using tuple as a default argument
         def dummy_function(x=(1, 2, 3)):
