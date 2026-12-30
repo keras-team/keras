@@ -787,6 +787,24 @@ class MathOpsCorrectnessTest(testing.TestCase):
         self.assertEqual(values.shape, (500,))
         self.assertEqual(indices.shape, (500,))
 
+    @parameterized.parameters(("float16",), ("bfloat16",))
+    def test_in_top_k_half_precision(self, dtype):
+        targets = np.array([1, 0, 2])
+        predictions = knp.array(
+            [
+                [0.1, 0.9, 0.5, 0.2],
+                [0.1, 0.9, 0.5, 0.2],
+                [0.1, 0.9, 0.5, 0.2],
+            ],
+            dtype=dtype,
+        )
+        self.assertAllEqual(
+            kmath.in_top_k(targets, predictions, k=1), [True, False, False]
+        )
+        self.assertAllEqual(
+            kmath.in_top_k(targets, predictions, k=2), [True, False, True]
+        )
+
     def test_in_top_k(self):
         targets = np.array([1, 0, 2])
         predictions = np.array(

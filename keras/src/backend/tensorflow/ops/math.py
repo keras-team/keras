@@ -73,6 +73,10 @@ def top_k(x, k, sorted=True, is_stable=True):
 
 
 def in_top_k(targets, predictions, k):
+    # `tf.math.in_top_k` only supports `float32` predictions, so cast the half
+    # precision predictions of a mixed precision model.
+    if getattr(predictions, "dtype", None) in (tf.float16, tf.bfloat16):
+        predictions = tf.cast(predictions, "float32")
     # Use `np.ndim` (rather than `predictions.shape`) so this also works for
     # plain lists/tuples, which don't have a `.shape` attribute.
     if np.ndim(predictions) > 2:
