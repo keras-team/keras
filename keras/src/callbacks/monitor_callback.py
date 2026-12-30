@@ -101,4 +101,8 @@ class MonitorCallback(Callback):
     def _is_improvement(self, monitor_value, reference_value):
         if reference_value is None:
             return True
+        if self.monitor_op is None:
+            # Delay setup until the model's metrics are all built,
+            # while still initializing before batch-level checks.
+            self._set_monitor_op()
         return self.monitor_op(monitor_value - self.min_delta, reference_value)
