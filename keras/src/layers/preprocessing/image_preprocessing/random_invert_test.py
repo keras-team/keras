@@ -1,4 +1,5 @@
 import numpy as np
+from absl.testing import parameterized
 
 from keras.src import layers
 from keras.src import testing
@@ -36,20 +37,23 @@ class RandomInvertTest(testing.TestCase):
         output = layer(inputs)
         self.assertAllClose(inputs, output)
 
-    def test_random_invert_basic(self):
+    @parameterized.named_parameters(
+        ("0_1", 0, 1), ("neg1_1", -1, 1), ("20_200", 20, 200)
+    )
+    def test_random_invert_basic(self, lower, upper):
         data_format = config.image_data_format()
         if data_format == "channels_last":
-            input_data = np.random.random((1, 8, 8, 3))
+            input_data = np.random.uniform(lower, upper, (1, 8, 8, 3))
         else:
-            input_data = np.random.random((1, 3, 8, 8))
+            input_data = np.random.uniform(lower, upper, (1, 3, 8, 8))
         layer = layers.RandomInvert(
             factor=(1, 1),
-            value_range=[0, 1],
+            value_range=[lower, upper],
             data_format=data_format,
             seed=1337,
         )
         output = layer(input_data)
-        self.assertAllClose(1 - input_data, output)
+        self.assertAllClose(lower + upper - input_data, output)
 
     def test_tf_data_compatibility(self):
         data_format = config.image_data_format()

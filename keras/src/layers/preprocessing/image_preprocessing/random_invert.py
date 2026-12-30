@@ -102,7 +102,7 @@ class RandomInvert(BaseImagePreprocessingLayer):
             apply_inversion = transformation["apply_inversion"]
             return self.backend.ops.numpy.where(
                 apply_inversion[:, None, None, None],
-                self.value_range[1] - images,
+                self.value_range[0] + self.value_range[1] - images,
                 images,
             )
         return images
