@@ -90,6 +90,23 @@ class X64ModeTest(testing.TestCase):
             with self.assertRaisesRegex(ValueError, "allow `intx='int32'`"):
                 config.set_x64_mode("enable_x64")
 
+    @pytest.mark.skipif(not ENABLE_X64_SUPPORTED, reason="No enable_x64.")
+    def test_error_says_where_the_value_comes_from(self):
+        with x64_mode_scope("explicit_x64"):
+            config.set_floatx("float64")
+            with self.assertRaisesRegex(
+                ValueError, r"\(from `keras.config.set_floatx\(\)`\)"
+            ):
+                config.set_x64_mode("off")
+            # As if read from keras.json at import.
+            with mock.patch.multiple(
+                config, _INTX="int32", _INTX_SOURCE="from `keras.json`"
+            ):
+                with self.assertRaisesRegex(
+                    ValueError, r"`intx='int32'` \(from `keras.json`\)"
+                ):
+                    config.set_x64_mode("enable_x64")
+
     @pytest.mark.skipif(X64_SUPPORTED, reason="Supported backend.")
     def test_unsupported_backend_raises(self):
         with self.assertRaisesRegex(ValueError, "not supported on the"):

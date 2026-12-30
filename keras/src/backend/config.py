@@ -12,6 +12,10 @@ _FLOATX = None
 # `None` means not set: `intx()` then follows `x64_mode`.
 _INTX = None
 
+# Where the user's floatx and intx come from, for error messages.
+_FLOATX_SOURCE = None
+_INTX_SOURCE = None
+
 # Epsilon fuzz factor used throughout the codebase.
 _EPSILON = 1e-7
 
@@ -155,15 +159,17 @@ def set_floatx(value):
         ValueError: In case of invalid value, or of a value that doesn't fit
             `keras.config.x64_mode()`.
     """
-    global _FLOATX
+    global _FLOATX, _FLOATX_SOURCE
     accepted_dtypes = {"bfloat16", "float16", "float32", "float64"}
     if value is not None and value not in accepted_dtypes:
         raise ValueError(
             f"Unknown `floatx` value: {value}. "
             f"Expected one of {accepted_dtypes}, or None."
         )
-    _check_dtypes_fit_mode(_X64_MODE, floatx=value)
+    source = "from `keras.config.set_floatx()`"
+    _check_dtypes_fit_mode(_X64_MODE, floatx=value, floatx_source=source)
     _FLOATX = None if value is None else str(value)
+    _FLOATX_SOURCE = source
 
 
 @keras_export("keras.config.intx")
@@ -215,14 +221,15 @@ def set_intx(value):
         ValueError: In case of invalid value, or of a value that doesn't fit
             `keras.config.x64_mode()`.
     """
-    global _INTX
+    global _INTX, _INTX_SOURCE
     if value not in (None, "int32", "int64"):
         raise ValueError(
             f"Unknown `intx` value: {value!r}. Expected 'int32', 'int64' "
             "or None."
         )
-    _check_dtypes_fit_mode(_X64_MODE, intx=value)
-    _INTX = value
+    source = "from `keras.config.set_intx()`"
+    _check_dtypes_fit_mode(_X64_MODE, intx=value, intx_source=source)
+    _INTX, _INTX_SOURCE = value, source
 
 
 @keras_export("keras.config.x64_mode")
@@ -289,7 +296,13 @@ def set_x64_mode(mode):
     """
     global _X64_MODE
     _validate_x64_mode(mode)
-    _check_dtypes_fit_mode(mode, floatx=_FLOATX, intx=_INTX)
+    _check_dtypes_fit_mode(
+        mode,
+        floatx=_FLOATX,
+        floatx_source=_FLOATX_SOURCE,
+        intx=_INTX,
+        intx_source=_INTX_SOURCE,
+    )
     if backend() == "jax":
         _reconcile_jax_x64_options(mode)
     _X64_MODE = mode
@@ -329,15 +342,18 @@ def _validate_x64_mode(mode):
         )
 
 
-def _check_dtypes_fit_mode(mode, floatx=None, intx=None):
+def _check_dtypes_fit_mode(
+    mode, floatx=None, floatx_source=None, intx=None, intx_source=None
+):
     """Raises if the user's `floatx` or `intx` doesn't fit the x64 `mode`.
 
-    `None` means not set, which fits every mode. Every value fits while
-    `mode` is `None`, before `set_x64_mode()` runs at the end of import.
+    `floatx_source` and `intx_source` say where the value comes from, for the
+    error message. `None` means not set, which fits every mode. Every value fits
+    while `mode` is `None`, before `set_x64_mode()` runs at the end of import.
     """
-    for name, value, x64_dtype in (
-        ("floatx", floatx, "float64"),
-        ("intx", intx, "int64"),
+    for name, value, source, x64_dtype in (
+        ("floatx", floatx, floatx_source, "float64"),
+        ("intx", intx, intx_source, "int64"),
     ):
         if value is None:
             continue
@@ -356,9 +372,8 @@ def _check_dtypes_fit_mode(mode, floatx=None, intx=None):
         else:
             continue
         raise ValueError(
-            f"`x64_mode={mode!r}` doesn't allow `{name}={value!r}`: "
-            f"{reason}. Set {fix}. If `{name}` is set in `keras.json`, "
-            "change it there."
+            f"`x64_mode={mode!r}` doesn't allow `{name}={value!r}` "
+            f"({source}): {reason}. Set {fix}."
         )
 
 
@@ -653,6 +668,8 @@ if os.path.exists(_config_path):
     # at the end of this file checks floatx and intx against the mode.
     set_floatx(_config.get("floatx"))
     set_intx(_config.get("intx"))
+    # For error messages: these come from the file, not from the setters.
+    _FLOATX_SOURCE = _INTX_SOURCE = f"from `{_config_path}`"
     _NNX_ENABLED = _nnx_enabled_config
     set_epsilon(_epsilon)
     set_image_data_format(_image_data_format)

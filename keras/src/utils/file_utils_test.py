@@ -1,4 +1,5 @@
 import hashlib
+import ntpath
 import os
 import tarfile
 import urllib
@@ -490,6 +491,45 @@ class GetFileTest(test_case.TestCase):
             ):
                 _ = file_utils.get_file(origin=origin, cache_dir=cache_dir)
 
+    @parameterized.named_parameters(
+        ("curdir", os.curdir, False),
+        ("pardir", os.pardir, False),
+        ("pardir_extract", os.pardir, True),
+        ("separator", os.path.join("subdir", "file.txt"), False),
+    )
+    def test_get_file_rejects_invalid_fname(self, fname, extract):
+        cache_dir = self.get_temp_dir()
+        origin = self._make_origin_file()
+        with self.assertRaisesRegex(
+            ValueError, "Paths are no longer accepted as the `fname` argument"
+        ):
+            file_utils.get_file(
+                fname=fname,
+                origin=origin,
+                extract=extract,
+                cache_dir=cache_dir,
+            )
+
+    @parameterized.named_parameters(
+        ("drive_relative_file", "Z:test.txt"),
+        ("drive_only", "C:"),
+    )
+    def test_get_file_rejects_windows_drive_fname(self, fname):
+        cache_dir = self.get_temp_dir()
+        origin = self._make_origin_file()
+        with (
+            patch.object(os.path, "splitdrive", ntpath.splitdrive),
+            self.assertRaisesRegex(
+                ValueError,
+                "Paths are no longer accepted as the `fname` argument",
+            ),
+        ):
+            file_utils.get_file(
+                fname=fname,
+                origin=origin,
+                cache_dir=cache_dir,
+            )
+
     def _make_origin_file(self, content="data"):
         """Writes a source file and returns its `file://` origin URL."""
         src_path = os.path.join(self.get_temp_dir(), "src.txt")
@@ -695,10 +735,26 @@ class GetFileTest(test_case.TestCase):
         file_utils.rmtree(new_dir)
         self.assertFalse(os.path.exists(new_dir))
 
+    def test_makedirs_existing_directory(self):
+        new_dir = os.path.join(self.temp_dir, "new_directory")
+        file_utils.makedirs(new_dir)
+        file_utils.makedirs(new_dir)
+        self.assertTrue(os.path.isdir(new_dir))
+
     def test_copy(self):
         dest_path = os.path.join(self.temp_dir, "copy_sample_file.txt")
         file_utils.copy(self.file_path, dest_path)
         self.assertTrue(os.path.exists(dest_path))
+        with open(dest_path, "r") as f:
+            content = f.read()
+        self.assertEqual(content, "Sample content")
+
+    def test_rename(self):
+        dest_path = os.path.join(self.temp_dir, "renamed_sample_file.txt")
+        with open(dest_path, "w") as f:
+            f.write("Old content")
+        file_utils.rename(self.file_path, dest_path)  # Overwrites.
+        self.assertFalse(os.path.exists(self.file_path))
         with open(dest_path, "r") as f:
             content = f.read()
         self.assertEqual(content, "Sample content")
@@ -922,6 +978,13 @@ class RemotePathTest(test_case.TestCase):
                     (subdir, [], ["dst.txt", "src.txt"]),
                 ],
             )
+
+            with file_utils.File(src, "w") as f:
+                f.write("renamed")
+            file_utils.rename(src, dst)  # Overwrites.
+            self.assertFalse(file_utils.exists(src))
+            with file_utils.File(dst, "r") as f:
+                self.assertEqual(f.read(), "renamed")
 
             file_utils.remove(dst)
             self.assertFalse(file_utils.exists(dst))

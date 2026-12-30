@@ -339,7 +339,12 @@ def get_file(
                 "Please specify the `fname` argument."
             )
     else:
-        if os.sep in fname or (os.altsep and os.altsep in fname):
+        if (
+            os.sep in fname
+            or (os.altsep and os.altsep in fname)
+            or fname in (os.curdir, os.pardir)
+            or os.path.splitdrive(fname)[0]
+        ):
             raise ValueError(
                 "Paths are no longer accepted as the `fname` argument. "
                 "To specify the file's parent directory, use "
@@ -643,13 +648,27 @@ def copy(src, dst):
     return shutil.copy(src, dst)
 
 
+def rename(src, dst):
+    """Renames `src` to `dst`, replacing `dst` if it already exists.
+
+    For local paths this uses `os.replace`, which is atomic when `src` and
+    `dst` are on the same filesystem. For remote paths, atomicity depends on
+    the underlying filesystem.
+    """
+    if _is_remote_path_or_raise(src) or _is_remote_path_or_raise(dst):
+        if gfile.available:
+            return gfile.rename(src, dst, overwrite=True)
+        return epath.Path(src).replace(dst)
+    return os.replace(src, dst)
+
+
 def makedirs(path):
     if _is_remote_path_or_raise(path):
         if gfile.available:
             return gfile.makedirs(path)
         # Match `gfile.makedirs`, which does not fail if `path` exists.
         return epath.Path(path).mkdir(parents=True, exist_ok=True)
-    return os.makedirs(path)
+    return os.makedirs(path, exist_ok=True)
 
 
 def getmtime(path):

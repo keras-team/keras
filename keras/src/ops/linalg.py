@@ -273,14 +273,6 @@ def lu_factor(x):
 def _lu_factor(x):
     x = backend.ops.convert_to_tensor(x)
     _assert_2d(x)
-    if config.backend() == "tensorflow":
-        try:
-            _assert_square(x)
-        except ValueError as e:
-            raise ValueError(
-                f"LU decomposition failed: {e}. LU decomposition is only "
-                "supported for square matrices in Tensorflow."
-            )
     return backend.ops.linalg.lu_factor(x)
 
 

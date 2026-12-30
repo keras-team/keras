@@ -41,7 +41,6 @@ from keras.src.backend.common import get_keras_mask
 from keras.src.backend.common import get_stateless_scope
 from keras.src.backend.common import global_state
 from keras.src.backend.common import in_stateless_scope
-from keras.src.backend.common import in_symbolic_scope
 from keras.src.backend.common import is_float_dtype
 from keras.src.backend.common import remat
 from keras.src.backend.common import set_keras_mask
@@ -254,6 +253,15 @@ class Layer(BackendLayer, Operation):
                 # policy name and the config it holds, which must agree.
                 obj._check_config_matches_policy(obj.quantization_config)
                 original_build_method(*args, **kwargs)
+                if obj._is_quantized:
+                    geometry = obj._quantization_geometry()
+                    if geometry is not None:
+                        try:
+                            obj._check_quantized_build_attributes(geometry)
+                        except ValueError:
+                            obj._is_quantized = False
+                            obj.built = False
+                            raise
             # Record build config.
             signature = inspect.signature(original_build_method)
             obj._build_shapes_dict = signature.bind(*args, **kwargs).arguments
@@ -1368,14 +1376,8 @@ class Layer(BackendLayer, Operation):
         for variable in self.trainable_weights:
             if variable.regularizer is None:
                 continue
-            if in_stateless_scope() and not in_symbolic_scope():
-                # If in symbolic scope, we might get `None` from
-                # `get_current_value` in `backend.compute_output_spec`. So we
-                # assign `variable` instead.
-                v = get_stateless_scope().get_current_value(variable)
-            else:
-                v = variable
-            weight_regularization_losses.append(variable.regularizer(v))
+            # The variable reads its value from the stateless scope, if any.
+            weight_regularization_losses.append(variable.regularizer(variable))
         return weight_regularization_losses
 
     @property
@@ -1455,16 +1457,21 @@ class Layer(BackendLayer, Operation):
                 "quantization."
             )
 
-    def _check_quantized_build_attributes(self, geometry):
-        """Raises if `build()` did not set an attribute `geometry` reads."""
-        missing = [a for a in geometry.build_attributes if not hasattr(self, a)]
+    def _check_quantized_build_attributes(self, geometry, before_build=False):
+        """Raises if the layer lacks an attribute `geometry` reads."""
+        required = geometry.build_attributes
+        if before_build:
+            deferred = geometry.deferred_build_attributes
+            required = tuple(a for a in required if a not in deferred)
+        missing = [a for a in required if not hasattr(self, a)]
         if missing:
             raise ValueError(
                 f"Layer '{self.name}' (of type '{type(self).__name__}') "
-                f"cannot be quantized: its `build()` did not set "
-                f"{', '.join(missing)}. "
-                "A subclass that overrides `build()` must call "
-                "`super().build()`."
+                f"cannot be quantized: it did not set {', '.join(missing)}. "
+                f"Its {type(geometry).__name__} reads "
+                f"{', '.join(geometry.build_attributes)} from the layer; a "
+                "subclass of a built-in layer that overrides `build()` must "
+                "also call `super().build()`."
             )
 
     def quantized_build(self, input_shape, mode, config=None):
@@ -1474,6 +1481,17 @@ class Layer(BackendLayer, Operation):
                 # The layer has no quantization support at all.
                 raise self._not_implemented_error(self.quantized_build)
             raise self._quantization_mode_error(mode)
+        if not self.built:
+            geometry = strategy.require_geometry(self)
+            self._check_quantized_build_attributes(geometry, before_build=True)
+            declared_shape = geometry.weight_shape
+            if tuple(input_shape) != declared_shape:
+                raise ValueError(
+                    f"Layer '{self.name}' (of type '{type(self).__name__}') "
+                    f"has `weight_shape={declared_shape}` (from "
+                    "`kernel_shape` or table dimensions), but "
+                    f"`quantized_build` received shape {tuple(input_shape)}."
+                )
         if config is not None:
             # The config the variables are built from is the one the layer
             # reports afterwards, whichever path called this.
@@ -1560,6 +1578,7 @@ class Layer(BackendLayer, Operation):
         if strategy is None or not self._supports_quantization_mode(strategy):
             raise self._quantization_mode_error(mode)
         self._check_quantized_build_attributes(geometry)
+        geometry._check_float_weight()
         strategy.check_quantizable(self)
         if self.lora_enabled:
             self._check_lora_supported(mode)

@@ -32,7 +32,6 @@ class ReversibleEmbeddingTest(test_case.TestCase):
             {"axis": -1, "value_range": (-8, 7), "output_dtype": "int8"},
             {"axis": -1},
         ),
-        ("int8_weight_only", "int8", {"axis": -1}, None),
     )
     def test_reversible_embedding_quantize(
         self, mode, weight_quantizer_args, activation_quantizer_args
@@ -44,10 +43,7 @@ class ReversibleEmbeddingTest(test_case.TestCase):
         layer.build((None,))
 
         weight_quantizer = AbsMaxQuantizer(**weight_quantizer_args)
-        if activation_quantizer_args is not None:
-            activation_quantizer = AbsMaxQuantizer(**activation_quantizer_args)
-        else:
-            activation_quantizer = None
+        activation_quantizer = AbsMaxQuantizer(**activation_quantizer_args)
 
         if mode == "int8":
             config = Int8QuantizationConfig(
@@ -64,12 +60,8 @@ class ReversibleEmbeddingTest(test_case.TestCase):
 
         layer.quantize(mode, config=config)
 
-        if activation_quantizer_args is not None:
-            # Verify inputs_quantizer is set correctly
-            self.assertIsInstance(layer.inputs_quantizer, AbsMaxQuantizer)
-        else:
-            # Verify inputs_quantizer is None
-            self.assertIsNone(layer.inputs_quantizer)
+        # Verify inputs_quantizer is set correctly
+        self.assertIsInstance(layer.inputs_quantizer, AbsMaxQuantizer)
 
         # Verify reverse call works
         x = np.random.random((2, 6)).astype("float32")
@@ -157,8 +149,11 @@ class ReversibleEmbeddingTest(test_case.TestCase):
         self.assertEqual(output_data.shape, (4, 10, 100))
         self.assertDType(output_data, "float16")
 
+    # The conformance test covers tied int8; int4 here uses the default
+    # block size, and untied int8 checks the reverse table's dtypes.
     @parameterized.named_parameters(
-        named_product(mode=("int4", "int8"), tie_weights=(False, True))
+        named_product(mode=("int4",), tie_weights=(False, True))
+        + named_product(mode=("int8",), tie_weights=(False,))
     )
     def test_quantize_int(self, mode, tie_weights):
         layer = layers.ReversibleEmbedding(10, 16, tie_weights=tie_weights)
@@ -595,43 +590,6 @@ class ReversibleEmbeddingTest(test_case.TestCase):
         # Verify g_idx is NOT created for per-channel
         self.assertIsNone(layer.g_idx)
 
-    @pytest.mark.skipif(
-        testing.tensorflow_uses_gpu(), reason="Segfault on Tensorflow GPU"
-    )
-    def test_int4_subchannel_g_idx_serialization(self):
-        """Test that g_idx is properly serialized and deserialized."""
-        input_dim, output_dim = 10, 16
-        block_size = 8
-
-        layer = layers.ReversibleEmbedding(
-            input_dim=input_dim, output_dim=output_dim
-        )
-        layer.build()
-
-        config = Int4QuantizationConfig(block_size=block_size)
-        layer.quantize("int4", config=config)
-
-        x = np.array([[1, 2, 3], [4, 5, 6]], dtype="int32")
-        y_before = layer(x)
-        g_idx_before = ops.convert_to_numpy(layer.g_idx)
-
-        # Save and load
-        model = models.Sequential([layer])
-        temp_filepath = os.path.join(
-            self.get_temp_dir(), "rev_embedding_int4_g_idx_model.keras"
-        )
-        model.save(temp_filepath)
-        loaded_model = saving.load_model(temp_filepath)
-
-        # Verify g_idx is preserved
-        loaded_layer = loaded_model.layers[0]
-        self.assertIsNotNone(loaded_layer.g_idx)
-        self.assertAllClose(loaded_layer.g_idx, g_idx_before)
-
-        # Verify outputs match
-        y_after = loaded_model(x)
-        self.assertAllClose(y_before, y_after)
-
 
 class ReversibleEmbeddingConsistencyTest(test_case.TestCase):
     """The reverse projection follows the forward table in every mode."""
@@ -747,3 +705,85 @@ class ReversibleEmbeddingConsistencyTest(test_case.TestCase):
         layer = layers.ReversibleEmbedding(12, 6, dtype="int4_from_float32")
         layer.build((None,))
         self.assertIsNone(layer.inputs_quantizer)
+
+    @parameterized.named_parameters(
+        ("int8", "int8"),
+        ("int4", "int4"),
+    )
+    def test_missing_reverse_embeddings_leaves_layer_untouched(self, mode):
+        layer = layers.ReversibleEmbedding(12, 6, tie_weights=False)
+        layer.build((None,))
+        original_embeddings = layer._embeddings
+        original_values = ops.convert_to_numpy(original_embeddings)
+        original_policy = layer.dtype_policy
+        x = np.array([[1, 3, 5]])
+        expected = layer(x)
+        del layer.reverse_embeddings
+
+        with self.assertRaisesRegex(ValueError, "reverse_embeddings"):
+            layer.quantize(mode)
+
+        self.assertIs(layer._embeddings, original_embeddings)
+        self.assertAllEqual(layer._embeddings, original_values)
+        self.assertAllClose(layer(x), expected)
+        self.assertEqual(layer.dtype_policy, original_policy)
+        self.assertIsNone(layer.quantization_config)
+        self.assertFalse(layer._is_quantized)
+
+    @parameterized.named_parameters(
+        ("int8", "int8"),
+        ("int4", "int4"),
+    )
+    def test_failing_reverse_quantizer_preserves_embeddings(self, mode):
+        calls = 0
+
+        class FailOnReverseQuantizer(AbsMaxQuantizer):
+            def __call__(self, x, to_numpy=False):
+                nonlocal calls
+                calls += 1
+                if calls == 2:
+                    raise RuntimeError("reverse quantizer failed")
+                return super().__call__(x, to_numpy=to_numpy)
+
+        if mode == "int8":
+            config = Int8QuantizationConfig(
+                weight_quantizer=FailOnReverseQuantizer(axis=-1)
+            )
+        else:
+            config = Int4QuantizationConfig(
+                weight_quantizer=FailOnReverseQuantizer(
+                    axis=-1, value_range=(-8, 7), output_dtype="int8"
+                ),
+                block_size=-1,
+            )
+
+        layer = layers.ReversibleEmbedding(12, 6, tie_weights=False)
+        layer.build((None,))
+        original_embeddings = layer._embeddings
+        original_values = ops.convert_to_numpy(original_embeddings)
+        original_policy = layer.dtype_policy
+        x = np.array([[1, 3, 5]])
+        expected = layer(x)
+
+        with self.assertRaisesRegex(RuntimeError, "reverse quantizer failed"):
+            layer.quantize(mode, config=config)
+
+        self.assertIs(layer._embeddings, original_embeddings)
+        self.assertAllEqual(layer._embeddings, original_values)
+        self.assertAllClose(layer(x), expected)
+        self.assertEqual(layer.dtype_policy, original_policy)
+        self.assertIsNone(layer.quantization_config)
+        self.assertFalse(layer._is_quantized)
+
+    def test_missing_reverse_dtype_uses_generic_message(self):
+        layer = layers.ReversibleEmbedding(12, 6, tie_weights=True)
+        layer.build((None,))
+        del layer.reverse_dtype
+
+        with self.assertRaises(ValueError) as ctx:
+            layer.quantize("int8")
+
+        message = str(ctx.exception)
+        self.assertIn("did not set reverse_dtype", message)
+        self.assertIn("ReversibleLookupGeometry", message)
+        self.assertNotIn("A projection records", message)

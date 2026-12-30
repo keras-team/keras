@@ -1,6 +1,5 @@
 from keras.src import backend
 from keras.src import tree
-from keras.src.backend import config
 
 
 def make_batch(values):
@@ -21,11 +20,8 @@ def make_string_batch(values):
 
     def batch_fn(*xs):
         if isinstance(xs[0], str):
-            if config.backend() == "tensorflow":
-                import tensorflow as tf
-
-                xs = [tf.convert_to_tensor(x, dtype=tf.string) for x in xs]
-                xs = tf.stack(xs)
+            if backend.SUPPORTS_STRING_TENSORS:
+                xs = ops.convert_to_tensor(xs, dtype="string")
             return xs
         else:
             return ops.stack(xs)

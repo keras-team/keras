@@ -1,5 +1,3 @@
-from unittest import mock
-
 import numpy as np
 import pytest
 from absl.testing import parameterized
@@ -773,33 +771,95 @@ class GeometryDispatchTest(testing.TestCase):
     @parameterized.named_parameters(
         ("build", "_build_projection"),
         ("call", "_call_projection"),
+        ("quantize", "_quantize_projection"),
         ("quantized_weight", "_get_projection_quantized_weight"),
+        ("encode", "_encode_lookup"),
+        ("reverse_view", "_get_reverse_lookup_quantized_weight"),
+        ("geometry_families_none", "geometry_families"),
     )
-    def test_missing_handler_refuses_before_the_layer_changes(self, handler):
-        incomplete = type("Incomplete", (Int8Strategy,), {handler: None})
-        layer = layers.Dense(4)
-        layer.build((None, 3))
-        kernel = ops.convert_to_numpy(layer._kernel)
-        modes = {"int8": incomplete()}
-        with mock.patch.dict(strategy_registry._MODE_TO_STRATEGY, modes):
-            with self.assertRaisesRegex(NotImplementedError, handler):
-                layer.quantize("int8")
-        self.assertIsNone(layer.quantization_mode)
-        self.assertIsNone(layer.quantization_config)
-        self.assertAllEqual(layer._kernel, kernel)
+    def test_register_refuses_a_mode_that_lacks_a_handler(self, handler):
+        incomplete = type(
+            "Incomplete",
+            (Int8Strategy,),
+            {"name": "incomplete", handler: None},
+        )
+        self.addCleanup(
+            strategy_registry.unregister_quantization_strategy, "incomplete"
+        )
+        with self.assertRaisesRegex(ValueError, f"does not define `{handler}`"):
+            strategy_registry.register_quantization_strategy(incomplete)
+        self.assertFalse(strategy_registry.is_registered("incomplete"))
+
+    @parameterized.named_parameters(
+        ("no_lora", "_encode_projection", {"supports_lora": False}),
+        (
+            "own_merge",
+            "_encode_projection",
+            {"merge_lora_delta": lambda self, layer, delta: None},
+        ),
+        (
+            "own_view",
+            "_get_projection_quantized_weight",
+            {"quantized_weight": lambda self, layer: None},
+        ),
+    )
+    def test_exempt_override_needs_no_handler(self, handler, overrides):
+        exempt = type(
+            "Exempt",
+            (Int8Strategy,),
+            {
+                "name": "exempt",
+                "geometry_families": ("projection",),
+                handler: None,
+                **overrides,
+            },
+        )
+        strategy_registry.register_quantization_strategy(exempt)
+        self.addCleanup(
+            strategy_registry.unregister_quantization_strategy, "exempt"
+        )
+        self.assertTrue(strategy_registry.is_registered("exempt"))
 
     def test_overridden_verb_needs_no_handler(self):
         class OwnCall(Int8Strategy):
+            name = "own_call"
+            geometry_families = ("projection",)
             _call_projection = None
 
             def call(self, layer, *args, **kwargs):
-                return Int8Strategy._call_projection(
-                    self, layer, *args, **kwargs
-                )
+                return Int8Strategy()._call_projection(layer, *args, **kwargs)
 
+        strategy_registry.register_quantization_strategy(OwnCall)
+        self.addCleanup(
+            strategy_registry.unregister_quantization_strategy, "own_call"
+        )
+        strategy = strategy_registry.get_strategy("own_call")
+        self.assertIs(type(strategy), OwnCall)
         layer = layers.Dense(4)
         layer.build((None, 3))
-        modes = {"int8": OwnCall()}
-        with mock.patch.dict(strategy_registry._MODE_TO_STRATEGY, modes):
-            layer.quantize("int8")
-        self.assertEqual(layer.quantization_mode, "int8")
+        x = np.ones((2, 3), dtype="float32")
+        layer.quantize("int8")
+        self.assertAllClose(
+            strategy.call(layer, x),
+            Int8Strategy().call(layer, x),
+        )
+
+    def test_overridden_views_needs_no_reverse_view_handler(self):
+        class OwnViews(Int8Strategy):
+            name = "own_views"
+            _get_reverse_lookup_quantized_weight = None
+
+            def quantized_weights(self, layer):
+                return (self.quantized_weight(layer),)
+
+        strategy_registry.register_quantization_strategy(OwnViews)
+        self.addCleanup(
+            strategy_registry.unregister_quantization_strategy, "own_views"
+        )
+        emb = layers.ReversibleEmbedding(8, 4, tie_weights=False)
+        emb.build((None, 3))
+        emb.quantize("int8")
+        self.assertLen(
+            strategy_registry.get_strategy("own_views").quantized_weights(emb),
+            1,
+        )

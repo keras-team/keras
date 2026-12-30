@@ -2389,6 +2389,13 @@ class NumpyOneInputOpsDynamicShapeTest(testing.TestCase):
         self.assertEqual(knp.split(x, [1, 3], axis=1)[0].shape, (None, 1, 3))
         self.assertEqual(knp.split(x, [1, 3], axis=1)[1].shape, (None, 2, 3))
         self.assertEqual(knp.split(x, [1, 3], axis=1)[2].shape, (None, 0, 3))
+        outputs = knp.split(x, [-2, 10], axis=1)
+        self.assertEqual(
+            [o.shape for o in outputs],
+            [(None, 1, 3), (None, 2, 3), (None, 0, 3)],
+        )
+        outputs = knp.split(x, [-2])
+        self.assertEqual([o.shape for o in outputs], [(None, 3, 3)] * 2)
 
     def test_stack(self):
         x = KerasTensor((None, 3))
@@ -3170,6 +3177,8 @@ class NumpyOneInputOpsStaticShapeTest(testing.TestCase):
         self.assertEqual(knp.split(x, [1, 3], axis=1)[0].shape, (2, 1))
         self.assertEqual(knp.split(x, [1, 3], axis=1)[1].shape, (2, 2))
         self.assertEqual(knp.split(x, [1, 3], axis=1)[2].shape, (2, 0))
+        outputs = knp.split(x, [-2, 10], axis=1)
+        self.assertEqual([o.shape for o in outputs], [(2, 1), (2, 2), (2, 0)])
 
         with self.assertRaises(ValueError):
             knp.split(x, 2, axis=1)
@@ -4647,7 +4656,7 @@ class NumpyTwoInputOpsCorrectnessTest(testing.TestCase):
         start = np.array(0.3, dtype="float32")
         stop = np.array(1.4, dtype="float32")
         self.assertAllEqual(
-            knp.logspace(start, stop, 3)[-1], np.power(10, stop)
+            knp.logspace(start, stop, 3)[-1], knp.power(10, stop)
         )
 
     def test_maximum(self):
@@ -7128,7 +7137,10 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(knp.ravel(x), np.ravel(x))
         self.assertAllClose(knp.Ravel()(x), np.ravel(x))
 
-    def test_unravel_index(self):
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_unravel_index(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = np.array([0, 1, 2, 3])
         shape = (2, 2)
         for ind_knp, ind_np in zip(
@@ -7157,6 +7169,11 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
             knp.unravel_index(x, shape), np.unravel_index(x, shape)
         ):
             self.assertAllClose(ind_knp, ind_np)
+
+        # Out-of-bounds indices are clipped
+        rows, cols = knp.unravel_index(np.array([-7, -1, 6, 100]), (2, 3))
+        self.assertAllClose(rows, [0, 1, 1, 1])
+        self.assertAllClose(cols, [0, 2, 2, 2])
 
     @pytest.mark.skipif(
         not backend.SUPPORTS_COMPLEX_DTYPES,
@@ -7310,7 +7327,10 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
         x = np.array([np.nan, -2.0, 0.0, 3.0], dtype="float32")
         self.assertAllClose(knp.sign(x), np.sign(x))
 
-    def test_signbit(self):
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_signbit(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = np.array([[0.0, -0.0, -1.1e-45], [1.1e-38, 2, -1]])
         self.assertAllClose(knp.signbit(x), np.signbit(x))
         self.assertAllClose(knp.Signbit()(x), np.signbit(x))
@@ -7324,7 +7344,10 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(knp.sin(x), np.sin(x))
         self.assertAllClose(knp.Sin()(x), np.sin(x))
 
-    def test_sinc(self):
+    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
+    def test_sinc(self, backend_agnostic_ops):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         x = np.array([[0, 1, -1], [0.5, -0.5, 2]])
         self.assertAllClose(knp.sinc(x), np.sinc(x))
         self.assertAllClose(knp.Sinc()(x), np.sinc(x))
@@ -7413,6 +7436,15 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
         ):
             self.assertAllClose(split_knp, split_np)
 
+        # test negative and out-of-range indices
+        x = np.arange(6.0)
+        for indices in ([-2], [2, 10], [-10], [2, -1]):
+            outputs = knp.split(x, indices)
+            expected = np.split(x, indices)
+            self.assertEqual(len(outputs), len(expected))
+            for split_knp, split_np in zip(outputs, expected):
+                self.assertAllClose(split_knp, split_np)
+
     @pytest.mark.skipif(
         config.backend() != "tensorflow",
         reason="Only test tensorflow backend",
@@ -7433,6 +7465,11 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
             fn(x, indices, axis=1),
             np.split(x_np, indices_np, axis=1),
         )
+        outputs = fn(x, knp.array([-2, 10]), axis=1)
+        expected = np.split(x_np, [-2, 10], axis=1)
+        self.assertEqual(len(outputs), len(expected))
+        for split_knp, split_np in zip(outputs, expected):
+            self.assertAllClose(split_knp, split_np)
 
     @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
     def test_hsplit(self, backend_agnostic_ops):
@@ -12674,8 +12711,12 @@ class NumpyDtypeTest(testing.TestCase):
             expected_dtype,
         )
 
-    @parameterized.named_parameters(named_product(dtype=INT_DTYPES))
-    def test_unravel_index(self, dtype):
+    @parameterized.named_parameters(
+        named_product(BACKEND_AGNOSTIC_OPS, dtype=INT_DTYPES)
+    )
+    def test_unravel_index(self, backend_agnostic_ops, dtype):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         import jax.numpy as jnp
 
         x = knp.ones((3,), dtype=dtype)
@@ -12808,8 +12849,12 @@ class NumpyDtypeTest(testing.TestCase):
             expected_dtype,
         )
 
-    @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
-    def test_signbit(self, dtype):
+    @parameterized.named_parameters(
+        named_product(BACKEND_AGNOSTIC_OPS, dtype=ALL_DTYPES)
+    )
+    def test_signbit(self, backend_agnostic_ops, dtype):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         import jax.numpy as jnp
 
         x = knp.ones((), dtype=dtype)
@@ -12841,8 +12886,12 @@ class NumpyDtypeTest(testing.TestCase):
             expected_dtype,
         )
 
-    @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
-    def test_sinc(self, dtype):
+    @parameterized.named_parameters(
+        named_product(BACKEND_AGNOSTIC_OPS, dtype=ALL_DTYPES)
+    )
+    def test_sinc(self, backend_agnostic_ops, dtype):
+        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
+        self.addCleanup(config._set_use_backend_agnostic_ops, False)
         import jax.numpy as jnp
 
         x = knp.ones((1,), dtype=dtype)

@@ -2709,6 +2709,8 @@ def unravel_index(indices, shape):
             f"`shape` argument cannot contain `None`. Received: shape={shape}"
         )
 
+    size = math.prod(shape)
+    indices = tf.clip_by_value(tf.cast(indices, "int64"), -size, size - 1)
     coords = []
     for dim in reversed(shape):
         coords.append(tf.cast(indices % dim, input_dtype))
@@ -2877,8 +2879,17 @@ def split(x, indices_or_sections, axis=0):
     if not isinstance(indices_or_sections, int):
         # `tf.split` requires `num_or_size_splits`, so we need to convert
         # `indices_or_sections` to the appropriate format.
-        total_size = x.shape[axis]
         indices_or_sections = convert_to_tensor(indices_or_sections)
+        total_size = shape_op(x)[axis]
+        # Like NumPy, wrap negative indices and clip them to the axis length.
+        indices_or_sections = tf.where(
+            indices_or_sections < 0,
+            indices_or_sections + total_size,
+            indices_or_sections,
+        )
+        indices_or_sections = tf.clip_by_value(
+            indices_or_sections, 0, total_size
+        )
         start_size = indices_or_sections[0:1]
         end_size = total_size - indices_or_sections[-1:]
         num_or_size_splits = tf.concat(

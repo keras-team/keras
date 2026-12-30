@@ -299,8 +299,8 @@ class BaseOptimizer(KerasSaveable):
         """Add an optimizer variable from the model variable.
 
         Create an optimizer variable based on the information of model variable.
-        For example, in SGD optimizer momemtum, for each model variable, a
-        corresponding momemtum variable is created of the same shape and dtype.
+        For example, in SGD optimizer momentum, for each model variable, a
+        corresponding momentum variable is created of the same shape and dtype.
 
         Args:
             reference_variable: `keras.Variable`. The corresponding model
@@ -309,7 +309,7 @@ class BaseOptimizer(KerasSaveable):
                 be created. If not provided, it will be set to `"var"`. The
                 variable name will follow the pattern
                 `{variable_name}_{reference_variable.name}`,
-                e.g., `momemtum/dense_1`. Defaults to `None`.
+                e.g., `momentum/dense_1`. Defaults to `None`.
             initializer: Initializer object to use to populate the initial
                 variable value, or string name of a built-in initializer
                 (e.g. `"random_normal"`). If unspecified, defaults to
@@ -340,8 +340,8 @@ class BaseOptimizer(KerasSaveable):
         """Add optimizer variables from the list of trainable model variables.
 
         Create an optimizer variable based on the information of the supplied
-        model variables.  For example, in SGD optimizer momemtum, for each model
-        variable, a corresponding momemtum variable is created of the same shape
+        model variables.  For example, in SGD optimizer momentum, for each model
+        variable, a corresponding momentum variable is created of the same shape
         and dtype.
 
         Note that trainable variables with `v.overwrite_with_gradient == True`
@@ -356,7 +356,7 @@ class BaseOptimizer(KerasSaveable):
                 list of strings, will create an optimizer variable for each
                 prefix.  The variable name will follow the pattern
                 `{variable_name}_{trainable_variable.name}`, e.g.,
-                `momemtum/dense_1`.
+                `momentum/dense_1`.
             initializer: Initializer object(s) to use to populate the initial
                 variable value(s), or string name of a built-in initializer
                 (e.g. `"random_normal"`). If unspecified, defaults to
@@ -971,6 +971,13 @@ class BaseOptimizer(KerasSaveable):
     def _update_model_variables_moving_average(self, trainable_variables):
         """Update the stored moving average using the latest value."""
         if self.use_ema:
+            if self.gradient_accumulation_steps:
+                # Initialize the average even if training ends before the
+                # first accumulated step, then update only with the weights.
+                steps = self.gradient_accumulation_steps
+                update_average = (self._iterations == 0) | (
+                    (self._iterations + 1) % steps == 0
+                )
             for var, average in zip(
                 trainable_variables, self._model_variables_moving_average
             ):
@@ -982,14 +989,24 @@ class BaseOptimizer(KerasSaveable):
                         backend.ops.cast(not_first_step, var.dtype),
                         self.ema_momentum,
                     )
-                    average.assign(
-                        backend.ops.numpy.add(
-                            backend.ops.numpy.multiply(momentum, average),
-                            backend.ops.numpy.multiply(
-                                backend.ops.numpy.subtract(1, momentum), var
-                            ),
-                        )
+                    new_average = backend.ops.numpy.add(
+                        backend.ops.numpy.multiply(momentum, average),
+                        backend.ops.numpy.multiply(
+                            backend.ops.numpy.subtract(1, momentum), var
+                        ),
                     )
+                    if self.gradient_accumulation_steps:
+                        new_average = backend.ops.numpy.where(
+                            update_average, new_average, average.value
+                        )
+                    average.assign(new_average)
+
+    def _should_overwrite_model_variables(self):
+        # Count completed optimizer steps, not individual micro-batches.
+        steps = self.gradient_accumulation_steps or 1
+        return (self._iterations + 1) % (
+            steps * self.ema_overwrite_frequency
+        ) == 0
 
     def _backend_maybe_overwrite_model_variables(self, trainable_variables):
         """Overwrite model variables with their moving average values on every
@@ -997,11 +1014,8 @@ class BaseOptimizer(KerasSaveable):
 
         It is overridden by TF to support tf.distribute.
         """
-        should_overwrite_model_vars = (
-            self.iterations + 1
-        ) % self.ema_overwrite_frequency == 0
         backend.ops.cond(
-            should_overwrite_model_vars,
+            self._should_overwrite_model_variables(),
             lambda: self._overwrite_model_variables_with_average_value(
                 trainable_variables
             ),
@@ -1027,6 +1041,32 @@ class BaseOptimizer(KerasSaveable):
         ):
             if average_var is not None:
                 var.assign(average_var)
+
+    def _swap_model_variables_with_average_value(self):
+        """Swap model variables with their moving average values.
+
+        It is overridden by TF to support tf.distribute.
+        """
+        for var, average_var in zip(
+            self._trainable_variables, self._model_variables_moving_average
+        ):
+            if average_var is None:
+                continue
+            temporary_variable = backend.ops.convert_to_numpy(var)
+            var.assign(average_var)
+            average_var.assign(temporary_variable)
+
+    def _finalize_ema_values(self):
+        """Overwrite moving average values with the model variables.
+
+        It is overridden by TF to support tf.distribute.
+        """
+        for var, average_var in zip(
+            self._trainable_variables, self._model_variables_moving_average
+        ):
+            if average_var is None:
+                continue
+            average_var.assign(var)
 
     def finalize_variable_values(self, var_list):
         """Set the final value of model's trainable variables.

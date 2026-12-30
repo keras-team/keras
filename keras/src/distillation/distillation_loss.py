@@ -129,7 +129,7 @@ class FeatureDistillation(DistillationLoss):
         student_layer_name: Name of the student layer to extract features from.
             If `None`, uses the final output. Defaults to `None`.
 
-    Examlpe(s):
+    Example(s):
 
     ```python
     # Basic feature distillation from final outputs
@@ -311,7 +311,7 @@ class LogitsDistillation(DistillationLoss):
     of both models. Sparse categorical, binary and focal crossentropy losses
     are not supported.
 
-    Examlpe(s):
+    Example(s):
 
     ```python
     # Basic logits distillation with KL divergence

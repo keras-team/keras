@@ -287,15 +287,15 @@ class Int4LookupHandlers:
         packed_embeddings_value, embeddings_scale, embeddings_zero = (
             self._encode_lookup(layer, geometry, layer._embeddings, config)
         )
-        del layer._embeddings
         untied = geometry.reversible and not layer.tie_weights
         if untied:
             reverse_value, reverse_scale, reverse_zero = encode_reverse_lookup(
                 self, layer, geometry, config
             )
             del layer.reverse_embeddings
+        del layer._embeddings
 
-        layer.quantized_build(embeddings_shape, "int4", config)
+        layer.quantized_build(embeddings_shape, self.name, config)
         layer._embeddings.assign(packed_embeddings_value)
         layer.embeddings_scale.assign(embeddings_scale)
         if grouped:

@@ -13,8 +13,8 @@ from keras.src.backend.common.dtypes import result_type
 from keras.src.ops.operation import ElementwiseBinaryOperation
 from keras.src.ops.operation import ElementwiseUnaryOperation
 from keras.src.ops.operation import Operation
+from keras.src.ops.operation import ReductionOperation
 from keras.src.ops.operation_utils import broadcast_shapes
-from keras.src.ops.operation_utils import reduce_shape
 
 
 def _segment_reduce_validation(data, segment_ids):
@@ -309,8 +309,9 @@ def in_top_k(targets, predictions, k):
     """Checks if the targets are in the top-k predictions.
 
     Args:
-        targets: A tensor of true labels.
-        predictions: A tensor of predicted labels.
+        targets: An integer tensor of true class indices.
+        predictions: A tensor of per-class scores with classes on the last
+            axis. The shape is `targets.shape + (num_classes,)`.
         k: An integer representing the number of predictions to consider.
 
     Returns:
@@ -319,35 +320,22 @@ def in_top_k(targets, predictions, k):
 
     Example:
 
-    >>> targets = keras.ops.convert_to_tensor([2, 5, 3])
+    >>> targets = keras.ops.convert_to_tensor([2, 0, 3])
     >>> predictions = keras.ops.convert_to_tensor(
     ... [[0.1, 0.4, 0.6, 0.9, 0.5],
     ...  [0.1, 0.7, 0.9, 0.8, 0.3],
     ...  [0.1, 0.6, 0.9, 0.9, 0.5]])
-    >>> in_top_k(targets, predictions, k=3)
-    array([ True False  True], shape=(3,), dtype=bool)
+    >>> keras.ops.in_top_k(targets, predictions, k=3)
+    array([ True, False,  True], dtype=bool)
     """
     if any_symbolic_tensors((targets, predictions)):
         return InTopK(k).symbolic_call(targets, predictions)
     return backend.ops.math.in_top_k(targets, predictions, k)
 
 
-class Logsumexp(Operation):
-    def __init__(self, axis=None, keepdims=False, *, name=None):
-        super().__init__(name=name)
-        self.axis = axis
-        self.keepdims = keepdims
-
-    def compute_output_spec(self, x):
-        output_shape = reduce_shape(x.shape, self.axis, self.keepdims)
-        return KerasTensor(
-            shape=output_shape, dtype=promote_to_float_dtype(x.dtype)
-        )
-
-    def call(self, x):
-        return backend.ops.math.logsumexp(
-            x, axis=self.axis, keepdims=self.keepdims
-        )
+class Logsumexp(ReductionOperation):
+    call_fn = backend.ops.math.logsumexp
+    promote_to_float = True
 
 
 @keras_export("keras.ops.logsumexp")

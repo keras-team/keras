@@ -136,7 +136,7 @@ class Int8Strategy(GeometryDispatchStrategy):
             layer, geometry, layer._kernel, config
         )
         del layer._kernel
-        layer.quantized_build(kernel_shape, "int8", config)
+        layer.quantized_build(kernel_shape, self.name, config)
         layer._kernel.assign(kernel_value)
         layer.kernel_scale.assign(kernel_scale)
 
@@ -250,14 +250,14 @@ class Int8Strategy(GeometryDispatchStrategy):
         embeddings_value, embeddings_scale, _ = self._encode_lookup(
             layer, geometry, layer._embeddings, config
         )
-        del layer._embeddings
         untied = geometry.reversible and not layer.tie_weights
         if untied:
             reverse_value, reverse_scale, _ = encode_reverse_lookup(
                 self, layer, geometry, config
             )
             del layer.reverse_embeddings
-        layer.quantized_build(embeddings_shape, "int8", config)
+        del layer._embeddings
+        layer.quantized_build(embeddings_shape, self.name, config)
         layer._embeddings.assign(embeddings_value)
         layer.embeddings_scale.assign(embeddings_scale)
         if untied:
