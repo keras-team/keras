@@ -591,7 +591,13 @@ class GetFileTest(test_case.TestCase):
 
         self.assertFalse(os.path.exists(cache_dir))
         self.assertEqual(
-            path, os.path.join(fake_tmp, ".keras", "datasets", "f.txt")
+            path,
+            os.path.join(
+                fake_tmp,
+                file_utils._tmp_keras_dir_name(),
+                "datasets",
+                "f.txt",
+            ),
         )
         with open(path) as f:
             self.assertEqual(f.read(), "data")
@@ -614,8 +620,51 @@ class GetFileTest(test_case.TestCase):
 
         self.assertEqual(os.listdir(work_dir), [])
         self.assertEqual(
-            path, os.path.join(fake_tmp, ".keras", "datasets", "f.txt")
+            path,
+            os.path.join(
+                fake_tmp,
+                file_utils._tmp_keras_dir_name(),
+                "datasets",
+                "f.txt",
+            ),
         )
+
+    def test_get_file_tmp_fallback_is_per_user(self):
+        """Each user gets their own fallback dir in a shared tmp location."""
+        if not hasattr(os, "getuid"):
+            self.skipTest("Per-user fallback dirs require `os.getuid`.")
+        origin = self._make_origin_file()
+        fake_tmp = os.path.join(self.get_temp_dir(), "tmp")
+        # A shared `.keras` dir left behind by another user, which this user
+        # can't write to.
+        shared = os.path.join(fake_tmp, ".keras")
+        os.makedirs(shared)
+        os.chmod(shared, 0o555)
+        self.addCleanup(os.chmod, shared, 0o755)
+
+        read_only_cache = os.path.join(self.get_temp_dir(), "cache")
+        os.makedirs(read_only_cache)
+        real_access = os.access
+
+        def fake_access(path, mode):
+            if os.path.abspath(path) == os.path.abspath(read_only_cache):
+                return False
+            return real_access(path, mode)
+
+        isdir_patch, gettempdir_patch = self._patch_tmp_fallback(fake_tmp)
+        with (
+            patch("os.access", side_effect=fake_access),
+            isdir_patch,
+            gettempdir_patch,
+        ):
+            path = file_utils.get_file(
+                "f.txt", origin, cache_dir=read_only_cache
+            )
+
+        user_dir = os.path.join(fake_tmp, f".keras-{os.getuid()}")
+        self.assertEqual(path, os.path.join(user_dir, "datasets", "f.txt"))
+        with open(path) as f:
+            self.assertEqual(f.read(), "data")
 
     def _create_tar_file(self, directory):
         """Helper function to create a tar file."""
