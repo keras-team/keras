@@ -12,6 +12,12 @@ from keras.src.saving.object_registration import (
     CustomObjectScope as custom_object_scope,
 )
 from keras.src.saving.object_registration import (
+    PickleCustomObjectsScope as PickleCustomObjectsScope,
+)
+from keras.src.saving.object_registration import (
+    PickleCustomObjectsScope as pickle_custom_objects_scope,
+)
+from keras.src.saving.object_registration import (
     get_custom_objects as get_custom_objects,
 )
 from keras.src.saving.object_registration import (
