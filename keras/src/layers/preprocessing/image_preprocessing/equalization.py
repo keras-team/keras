@@ -193,9 +193,6 @@ class Equalization(BaseImagePreprocessingLayer):
     def compute_output_shape(self, input_shape):
         return input_shape
 
-    def compute_output_spec(self, inputs, **kwargs):
-        return inputs
-
     def transform_bounding_boxes(
         self,
         bounding_boxes,
