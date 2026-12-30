@@ -385,7 +385,8 @@ class R2Score(reduction_metrics.Metric):
             Equivalent to `multioutput` argument in Scikit-Learn.
             Should be one of
             `None` (no aggregation), `"uniform_average"`,
-            `"variance_weighted_average"`.
+            `"variance_weighted_average"`. If all targets have zero
+            variance, variance weighting falls back to a uniform average.
         num_regressors: Number of independent regressors used
             ("Adjusted R2" score). 0 is the standard R2 score.
             Defaults to `0`.
@@ -571,8 +572,14 @@ class R2Score(reduction_metrics.Metric):
         if self.class_aggregation == "uniform_average":
             r2_score = backend.ops.numpy.mean(raw_scores)
         elif self.class_aggregation == "variance_weighted_average":
-            weighted_sum = backend.ops.numpy.sum(total * raw_scores)
-            sum_of_weights = backend.ops.numpy.sum(total)
+            # Match sklearn's uniform fallback when all outputs are constant.
+            weights = backend.ops.numpy.where(
+                backend.ops.numpy.all(backend.ops.numpy.equal(total, 0.0)),
+                backend.ops.numpy.ones_like(total),
+                total,
+            )
+            weighted_sum = backend.ops.numpy.sum(weights * raw_scores)
+            sum_of_weights = backend.ops.numpy.sum(weights)
             r2_score = weighted_sum / sum_of_weights
         else:
             r2_score = raw_scores
