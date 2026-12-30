@@ -974,6 +974,16 @@ class MultiHeadAttentionTest(testing.TestCase):
         ):
             layer(query=query, value=value, return_attention_scores=True)
 
+    def test_flash_attention_explicit_false_overrides_global(self):
+        enable_flash_attention()
+        try:
+            layer = layers.MultiHeadAttention(
+                num_heads=2, key_dim=2, flash_attention=False
+            )
+            self.assertFalse(layer._flash_attention)
+        finally:
+            disable_flash_attention()
+
     def test_multi_head_attention_output_shape_as_int(self):
         """Test MultiHeadAttention with output_shape as an int."""
         mha = layers.MultiHeadAttention(num_heads=2, key_dim=16, output_shape=8)

@@ -168,7 +168,11 @@ class MultiHeadAttention(Layer):
                     ),
                 )
         self._output_shape = output_shape
-        self._flash_attention = flash_attention or is_flash_attention_enabled()
+        self._flash_attention = (
+            flash_attention
+            if flash_attention is not None
+            else is_flash_attention_enabled()
+        )
         self._kernel_initializer = initializers.get(kernel_initializer)
         self._bias_initializer = initializers.get(bias_initializer)
         self._kernel_regularizer = regularizers.get(kernel_regularizer)
