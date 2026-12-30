@@ -2,7 +2,6 @@ import copy
 
 from keras.src import backend
 from keras.src import ops
-from keras.src import utils
 from keras.src.api_export import keras_export
 from keras.src.layers.layer import Layer
 from keras.src.layers.rnn.gru import GRU
@@ -113,7 +112,7 @@ class Bidirectional(Layer):
         # will not carry over any state from the layer.
         config = serialization_lib.serialize_keras_object(layer)
         config["config"]["name"] = (
-            f"forward_{utils.removeprefix(layer.name, 'forward_')}"
+            f"forward_{layer.name.removeprefix('forward_')}"
         )
         self.forward_layer = serialization_lib.deserialize_keras_object(config)
 
@@ -121,7 +120,7 @@ class Bidirectional(Layer):
             config = serialization_lib.serialize_keras_object(layer)
             config["config"]["go_backwards"] = True
             config["config"]["name"] = (
-                f"backward_{utils.removeprefix(layer.name, 'backward_')}"
+                f"backward_{layer.name.removeprefix('backward_')}"
             )
             self.backward_layer = serialization_lib.deserialize_keras_object(
                 config

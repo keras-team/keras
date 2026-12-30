@@ -119,24 +119,6 @@ def remove_long_seq(maxlen, seq, label):
     return new_seq, new_label
 
 
-def removeprefix(x, prefix):
-    """Backport of `removeprefix` from PEP-616 (Python 3.9+)"""
-
-    if len(prefix) > 0 and x.startswith(prefix):
-        return x[len(prefix) :]
-    else:
-        return x
-
-
-def removesuffix(x, suffix):
-    """Backport of `removesuffix` from PEP-616 (Python 3.9+)"""
-
-    if len(suffix) > 0 and x.endswith(suffix):
-        return x[: -len(suffix)]
-    else:
-        return x
-
-
 def remove_by_id(lst, value):
     """Remove a value from a list by id."""
     for i, v in enumerate(lst):
