@@ -3007,6 +3007,15 @@ def _rms_normalization(x, scale=None, axis=-1, epsilon=None):
     )
     outputs = backend.ops.numpy.multiply(x, rrms)
     if scale is not None:
+        # `scale` is shaped like the normalized axes, so line it up with them.
+        # Broadcasting already does this for the last axis.
+        ndims = len(x.shape)
+        axes = axis if isinstance(axis, list) else [axis]
+        if len(scale.shape) == len(axes) and axes not in ([-1], [ndims - 1]):
+            broadcast_shape = [1] * ndims
+            for dim, size in zip(axes, scale.shape):
+                broadcast_shape[dim] = size
+            scale = backend.ops.numpy.reshape(scale, broadcast_shape)
         outputs = backend.ops.numpy.multiply(outputs, scale)
     return backend.ops.cast(outputs, original_dtype)
 

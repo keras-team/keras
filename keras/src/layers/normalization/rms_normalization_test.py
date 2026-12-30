@@ -77,3 +77,23 @@ class RMSNormalizationTest(testing.TestCase):
         self.assertEqual(out_sorted.shape, (2, 3, 4))
         self.assertEqual(out_unsorted.shape, (2, 3, 4))
         self.assertAllClose(out_sorted, out_unsorted)
+
+    def test_scale_on_non_last_axis(self):
+        # The last two dimensions are equal, so that a scale applied to the
+        # wrong axis changes the values instead of raising an error.
+        x = np.random.uniform(1.0, 2.0, size=(2, 4, 4)).astype("float32")
+        layer = layers.RMSNormalization(axis=1)
+        layer.build(x.shape)
+        scale = np.array([1.0, 2.0, 3.0, 4.0], dtype="float32")
+        layer.scale.assign(scale)
+        rms = np.sqrt(np.mean(np.square(x), axis=1, keepdims=True))
+        self.assertAllClose(layer(x), x / rms * scale[None, :, None], rtol=1e-4)
+
+        self.run_layer_test(
+            layers.RMSNormalization,
+            init_kwargs={"axis": 1},
+            input_shape=(2, 3, 4),
+            expected_output_shape=(2, 3, 4),
+            expected_num_trainable_weights=1,
+            expected_num_seed_generators=0,
+        )
