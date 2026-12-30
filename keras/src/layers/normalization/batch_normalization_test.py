@@ -164,6 +164,20 @@ class BatchNormalizationTest(testing.TestCase):
         y = norm(x, mask=mask, training=True)
         self.assertAllClose(y, np.zeros_like(x, dtype=np.float32))
 
+    @parameterized.product(renorm=(False, True), use_mask=(False, True))
+    def test_empty_batch(self, renorm, use_mask):
+        layer = layers.BatchNormalization(renorm=renorm, renorm_momentum=0.9)
+        x = np.random.normal(loc=5.0, size=(4, 2, 3))
+        layer(x, training=True)
+        weights = layer.get_weights()
+
+        mask = np.ones((0, 2), dtype="bool") if use_mask else None
+        y = layer(x[:0], training=True, mask=mask)
+
+        self.assertEqual(tuple(y.shape), (0, 2, 3))
+        for weight, expected in zip(layer.get_weights(), weights):
+            self.assertAllEqual(weight, expected)
+
     @parameterized.product(run_eagerly=(True, False), mask_value=(0.0, 0.1, 1))
     @pytest.mark.requires_trainable_backend
     def test_bachnorm_ignore_masked_values(self, run_eagerly, mask_value):
