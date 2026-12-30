@@ -83,6 +83,8 @@ def to_categorical(x, num_classes=None):
         ):
             newshape = tuple(input_shape[:-1])
             x = backend.ops.numpy.reshape(x, newshape)
+        if not num_classes:
+            num_classes = int(backend.ops.numpy.max(x)) + 1
         return backend.ops.nn.one_hot(x, num_classes)
     x = np.array(x, dtype="int64")
     input_shape = x.shape

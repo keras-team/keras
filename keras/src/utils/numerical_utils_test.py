@@ -54,6 +54,21 @@ class TestNumericalUtils(testing.TestCase):
         self.assertTrue(backend.ops.is_tensor(one_hot))
         self.assertAllClose(one_hot, expected)
 
+    def test_to_categorical_with_backend_tensor_without_num_classes(self):
+        label = backend.ops.convert_to_tensor(np.array([0, 2, 1]))
+        expected = backend.ops.convert_to_tensor(
+            np.array(
+                [
+                    [1, 0, 0],
+                    [0, 0, 1],
+                    [0, 1, 0],
+                ]
+            )
+        )
+        one_hot = numerical_utils.to_categorical(label)
+        self.assertTrue(backend.ops.is_tensor(one_hot))
+        self.assertAllClose(one_hot, expected)
+
     @parameterized.parameters([1, 2, 3])
     def test_normalize(self, order):
         xb = backend.random.uniform((3, 3), seed=1337)
