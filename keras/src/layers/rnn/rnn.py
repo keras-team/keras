@@ -291,16 +291,29 @@ class RNN(Layer):
 
     @tracking.no_automatic_dependency_tracking
     def _create_state_variables(self, batch_size):
+        initial_state = self.get_initial_state(batch_size)
         with backend.name_scope(self.name, caller=self):
-            self.states = tree.map_structure(
-                lambda value: backend.Variable(
-                    value,
-                    trainable=False,
-                    dtype=self.variable_dtype,
-                    name="rnn_state",
-                ),
-                self.get_initial_state(batch_size),
+            self.states = tree.pack_sequence_as(
+                initial_state,
+                [
+                    backend.Variable(
+                        value,
+                        trainable=False,
+                        dtype=self.variable_dtype,
+                        name=f"rnn_state_{i}",
+                    )
+                    for i, value in enumerate(tree.flatten(initial_state))
+                ],
             )
+
+    @property
+    def variables(self):
+        # The states are not weights, but trainers that run a stateless step
+        # (JAX) only carry over the variables listed here.
+        variables = super().variables
+        if self.stateful and self.states is not None:
+            variables.extend(tree.flatten(self.states))
+        return variables
 
     def get_initial_state(self, batch_size):
         get_initial_state_fn = getattr(self.cell, "get_initial_state", None)
@@ -325,8 +338,9 @@ class RNN(Layer):
 
     def reset_state(self):
         if self.states is not None:
-            for v in self.states:
-                v.assign(ops.zeros_like(v.value))
+            for v in tree.flatten(self.states):
+                # Do not read `v.value`, the JAX trainer clears it during `fit`.
+                v.assign(ops.zeros(v.shape, dtype=v.dtype))
 
     def inner_loop(self, sequences, initial_state, mask, training=False):
         cell_kwargs = {}
