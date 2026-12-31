@@ -99,6 +99,7 @@ class RandomColorJitter(BaseImagePreprocessingLayer):
                 factor=self.brightness_factor,
                 value_range=self.value_range,
                 seed=self.seed,
+                data_format=self.data_format,
             )
 
         if self.contrast_factor is not None:
@@ -106,6 +107,7 @@ class RandomColorJitter(BaseImagePreprocessingLayer):
                 factor=self.contrast_factor,
                 value_range=self.value_range,
                 seed=self.seed,
+                data_format=self.data_format,
             )
 
         if self.saturation_factor is not None:
@@ -113,6 +115,7 @@ class RandomColorJitter(BaseImagePreprocessingLayer):
                 factor=self.saturation_factor,
                 value_range=self.value_range,
                 seed=self.seed,
+                data_format=self.data_format,
             )
 
         if self.hue_factor is not None:
@@ -120,6 +123,7 @@ class RandomColorJitter(BaseImagePreprocessingLayer):
                 factor=self.hue_factor,
                 value_range=self.value_range,
                 seed=self.seed,
+                data_format=self.data_format,
             )
 
     def build(self, input_shape):
