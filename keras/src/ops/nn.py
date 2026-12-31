@@ -1,5 +1,6 @@
 """Commonly-used neural network operations not included in NumPy."""
 
+import math
 import warnings
 
 from keras.src import backend
@@ -885,7 +886,9 @@ def _apply_over_axes(fn, x, axis):
     axis_to_keep = [v for v in range(len(x.shape)) if v not in axis]
     x = backend.ops.numpy.transpose(x, axes=(*axis_to_keep, *axis))
     shape = backend.ops.shape(x)
-    x = backend.ops.numpy.reshape(x, (*shape[: len(axis_to_keep)], -1))
+    # Inferring -1 is ambiguous when a retained dimension is zero.
+    split = len(axis_to_keep)
+    x = backend.ops.numpy.reshape(x, (*shape[:split], math.prod(shape[split:])))
     x = backend.ops.numpy.reshape(fn(x, axis=-1), shape)
     combined = [*axis_to_keep, *axis]
     return backend.ops.numpy.transpose(

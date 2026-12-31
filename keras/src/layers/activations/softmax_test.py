@@ -1,4 +1,5 @@
 import numpy as np
+from absl.testing import parameterized
 
 from keras.src import testing
 from keras.src.layers.activations import softmax
@@ -25,6 +26,27 @@ class SoftmaxTest(testing.TestCase):
         )
         result = softmax_layer(input)
         self.assertAllClose(result, expected_output)
+
+    @parameterized.named_parameters(
+        ("float16", "float16", 4096),
+        ("float32", "float32", 1e8),
+    )
+    def test_multi_axis_softmax_large_offset(self, dtype, offset):
+        layer = softmax.Softmax(axis=(1, 2), dtype=dtype)
+        inputs = np.full((1, 2, 2), offset, dtype=dtype)
+        self.assertAllClose(layer(inputs), np.full_like(inputs, 0.25))
+
+    def test_multi_axis_softmax_large_offset_with_mask(self):
+        layer = softmax.Softmax(axis=[0, -1], dtype="float16")
+        inputs = np.full((2, 2, 2), 4096, dtype="float16")
+        mask = np.array([[[True, False], [False, False]]])
+        expected = np.array([[[0.5, 0.0], [0.0, 0.0]]] * 2)
+        self.assertAllClose(layer(inputs, mask=mask), expected)
+
+    def test_multi_axis_softmax_empty_batch(self):
+        layer = softmax.Softmax(axis=(1, 2))
+        inputs = np.empty((0, 2, 2), dtype="float32")
+        self.assertEqual(layer(inputs).shape, inputs.shape)
 
     def test_softmax_correctness_with_mask(self):
         softmax_layer = softmax.Softmax(axis=(1, 0))
