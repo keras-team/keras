@@ -1,4 +1,5 @@
 import inspect
+import json
 import re
 import warnings
 
@@ -2005,6 +2006,7 @@ class CategoricalFocalCrossentropyTest(testing.TestCase):
         for array in (np.array(alpha), ops.array(alpha)):
             loss_obj = losses.CategoricalFocalCrossentropy(alpha=array)
             config = losses_module.serialize(loss_obj)
+            config = json.loads(json.dumps(config))
             restored = losses_module.deserialize(config)
             self.assertEqual(restored.alpha, alpha)
 
@@ -2202,6 +2204,7 @@ class SparseCategoricalFocalCrossentropyTest(testing.TestCase):
         for array in (np.array(alpha), ops.array(alpha)):
             loss_obj = losses.SparseCategoricalFocalCrossentropy(alpha=array)
             config = losses_module.serialize(loss_obj)
+            config = json.loads(json.dumps(config))
             restored = losses_module.deserialize(config)
             self.assertEqual(restored.alpha, alpha)
 
