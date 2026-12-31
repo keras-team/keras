@@ -159,7 +159,7 @@ def rnn(
                     # dims, e.g. the spatial dims of ConvLSTM states.
                     mask_t = jnp.reshape(
                         is_masked,
-                        is_masked.shape + (1,) * (len(value.shape) - 1),
+                        is_masked.shape + (1,) * (value.ndim - 1),
                     )
                     return jnp.where(mask_t, masked_value, value)
 
