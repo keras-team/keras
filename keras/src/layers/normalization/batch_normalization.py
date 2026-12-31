@@ -29,6 +29,13 @@ def _clone_initializer(initializer):
     return initializer
 
 
+def _where(condition, x1, x2):
+    """`ops.where` for a condition that can also be a Python boolean."""
+    if ops.is_tensor(condition):
+        return ops.where(condition, x1, x2)
+    return x1 if condition else x2
+
+
 @keras_export("keras.layers.BatchNormalization")
 class BatchNormalization(Layer):
     """Layer that normalizes its inputs.
@@ -371,6 +378,12 @@ class BatchNormalization(Layer):
         if training and self.trainable:
             mean, variance = self._moments(inputs, mask)
 
+            # An empty batch has no moments: use the moving statistics, as in
+            # inference, and leave them unchanged.
+            is_empty = self._is_empty(inputs, mask)
+            mean = _where(is_empty, moving_mean, mean)
+            variance = _where(is_empty, moving_variance, variance)
+
             if self.renorm:
                 # Compute renorm corrections (r and d).
                 (
@@ -388,14 +401,18 @@ class BatchNormalization(Layer):
                 )
 
                 # Update moving statistics.
-                self._update_renorm_statistics(mean, variance)
+                self._update_renorm_statistics(mean, variance, is_empty)
             else:
-                self.moving_mean.assign(
-                    moving_mean * self.momentum + mean * (1.0 - self.momentum)
+                self._update_statistic(
+                    self.moving_mean,
+                    moving_mean * self.momentum + mean * (1.0 - self.momentum),
+                    is_empty,
                 )
-                self.moving_variance.assign(
+                self._update_statistic(
+                    self.moving_variance,
                     moving_variance * self.momentum
-                    + variance * (1.0 - self.momentum)
+                    + variance * (1.0 - self.momentum),
+                    is_empty,
                 )
         else:
             mean = moving_mean
@@ -438,6 +455,24 @@ class BatchNormalization(Layer):
             "renorm_momentum": self.renorm_momentum,
         }
         return {**base_config, **config}
+
+    def _is_empty(self, inputs, mask):
+        """Returns whether the moments are computed from an empty batch.
+
+        `tf.distribute` can leave a replica without data. The result is a tensor
+        if the batch size is dynamic.
+        """
+        if self.synchronized and mask is None:
+            # The moments are computed from the batches of all replicas.
+            return False
+        batch_size = ops.shape(inputs)[0]
+        if ops.is_tensor(batch_size):
+            return ops.equal(batch_size, 0)
+        return batch_size == 0
+
+    def _update_statistic(self, variable, value, is_empty):
+        """Assigns `value` to `variable`, unless the batch is empty."""
+        variable.assign(_where(is_empty, variable, value))
 
     def _moments(self, inputs, mask):
         if mask is None:
@@ -554,11 +589,12 @@ class BatchNormalization(Layer):
 
         return effective_gamma, effective_beta
 
-    def _update_renorm_statistics(self, mean, variance):
+    def _update_renorm_statistics(self, mean, variance, is_empty):
         """Updates the renorm and moving statistics.
         Args:
             mean: The mean of the current batch.
             variance: The variance of the current batch.
+            is_empty: Whether the current batch is empty.
         """
         stddev = ops.sqrt(variance + self.epsilon)
 
@@ -566,29 +602,37 @@ class BatchNormalization(Layer):
         renorm_mean = ops.cast(self.renorm_mean, mean.dtype)
         renorm_stddev = ops.cast(self.renorm_stddev, mean.dtype)
 
-        self.renorm_mean.assign(
+        self._update_statistic(
+            self.renorm_mean,
             renorm_mean * self.renorm_momentum
-            + mean * (1.0 - self.renorm_momentum)
+            + mean * (1.0 - self.renorm_momentum),
+            is_empty,
         )
-        self.renorm_stddev.assign(
+        self._update_statistic(
+            self.renorm_stddev,
             renorm_stddev * self.renorm_momentum
-            + stddev * (1.0 - self.renorm_momentum)
+            + stddev * (1.0 - self.renorm_momentum),
+            is_empty,
         )
 
         moving_mean = ops.cast(self.moving_mean, mean.dtype)
         moving_stddev = ops.cast(self.moving_stddev, mean.dtype)
 
-        self.moving_mean.assign(
-            moving_mean * self.momentum + mean * (1.0 - self.momentum)
+        self._update_statistic(
+            self.moving_mean,
+            moving_mean * self.momentum + mean * (1.0 - self.momentum),
+            is_empty,
         )
 
         new_moving_stddev = moving_stddev * self.momentum + stddev * (
             1.0 - self.momentum
         )
-        self.moving_stddev.assign(new_moving_stddev)
+        self._update_statistic(self.moving_stddev, new_moving_stddev, is_empty)
 
         # Derive `moving_variance` from `moving_stddev`, applying ReLU in case
         # floating point rounding causes it to go negative.
-        self.moving_variance.assign(
-            ops.relu(new_moving_stddev * new_moving_stddev - self.epsilon)
+        self._update_statistic(
+            self.moving_variance,
+            ops.relu(new_moving_stddev * new_moving_stddev - self.epsilon),
+            is_empty,
         )

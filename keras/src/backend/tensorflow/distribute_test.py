@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 import tensorflow as tf
+from absl.testing import parameterized
 from tensorflow.python.eager import context
 
 import keras
@@ -228,3 +229,33 @@ class DistributeTest(testing.TestCase):
                 self.assertAllClose(
                     keras.ops.convert_to_numpy(w), expected_weights
                 )
+
+    @parameterized.product(
+        run_eagerly=(False, True), synchronized=(False, True)
+    )
+    def test_batch_normalization_with_empty_replica(
+        self, run_eagerly, synchronized
+    ):
+        strategy = tf.distribute.MirroredStrategy(["CPU:0", "CPU:1"])
+        x = np.random.normal(size=(13, 3)).astype("float32")
+        y = np.sum(x, axis=1, keepdims=True)
+
+        with strategy.scope():
+            layer = layers.BatchNormalization(
+                momentum=0.0, synchronized=synchronized
+            )
+            model = models.Sequential([layer, layers.Dense(1)])
+            model.compile(loss="mse", optimizer="sgd", run_eagerly=run_eagerly)
+        # The last batch has one row, so the second replica gets no data.
+        model.fit(x, y, batch_size=12, shuffle=False)
+
+        last_rows = [x[12:], x[12:] if synchronized else x[6:12]]
+        means = strategy.experimental_local_results(layer.moving_mean.value)
+        variances = strategy.experimental_local_results(
+            layer.moving_variance.value
+        )
+        for rows, mean, variance in zip(last_rows, means, variances):
+            self.assertAllClose(mean, np.mean(rows, axis=0), atol=1e-5)
+            self.assertAllClose(variance, np.var(rows, axis=0), atol=1e-5)
+        gamma = keras.ops.convert_to_numpy(layer.gamma)
+        self.assertTrue(np.all(np.isfinite(gamma)))
