@@ -132,3 +132,24 @@ class RandomColorJitterTest(testing.TestCase):
         ds = tf.data.Dataset.from_tensor_slices(input_data).batch(2).map(layer)
         for output in ds.take(1):
             output.numpy()
+
+    def test_explicit_channels_first_matches_channels_last(self):
+        rng = np.random.default_rng(0)
+        x = rng.uniform(0, 255, (2, 16, 16, 3)).astype("float32")
+        for arg in (
+            "brightness_factor",
+            "contrast_factor",
+            "saturation_factor",
+            "hue_factor",
+        ):
+            last = layers.RandomColorJitter(
+                **{arg: 0.5}, seed=1, data_format="channels_last"
+            )(x, training=True)
+            first = layers.RandomColorJitter(
+                **{arg: 0.5}, seed=1, data_format="channels_first"
+            )(x.transpose(0, 3, 1, 2), training=True)
+            self.assertAllClose(
+                backend.ops.convert_to_numpy(last),
+                backend.ops.convert_to_numpy(first).transpose(0, 2, 3, 1),
+                atol=1e-2,
+            )
