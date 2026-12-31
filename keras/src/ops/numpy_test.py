@@ -6517,12 +6517,19 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(knp.Dot()(x, 2), np.dot(x, 2))
 
         # Test high-rank tensor contraction
-        x_hr = np.ones((2, 3, 4), dtype="float32")
-        y_hr = np.ones((2, 4, 5), dtype="float32")
-        self.assertAllClose(knp.dot(x_hr, y_hr), np.dot(x_hr, y_hr))
+        x_hr = np.arange(24).reshape([2, 3, 4]).astype("float32")
+        y_hr = np.arange(40).reshape([2, 4, 5]).astype("float32")
+        expected_hr = np.tensordot(x_hr, y_hr, axes=(-1, -2))
+        self.assertAllClose(knp.dot(x_hr, y_hr), expected_hr)
+        self.assertAllClose(knp.Dot()(x_hr, y_hr), expected_hr)
+
+        # Test 2-D and high-rank tensor contraction
+        x_2d = np.arange(12).reshape([3, 4]).astype("float32")
+        expected_2d_hr = np.tensordot(x_2d, y_hr, axes=(-1, -2))
+        self.assertAllClose(knp.dot(x_2d, y_hr), expected_2d_hr)
 
         # Test 1-D and high-rank tensor contraction
-        x_1d = np.ones((4,), dtype="float32")
+        x_1d = np.arange(4).astype("float32")
         self.assertAllClose(knp.dot(x_1d, y_hr), np.dot(x_1d, y_hr))
 
     def test_exp(self):

@@ -808,6 +808,8 @@ def digitize(x, bins):
 def dot(x1, x2):
     x1 = convert_to_tensor(x1)
     x2 = convert_to_tensor(x2)
+    if x1.ndim >= 2 and x2.ndim > 2:
+        return jnp.tensordot(x1, x2, axes=(-1, -2))
     return jnp.dot(x1, x2)
 
 
