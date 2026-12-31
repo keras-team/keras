@@ -3092,6 +3092,20 @@ class NNOpsCorrectnessTest(testing.TestCase):
         self.assertFalse(np.isnan(x_grad).any())
         self.assertAllClose(x_grad, expected_grad)
 
+    @pytest.mark.skipif(
+        backend.backend() == "numpy",
+        reason="TODO: NumPy accumulates bfloat16 in bfloat16.",
+    )
+    def test_normalize_bfloat16_precision(self):
+        # Rounding each partial sum of squares to bfloat16 loses precision, so
+        # the squared norm must accumulate in float32.
+        x = ops.cast(np.full((2, 100000), 0.03), "bfloat16")
+        x32 = ops.convert_to_numpy(ops.cast(x, "float32"))
+        expected = x32 / np.linalg.norm(x32, axis=-1, keepdims=True)
+        self.assertAllClose(
+            ops.cast(knn.normalize(x), "float32"), expected, rtol=1e-2
+        )
+
     def test_psnr(self):
         x1 = np.array([[0.1, 0.2, 0.3], [0.4, 0.5, 0.6]])
         x2 = np.array([[0.2, 0.2, 0.3], [0.4, 0.6, 0.6]])
