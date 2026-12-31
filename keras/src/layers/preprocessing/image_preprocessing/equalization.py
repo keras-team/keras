@@ -93,20 +93,19 @@ class Equalization(BaseImagePreprocessingLayer):
         scaled = (values - value_min) * (nbins - 1) / (value_max - value_min)
         indices = self.backend.ops.cast(scaled, "int32")
         indices = self.backend.ops.numpy.clip(indices, 0, nbins - 1)
-        flat_indices = self.backend.ops.numpy.reshape(indices, [-1])
 
         # `bincount` has a data dependent output shape, so it cannot be traced.
-        histogram = self.backend.ops.numpy.zeros(nbins, dtype="int32")
+        # Count over the trailing (height, width) axes only, so that each
+        # image in a batch gets its own histogram of shape `(..., nbins)`.
+        bin_counts = []
         for i in range(nbins):
             matches = self.backend.ops.cast(
-                self.backend.ops.numpy.equal(flat_indices, i), "int32"
+                self.backend.ops.numpy.equal(indices, i), "int32"
             )
-            bin_count = self.backend.ops.numpy.sum(matches)
-            one_hot = self.backend.ops.cast(
-                self.backend.ops.numpy.arange(nbins) == i, "int32"
+            bin_counts.append(
+                self.backend.ops.numpy.sum(matches, axis=(-2, -1))
             )
-            histogram = histogram + (bin_count * one_hot)
-        return histogram
+        return self.backend.ops.numpy.stack(bin_counts, axis=-1)
 
     def _scale_values(self, values, source_range, target_range):
         source_min, source_max = source_range
@@ -123,7 +122,10 @@ class Equalization(BaseImagePreprocessingLayer):
             channel, value_range=(0, 255), nbins=self.bins
         )
 
-        nonzero_bins = self.backend.ops.numpy.count_nonzero(hist)
+        nonzero_bins = self.backend.ops.numpy.count_nonzero(hist, axis=-1)
+        nonzero_bins = self.backend.ops.numpy.expand_dims(
+            nonzero_bins, axis=(-2, -1)
+        )
         equalized = self.backend.ops.numpy.where(
             nonzero_bins <= 1, channel, self._apply_equalization(channel, hist)
         )
@@ -134,14 +136,18 @@ class Equalization(BaseImagePreprocessingLayer):
         return equalized
 
     def _apply_equalization(self, channel, hist):
-        cdf = self.backend.ops.numpy.cumsum(hist)
+        cdf = self.backend.ops.numpy.cumsum(hist, axis=-1)
 
         # `nonzero` has a data dependent output shape, so it cannot be traced.
         mask = cdf > 0
-        first_nonzero_idx = self.backend.ops.numpy.argmax(mask)
-        cdf_min = self.backend.ops.numpy.take(cdf, first_nonzero_idx)
+        first_nonzero_idx = self.backend.ops.numpy.argmax(mask, axis=-1)
+        cdf_min = self.backend.ops.numpy.take_along_axis(
+            cdf,
+            self.backend.ops.numpy.expand_dims(first_nonzero_idx, axis=-1),
+            axis=-1,
+        )
 
-        denominator = cdf[-1] - cdf_min
+        denominator = cdf[..., -1:] - cdf_min
         denominator = self.backend.ops.numpy.where(
             denominator == 0,
             self.backend.ops.numpy.ones_like(1, dtype=denominator.dtype),
@@ -158,7 +164,11 @@ class Equalization(BaseImagePreprocessingLayer):
             self.backend.ops.numpy.clip(scaled_channel, 0, self.bins - 1),
             "int32",
         )
-        return self.backend.ops.numpy.take(lookup_table, indices)
+        # Look up each image's pixels in that image's own table.
+        lookup_table = self.backend.ops.numpy.expand_dims(lookup_table, axis=-2)
+        return self.backend.ops.numpy.take_along_axis(
+            lookup_table, indices, axis=-1
+        )
 
     def transform_images(self, images, transformation, training=True):
         if training:
