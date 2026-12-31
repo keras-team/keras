@@ -293,6 +293,64 @@ class LayerTest(testing.TestCase):
             self.assertAllClose(actual_grads[1], expected_grads[1])
             self.assertAllClose(actual_grads[2], expected_grads[2])
 
+    @parameterized.parameters("full", "list_of_layers", "larger_than")
+    @pytest.mark.skipif(
+        config.backend() != "tensorflow", reason="TensorFlow-specific test"
+    )
+    def test_remat_tf_graph_mode_dict_and_training_kwarg(self, mode):
+        import tensorflow as tf
+
+        class DictTrainingLayer(layers.Layer):
+            def __init__(self, **kwargs):
+                super().__init__(**kwargs)
+                self.dropout = layers.Dropout(0.0)
+
+            def build(self, input_shape):
+                self.scale = self.add_weight(
+                    shape=(input_shape["inputs"][-1],), initializer="ones"
+                )
+
+            def call(self, inputs, training=False):
+                x = inputs["inputs"]
+                mask = inputs["mask"]
+                outputs = self.dropout(x, training=training) * self.scale
+                if mask is not None:
+                    outputs = outputs * tf.cast(mask, outputs.dtype)
+                return outputs * 2.0 if training else outputs
+
+        plain = DictTrainingLayer()
+        with RematScope(
+            mode=mode, layer_names=["block"], output_size_threshold=0
+        ):
+            rematerialized = DictTrainingLayer(name="block")
+        x = tf.constant([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]], dtype=tf.float32)
+        mask = tf.constant([[True, False, True], [False, True, True]])
+        sample_inputs = {"inputs": x, "mask": mask, "optional": None}
+        plain(sample_inputs, training=False)
+        rematerialized(sample_inputs, training=False)
+        rematerialized.set_weights(plain.get_weights())
+
+        for training in (False, True):
+
+            @tf.function
+            def run_step(layer, x_in, mask_in):
+                with tf.GradientTape() as tape:
+                    tape.watch(x_in)
+                    outputs = layer(
+                        {"inputs": x_in, "mask": mask_in, "optional": None},
+                        training=training,
+                    )
+                    loss = tf.reduce_sum(outputs)
+                return outputs, tape.gradient(
+                    loss, [x_in, *layer.trainable_variables]
+                )
+
+            expected_out, expected_grads = run_step(plain, x, mask)
+            actual_out, actual_grads = run_step(rematerialized, x, mask)
+            self.assertAllClose(actual_out, expected_out)
+            for actual_g, expected_g in zip(actual_grads, expected_grads):
+                self.assertAllClose(actual_g, expected_g)
+
     def test_quantized_layer_with_remat(self):
         """Test rematerialization on a quantized layer."""
         mock_remat = MockRemat()
