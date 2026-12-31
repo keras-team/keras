@@ -1889,6 +1889,15 @@ class SparseCategoricalCrossentropyTest(testing.TestCase):
 
 
 class BinaryFocalCrossentropyTest(testing.TestCase):
+    def test_from_logits_large_logits(self):
+        # Confidently wrong logits must not saturate the loss.
+        y_true = np.array([[0.0, 1.0]], dtype="float32")
+        y_pred = np.array([[100.0, -100.0]], dtype="float32")
+        loss = losses.binary_focal_crossentropy(
+            y_true, y_pred, from_logits=True, gamma=2.0
+        )
+        self.assertAllClose(loss, [100.0])
+
     def test_config(self):
         self.run_class_serialization_test(
             losses.BinaryFocalCrossentropy(name="bfce")
