@@ -1259,9 +1259,10 @@ def nanpercentile(x, q, axis=None, method="linear", keepdims=False):
 
 def nanprod(x, axis=None, keepdims=False):
     x = convert_to_tensor(x)
-    dtype = dtypes.accumulator_dtype(x.dtype)
-    if dtypes.is_float_dtype(dtype):
+    if dtypes.is_float_dtype(x.dtype):
         dtype = None  # A float dtype stops JAX's float32 accumulation.
+    else:
+        dtype = dtypes.accumulator_dtype(x.dtype)
     return jnp.nanprod(x, axis=axis, keepdims=keepdims, dtype=dtype)
 
 
@@ -1280,9 +1281,10 @@ def nanstd(x, axis=None, keepdims=False):
 
 def nansum(x, axis=None, keepdims=False):
     x = convert_to_tensor(x)
-    dtype = dtypes.accumulator_dtype(x.dtype)
-    if dtypes.is_float_dtype(dtype):
+    if dtypes.is_float_dtype(x.dtype):
         dtype = None  # A float dtype stops JAX's float32 accumulation.
+    else:
+        dtype = dtypes.accumulator_dtype(x.dtype)
     return jnp.nansum(x, axis=axis, keepdims=keepdims, dtype=dtype)
 
 
@@ -1346,10 +1348,9 @@ def percentile(x, q, axis=None, method="linear", keepdims=False):
 
 def prod(x, axis=None, keepdims=False, dtype=None):
     x = convert_to_tensor(x)
-    if dtype is None:
+    # A float dtype would stop JAX's float32 accumulation.
+    if dtype is None and not dtypes.is_float_dtype(x.dtype):
         dtype = dtypes.accumulator_dtype(x.dtype)
-        if dtypes.is_float_dtype(dtype):
-            dtype = None  # A float dtype stops JAX's float32 accumulation.
     return jnp.prod(x, axis=axis, keepdims=keepdims, dtype=dtype)
 
 
@@ -1579,9 +1580,10 @@ def tile(x, repeats):
 
 def trace(x, offset=0, axis1=0, axis2=1):
     x = convert_to_tensor(x)
-    dtype = dtypes.accumulator_dtype(x.dtype)
-    if dtypes.is_float_dtype(dtype):
+    if dtypes.is_float_dtype(x.dtype):
         dtype = None  # A float dtype stops JAX's float32 accumulation.
+    else:
+        dtype = dtypes.accumulator_dtype(x.dtype)
     return jnp.trace(x, offset=offset, axis1=axis1, axis2=axis2, dtype=dtype)
 
 
@@ -1800,9 +1802,10 @@ def sum(x, axis=None, keepdims=False):
                 broadcast_dimensions=broadcast_dimensions,
             )
         return output
-    dtype = dtypes.accumulator_dtype(x.dtype)
-    if dtypes.is_float_dtype(dtype):
+    if dtypes.is_float_dtype(x.dtype):
         dtype = None  # A float dtype stops JAX's float32 accumulation.
+    else:
+        dtype = dtypes.accumulator_dtype(x.dtype)
     return jnp.sum(x, axis=axis, keepdims=keepdims, dtype=dtype)
 
 
