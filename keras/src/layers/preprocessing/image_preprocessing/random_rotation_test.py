@@ -52,6 +52,55 @@ class RandomRotationTest(testing.TestCase):
             atol=1e-5,
         )
 
+    @parameterized.named_parameters(
+        ("absolute", "xyxy", [2, 1, 4, 3], [4, 7, 6, 9]),
+        ("relative", "rel_xyxy", [0.25, 0.1, 0.5, 0.3], [0.5, 0.7, 0.75, 0.9]),
+    )
+    def test_bounding_boxes_rotate_about_image_center(
+        self, box_format, box, expected_box
+    ):
+        layer = layers.RandomRotation(
+            factor=(0.5, 0.5),
+            data_format="channels_last",
+            bounding_box_format=box_format,
+        )
+        image = np.zeros((10, 8, 1), dtype="float32")
+        image[1:3, 2:4, 0] = 1.0
+        output = layer(
+            {
+                "images": image,
+                "bounding_boxes": {
+                    "boxes": np.array([box], dtype="float32"),
+                    "labels": np.array([1]),
+                },
+            }
+        )
+        self.assertAllClose(output["images"], image[::-1, ::-1], atol=1e-5)
+        self.assertAllClose(output["bounding_boxes"]["boxes"], [expected_box])
+        self.assertAllClose(output["bounding_boxes"]["labels"], [1])
+
+    def test_empty_bounding_boxes(self):
+        layer = layers.RandomRotation(
+            factor=(0.25, 0.25),
+            data_format="channels_last",
+            bounding_box_format="xyxy",
+        )
+        output = layer(
+            {
+                "images": np.zeros((2, 10, 8, 1), dtype="float32"),
+                "bounding_boxes": {
+                    "boxes": np.empty((2, 0, 4), dtype="float32"),
+                    "labels": np.empty((2, 0), dtype="int32"),
+                },
+            }
+        )
+        self.assertEqual(
+            tuple(output["bounding_boxes"]["boxes"].shape), (2, 0, 4)
+        )
+        self.assertEqual(
+            tuple(output["bounding_boxes"]["labels"].shape), (2, 0)
+        )
+
     def test_training_false(self):
         input_image = np.reshape(np.arange(0, 25), (1, 5, 5, 1))
         layer = layers.RandomRotation(factor=(0.5, 0.5))

@@ -5,9 +5,6 @@ from keras.src.layers.preprocessing.image_preprocessing.base_image_preprocessing
 from keras.src.layers.preprocessing.image_preprocessing.base_image_preprocessing_layer import (  # noqa: E501
     base_image_preprocessing_transform_example,
 )
-from keras.src.layers.preprocessing.image_preprocessing.bounding_boxes import (
-    converters,
-)
 from keras.src.random.seed_generator import SeedGenerator
 
 
@@ -135,39 +132,15 @@ class RandomRotation(BaseImagePreprocessingLayer):
         transformation,
         training=True,
     ):
-        if training:
-            ops = self.backend.ops
-            boxes = bounding_boxes["boxes"]
-            height = transformation["image_height"]
-            width = transformation["image_width"]
-            batch_size = transformation["batch_size"]
-            boxes = converters.affine_transform(
-                boxes=boxes,
-                angle=transformation["angle"],
-                translate_x=ops.numpy.zeros([batch_size]),
-                translate_y=ops.numpy.zeros([batch_size]),
-                scale=ops.numpy.ones([batch_size]),
-                shear_x=ops.numpy.zeros([batch_size]),
-                shear_y=ops.numpy.zeros([batch_size]),
-                height=height,
-                width=width,
-            )
+        if not training:
+            return bounding_boxes
 
-            bounding_boxes["boxes"] = boxes
-            bounding_boxes = converters.clip_to_image_size(
-                bounding_boxes,
-                height=height,
-                width=width,
-                bounding_box_format="xyxy",
-            )
-            bounding_boxes = converters.convert_format(
-                bounding_boxes,
-                source="xyxy",
-                target=self.bounding_box_format,
-                height=height,
-                width=width,
-            )
-        return bounding_boxes
+        return self._transform_bounding_boxes_with_affine(
+            bounding_boxes,
+            transformation["rotation_matrix"],
+            transformation["image_height"],
+            transformation["image_width"],
+        )
 
     def get_random_transformation(self, data, training=True, seed=None):
         ops = self.backend.ops
