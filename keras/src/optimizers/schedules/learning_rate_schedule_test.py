@@ -7,6 +7,7 @@ import pytest
 
 from keras.src import backend
 from keras.src import layers
+from keras.src import ops
 from keras.src import optimizers
 from keras.src import testing
 from keras.src.models import Sequential
@@ -210,6 +211,26 @@ class SqrtDecayTest(testing.TestCase):
         decayed_lr = schedules.PolynomialDecay(lr, 10, end_lr, power=power)
         expected = end_lr
         self.assertAllClose(decayed_lr(step), expected, 1e-6)
+
+    @pytest.mark.skipif(
+        backend.backend() not in ("jax", "tensorflow"), reason="Requires XLA"
+    )
+    def test_at_and_beyond_end_under_jit(self):
+        schedule = schedules.PolynomialDecay(
+            0.01, decay_steps=1000, end_learning_rate=0.001, power=0.5
+        )
+        if backend.backend() == "tensorflow":
+            import tensorflow as tf
+
+            compiled = tf.function(schedule, jit_compile=True)
+        else:
+            import jax
+
+            compiled = jax.jit(schedule)
+
+        for step in (1000, 1001):
+            rate = compiled(ops.convert_to_tensor(step))
+            self.assertAllClose(rate, 0.001)
 
     def test_halfway_with_end(self):
         step = 5

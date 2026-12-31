@@ -447,11 +447,15 @@ class PolynomialDecay(LearningRateSchedule):
                     global_step_recomp, decay_steps_recomp
                 )
 
-            p = backend.ops.numpy.divide(global_step_recomp, decay_steps_recomp)
+            # Subtract first so the base is exactly zero at the endpoint,
+            # even when the compiler replaces division with multiplication.
+            remaining = backend.ops.numpy.divide(
+                decay_steps_recomp - global_step_recomp, decay_steps_recomp
+            )
             return backend.ops.numpy.add(
                 backend.ops.numpy.multiply(
                     initial_learning_rate - end_learning_rate,
-                    backend.ops.numpy.power(1 - p, power),
+                    backend.ops.numpy.power(remaining, power),
                 ),
                 end_learning_rate,
             )
