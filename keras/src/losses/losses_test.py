@@ -613,6 +613,96 @@ class CosineSimilarityTest(testing.TestCase):
         loss = cosine_obj(self.y_true, self.y_pred)
         self.assertDType(loss, "bfloat16")
 
+    @parameterized.named_parameters(
+        [
+            {
+                "testcase_name": "unequal_rank_1d_to_2d",
+                "y_true": np.array([1.0], dtype="float32"),
+                "y_pred": np.array([[1.0, 1.0, 1.0]], dtype="float32"),
+                "axis": -1,
+                "expected": np.array([-1.0], dtype="float32"),
+            },
+            {
+                "testcase_name": "unequal_feature_dim_same_rank",
+                "y_true": np.array([[1.0]], dtype="float32"),
+                "y_pred": np.array([[1.0, 1.0, 1.0]], dtype="float32"),
+                "axis": -1,
+                "expected": np.array([-1.0], dtype="float32"),
+            },
+            {
+                "testcase_name": "unequal_feature_dim_non_uniform",
+                "y_true": np.array([[1.0], [-1.0]], dtype="float32"),
+                "y_pred": np.array([[1.0, 2.0, 3.0]], dtype="float32"),
+                "axis": -1,
+                "expected": np.array(
+                    [
+                        -6.0 / np.sqrt(3.0 * 14.0),
+                        6.0 / np.sqrt(3.0 * 14.0),
+                    ],
+                    dtype="float32",
+                ),
+            },
+            {
+                "testcase_name": "rank_mismatch_positive_axis",
+                "y_true": np.array([1.0, 0.0, 0.0], dtype="float32"),
+                "y_pred": np.array(
+                    [[1.0, 0.0, 0.0], [1.0, 0.0, 0.0]], dtype="float32"
+                ),
+                "axis": 0,
+                "expected": np.array([-1.0, 0.0, 0.0], dtype="float32"),
+            },
+            {
+                "testcase_name": "bool_inputs",
+                "y_true": np.array([True]),
+                "y_pred": np.array([[True, True, True]]),
+                "axis": -1,
+                "expected": np.array([-1.0], dtype="float32"),
+            },
+            {
+                "testcase_name": "int32_inputs",
+                "y_true": np.array([1], dtype="int32"),
+                "y_pred": np.array([[1, 1, 1]], dtype="int32"),
+                "axis": -1,
+                "expected": np.array([-1.0], dtype="float32"),
+            },
+        ]
+    )
+    def test_broadcasting_preserves_range(self, y_true, y_pred, axis, expected):
+        loss = losses.cosine_similarity(y_true, y_pred, axis=axis)
+        self.assertAllClose(loss, expected, atol=1e-5)
+        loss_np = ops.convert_to_numpy(loss)
+        self.assertTrue(np.all(loss_np >= -1.0 - 1e-5))
+        self.assertTrue(np.all(loss_np <= 1.0 + 1e-5))
+
+    def test_broadcasting_symbolic_and_dynamic_shapes(self):
+        y_true_dyn = Input(shape=(None,))
+        y_pred_dyn = Input(shape=(None,))
+        model_dyn = Functional(
+            [y_true_dyn, y_pred_dyn],
+            losses.cosine_similarity(y_true_dyn, y_pred_dyn),
+        )
+        out_dyn = model_dyn(
+            [
+                np.array([[1.0]], dtype="float32"),
+                np.array([[1.0, 1.0, 1.0]], dtype="float32"),
+            ]
+        )
+        self.assertAllClose(out_dyn, [-1.0], atol=1e-5)
+
+        y_true_stat = Input(shape=(1,))
+        y_pred_stat = Input(shape=(3,))
+        model_stat = Functional(
+            [y_true_stat, y_pred_stat],
+            losses.cosine_similarity(y_true_stat, y_pred_stat),
+        )
+        out_stat = model_stat(
+            [
+                np.array([[1.0], [-1.0]], dtype="float32"),
+                np.array([[1.0, 1.0, 1.0], [1.0, 1.0, 1.0]], dtype="float32"),
+            ]
+        )
+        self.assertAllClose(out_stat, [-1.0, 1.0], atol=1e-5)
+
 
 class HuberLossTest(testing.TestCase):
     def huber_loss(self, y_true, y_pred, delta=1.0):
