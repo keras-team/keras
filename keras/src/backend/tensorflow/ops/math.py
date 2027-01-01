@@ -262,6 +262,7 @@ def istft(
     l_pad = (fft_length - sequence_length) // 2
     r_pad = fft_length - sequence_length - l_pad
 
+    win_array = None
     if window is not None:
         if isinstance(window, str):
             if window == "hann":
@@ -280,19 +281,20 @@ def istft(
                 f"Received: window shape={win_array.shape}"
             )
         win_array = tf.pad(win_array, [[l_pad, r_pad]])
-        win = tf.signal.inverse_stft_window_fn(
-            sequence_stride, lambda frame_step, dtype: win_array
-        )
-    else:
-        win = None
 
-    x = tf.signal.inverse_stft(
-        complex_input,
-        frame_length=(sequence_length + l_pad + r_pad),
-        frame_step=sequence_stride,
-        fft_length=fft_length,
-        window_fn=win,
-    )
+    x = tf.signal.irfft(complex_input, [fft_length])
+    if win_array is not None:
+        x = x * win_array
+    x = tf.signal.overlap_and_add(x, sequence_stride)
+    if win_array is not None:
+        # Normalize by the actual window envelope, so that frames near the
+        # edges (covered by fewer overlapping windows) are scaled correctly.
+        num_frames = tf.shape(complex_input)[-2]
+        envelope = tf.signal.overlap_and_add(
+            tf.tile(tf.square(win_array)[None, :], [num_frames, 1]),
+            sequence_stride,
+        )
+        x = x / tf.where(envelope > 1e-11, envelope, tf.ones_like(envelope))
 
     start = 0 if center is False else fft_length // 2
     if length is not None:

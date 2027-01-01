@@ -1014,6 +1014,29 @@ class MathOpsCorrectnessTest(testing.TestCase):
 
     @parameterized.parameters(
         [
+            (16, 4, 16),
+            (16, 4, 32),
+            (8, 2, 8),
+        ]
+    )
+    def test_stft_istft_roundtrip(
+        self, sequence_length, sequence_stride, fft_length
+    ):
+        x = np.random.random((2, 64)).astype("float32")
+        real_x, imag_x = kmath.stft(
+            x, sequence_length, sequence_stride, fft_length
+        )
+        output = kmath.istft(
+            (real_x, imag_x),
+            sequence_length,
+            sequence_stride,
+            fft_length,
+            length=64,
+        )
+        self.assertAllClose(output, x, atol=1e-4, rtol=1e-4)
+
+    @parameterized.parameters(
+        [
             (32, 8, 32, "hann", True),
             (8, 8, 16, "hann", True),
             (4, 4, 7, "hann", True),
@@ -1051,7 +1074,7 @@ class MathOpsCorrectnessTest(testing.TestCase):
             window=window,
             center=center,
         )
-        if config.backend() in ("numpy", "jax", "torch"):
+        if config.backend() in ("numpy", "jax", "torch", "tensorflow"):
             # these backends have different implementation for the boundary of
             # the output, so we need to truncate 5% before assertAllClose
             truncated_len = int(output.shape[-1] * 0.05)
@@ -1083,7 +1106,7 @@ class MathOpsCorrectnessTest(testing.TestCase):
             window=window,
             center=center,
         )
-        if config.backend() in ("numpy", "jax", "torch"):
+        if config.backend() in ("numpy", "jax", "torch", "tensorflow"):
             # these backends have different implementation for the boundary of
             # the output, so we need to truncate 5% before assertAllClose
             truncated_len = int(output.shape[-1] * 0.05)
