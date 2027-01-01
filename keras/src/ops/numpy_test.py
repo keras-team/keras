@@ -5715,7 +5715,6 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
         self.assertAllClose(knp.Arccos()(x), np.arccos(x))
 
     def test_arccosh(self):
-        # arccosh is only defined for x >= 1.
         x = np.array([[1, 1.5, 2], [3, 10, 100]])
         self.assertAllClose(knp.arccosh(x), np.arccosh(x))
 
