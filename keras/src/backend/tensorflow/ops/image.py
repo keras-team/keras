@@ -643,8 +643,11 @@ def _reflect_index_fixer(index, size):
 
 
 def _nearest_indices_and_weights(coordinate):
+    # Round half up like NumPy, JAX and SciPy, not half to even.
     coordinate = (
-        coordinate if coordinate.dtype.is_integer else tf.round(coordinate)
+        coordinate
+        if coordinate.dtype.is_integer
+        else tf.floor(coordinate + 0.5)
     )
     index = tf.cast(coordinate, tf.int32)
     weight = tf.constant(1, coordinate.dtype)
