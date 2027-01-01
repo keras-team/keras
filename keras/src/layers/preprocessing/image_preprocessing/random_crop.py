@@ -157,8 +157,8 @@ class RandomCrop(BaseImagePreprocessingLayer):
         is_tensor = self.backend.ops.is_tensor
         if (
             (is_tensor(crop_box_hstart) or is_tensor(crop_box_wstart))
-            and input_height is not None
-            and input_width is not None
+            and isinstance(input_height, int)
+            and isinstance(input_width, int)
             and input_height >= crop_height
             and input_width >= crop_width
         ):
