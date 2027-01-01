@@ -53,6 +53,7 @@ keras/src/layers/preprocessing/image_preprocessing/random_color_degeneration_tes
 keras/src/layers/preprocessing/image_preprocessing/random_color_jitter_test.py::RandomColorJitterTest::test_tf_data_compatibility
 keras/src/layers/preprocessing/image_preprocessing/random_contrast_test.py::RandomContrastTest::test_tf_data_compatibility
 keras/src/layers/preprocessing/image_preprocessing/random_crop_test.py::RandomCropTest::test_tf_data_compatibility
+keras/src/layers/preprocessing/image_preprocessing/random_crop_test.py::RandomCropTest::test_tf_data_dynamic_mask_shape
 keras/src/layers/preprocessing/image_preprocessing/random_elastic_transform_test.py::RandomElasticTransformTest::test_tf_data_compatibility
 keras/src/layers/preprocessing/image_preprocessing/random_erasing_test.py::RandomErasingTest::test_tf_data_compatibility
 keras/src/layers/preprocessing/image_preprocessing/random_flip_test.py::RandomFlipTest::test_random_flip_tf_data_bounding_boxes_with_horizontal
