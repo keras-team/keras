@@ -33,7 +33,7 @@ onnxscript!=0.3.2
 # Older jax2onnx releases allow incompatible JAX and Flax NNX versions.
 # https://github.com/enpasos/jax2onnx/pull/349
 jax2onnx>=0.22.0
-tf2onnx>=1.17.0
+tf2onnx>=1.18.0
 grain
 # for orbax_checkpoint_test.py
 orbax-checkpoint
