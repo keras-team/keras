@@ -1,7 +1,9 @@
 import numpy as np
 from absl.testing import parameterized
 
+from keras.src import ops
 from keras.src import testing
+from keras.src.backend.common import set_keras_mask
 from keras.src.metrics import regression_metrics as metrics
 
 
@@ -275,6 +277,43 @@ class RootMeanSquaredErrorTest(testing.TestCase):
         sample_weight = np.array([0, 1, 0, 1])
         result = rmse_obj(y_true, y_pred, sample_weight=sample_weight)
         self.assertAllClose(np.sqrt(13), result, atol=1e-3)
+
+    @parameterized.named_parameters(
+        ("unmasked", False, None, 30014 / 6),
+        ("unmasked_sample_weight", False, [1.0, 2.0], 50023 / 9),
+        (
+            "unmasked_timestep_weight",
+            False,
+            [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]],
+            140045 / 21,
+        ),
+        ("masked", True, None, 14 / 3),
+        ("masked_sample_weight", True, [[1.0], [2.0]], 23 / 4),
+        (
+            "masked_timestep_weight",
+            True,
+            [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]],
+            45 / 7,
+        ),
+    )
+    def test_mask(self, use_mask, sample_weight, expected_mse):
+        y_true = np.zeros((2, 3, 1), dtype="float32")
+        y_pred = ops.convert_to_tensor(
+            [[[1.0], [2.0], [100.0]], [[3.0], [100.0], [100.0]]]
+        )
+        if use_mask:
+            mask = ops.convert_to_tensor(
+                [[True, True, False], [True, False, False]]
+            )
+            set_keras_mask(y_pred, mask)
+
+        rmse_obj = metrics.RootMeanSquaredError()
+        mse_obj = metrics.MeanSquaredError()
+        rmse_obj.update_state(y_true, y_pred, sample_weight=sample_weight)
+        mse_obj.update_state(y_true, y_pred, sample_weight=sample_weight)
+
+        self.assertAllClose(rmse_obj.result(), np.sqrt(expected_mse))
+        self.assertAllClose(rmse_obj.result(), ops.sqrt(mse_obj.result()))
 
 
 class LogCoshErrorTest(testing.TestCase):
