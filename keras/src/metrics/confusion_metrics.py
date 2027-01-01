@@ -719,8 +719,10 @@ class SensitivityAtSpecificity(SensitivitySpecificityBase):
         from_logits: (Optional) bool indicating whether `y_pred` is a logit
             tensor. By default, we assume that `y_pred` encodes a probability
             distribution.
+    
     Example:
-        >>> m = keras.metrics.SensitivityAtSpecificity(0.5)
+    
+    >>> m = keras.metrics.SensitivityAtSpecificity(0.5)
     >>> m.update_state([0, 0, 0, 1, 1], [0, 0.3, 0.8, 0.3, 0.8])
     >>> m.result()
     0.5
@@ -826,8 +828,10 @@ class SpecificityAtSensitivity(SensitivitySpecificityBase):
         from_logits: (Optional) bool indicating whether `y_pred` is a logit
             tensor. By default, we assume that `y_pred` encodes a probability
             distribution.
+    
     Example:
-        >>> m = keras.metrics.SpecificityAtSensitivity(0.5)
+    
+    >>> m = keras.metrics.SpecificityAtSensitivity(0.5)
     >>> m.update_state([0, 0, 0, 1, 1], [0, 0.3, 0.8, 0.3, 0.8])
     >>> m.result()
     0.66666667
@@ -924,8 +928,10 @@ class PrecisionAtRecall(SensitivitySpecificityBase):
         from_logits: (Optional) bool indicating whether `y_pred` is a logit
             tensor. By default, we assume that `y_pred` encodes a probability
             distribution.
+    
     Example:
-        >>> m = keras.metrics.PrecisionAtRecall(0.5)
+    
+    >>> m = keras.metrics.PrecisionAtRecall(0.5)
     >>> m.update_state([0, 0, 0, 1, 1], [0, 0.3, 0.8, 0.3, 0.8])
     >>> m.result()
     0.5
@@ -1022,8 +1028,10 @@ class RecallAtPrecision(SensitivitySpecificityBase):
         from_logits: (Optional) bool indicating whether `y_pred` is a logit
             tensor. By default, we assume that `y_pred` encodes a probability
             distribution.
+    
     Example:
-        >>> m = keras.metrics.RecallAtPrecision(0.8)
+    
+    >>> m = keras.metrics.RecallAtPrecision(0.8)
     >>> m.update_state([0, 0, 1, 1], [0, 0.5, 0.3, 0.9])
     >>> m.result()
     0.5
