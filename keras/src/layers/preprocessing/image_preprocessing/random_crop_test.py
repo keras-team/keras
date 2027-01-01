@@ -1,4 +1,7 @@
+from unittest import mock
+
 import numpy as np
+from absl.testing import parameterized
 
 from keras.src import backend
 from keras.src import layers
@@ -88,6 +91,75 @@ class RandomCropTest(testing.TestCase):
             supports_masking=False,
             run_training_check=False,
         )
+
+    @parameterized.named_parameters(
+        ("channels_last", "channels_last", False, 16),
+        ("channels_last_batched", "channels_last", True, 16),
+        ("channels_first", "channels_first", False, 16),
+        ("channels_first_batched", "channels_first", True, 16),
+        ("same_height", "channels_last", False, 8),
+    )
+    def test_tensor_offsets(self, data_format, batched, height):
+        shape = (
+            (height, 12, 3)
+            if data_format == "channels_last"
+            else (3, height, 12)
+        )
+        if batched:
+            shape = (2,) + shape
+        images = np.random.default_rng(0).random(shape).astype("float32")
+        layer = layers.RandomCrop(8, 6, data_format=data_format)
+        h_start = height - 11 if height > 8 else 0
+
+        def crop(images, h_start, w_start):
+            return layer.transform_images(images, (h_start, w_start))
+
+        if backend.backend() == "jax":
+            import jax
+
+            # Traced offsets, as when the layer runs in a jitted function.
+            crop = jax.jit(crop)
+
+        output = crop(
+            backend.ops.convert_to_tensor(images),
+            backend.ops.convert_to_tensor(h_start, dtype="int32"),
+            backend.ops.convert_to_tensor(4, dtype="int32"),
+        )
+        if data_format == "channels_last":
+            expected = images[..., h_start : h_start + 8, 4:10, :]
+        else:
+            expected = images[..., h_start : h_start + 8, 4:10]
+        self.assertAllClose(output, expected)
+
+    def test_offsets_stay_in_bounds(self):
+        layer = layers.RandomCrop(8, 8, data_format="channels_last")
+        # NumPy rounds some float16 draws up to `maxval`.
+        with mock.patch.object(
+            backend.random,
+            "uniform",
+            return_value=backend.ops.convert_to_tensor(9.0),
+        ):
+            offsets = layer.get_random_transformation(np.zeros((16, 16, 3)))
+        self.assertEqual([int(offset) for offset in offsets], [8, 8])
+
+    def test_tf_data_dynamic_mask_shape(self):
+        layer = layers.RandomCrop(8, 8, data_format="channels_last")
+        rows = np.arange(16, dtype="int32")[:, None, None]
+        data = {
+            "images": np.zeros((16, 16, 3), "float32"),
+            "segmentation_masks": np.broadcast_to(rows, (16, 16, 1)),
+        }
+        ds = tf.data.Dataset.from_generator(
+            lambda: iter([data]),
+            output_signature={
+                "images": tf.TensorSpec((16, 16, 3), "float32"),
+                "segmentation_masks": tf.TensorSpec((None, None, 1), "int32"),
+            },
+        )
+        output = next(iter(ds.map(lambda x: layer(x, training=True))))
+        masks = output["segmentation_masks"].numpy()
+        self.assertEqual(masks.shape, (8, 8, 1))
+        self.assertAllEqual(masks[:, 0, 0] - masks[0, 0, 0], np.arange(8))
 
     def test_predicting_with_longer_height(self):
         if config.image_data_format() == "channels_last":

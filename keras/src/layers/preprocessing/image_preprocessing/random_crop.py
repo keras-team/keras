@@ -119,6 +119,13 @@ class RandomCrop(BaseImagePreprocessingLayer):
                 ),
                 "int32",
             )
+            # A low precision `floatx` can round the draw up to `maxval`.
+            h_start = self.backend.ops.numpy.minimum(
+                h_start, input_height - self.height
+            )
+            w_start = self.backend.ops.numpy.minimum(
+                w_start, input_width - self.width
+            )
         else:
             crop_height = int(float(input_width * self.height) / self.width)
             crop_height = max(min(input_height, crop_height), 1)
@@ -144,8 +151,30 @@ class RandomCrop(BaseImagePreprocessingLayer):
         crop_box_hstart, crop_box_wstart = transformation
         crop_height = self.height
         crop_width = self.width
+        input_height = images.shape[self.height_axis]
+        input_width = images.shape[self.width_axis]
 
-        if self.data_format == "channels_last":
+        is_tensor = self.backend.ops.is_tensor
+        if (
+            (is_tensor(crop_box_hstart) or is_tensor(crop_box_wstart))
+            and input_height is not None
+            and input_width is not None
+            and input_height >= crop_height
+            and input_width >= crop_width
+        ):
+            # Not every backend takes tensors as slice bounds. `ops.slice` needs
+            # all the start indices in the same dtype.
+            start_indices = [0] * len(images.shape)
+            start_indices[self.height_axis] = crop_box_hstart
+            start_indices[self.width_axis] = crop_box_wstart
+            start_indices = [
+                self.backend.ops.cast(index, "int32") for index in start_indices
+            ]
+            shape = list(self.backend.ops.shape(images))
+            shape[self.height_axis] = crop_height
+            shape[self.width_axis] = crop_width
+            images = self.backend.ops.slice(images, start_indices, shape)
+        elif self.data_format == "channels_last":
             if len(images.shape) == 4:
                 images = images[
                     :,
