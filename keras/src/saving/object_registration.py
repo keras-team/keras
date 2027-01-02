@@ -51,7 +51,8 @@ class CustomObjectScope:
             "custom_objects_scope_dict", {}
         ).copy()
         global_state.set_global_attribute(
-            "custom_objects_scope_dict", self.custom_objects.copy()
+            "custom_objects_scope_dict",
+            {**self.backup, **self.custom_objects},
         )
         return self
 
