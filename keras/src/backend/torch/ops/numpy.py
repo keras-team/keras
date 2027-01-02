@@ -2309,15 +2309,9 @@ def power(x1, x2):
 
 
 def float_power(x1, x2):
-    x1 = convert_to_tensor(x1)
-    x2 = convert_to_tensor(x2)
-    dtype = dtypes.promote_to_float_dtype(
-        dtypes.result_type(x1.dtype, x2.dtype)
-    )
     # `torch.float_power` always computes in float64, which the MPS device
     # does not support, so raise the operands to a float dtype instead.
-    x1 = cast(x1, dtype)
-    x2 = cast(x2, dtype)
+    x1, x2, _ = convert_to_tensors_of_same_dtype(x1, x2, promote_to_float=True)
     return torch.pow(x1, x2)
 
 
@@ -2428,7 +2422,11 @@ def eye(N, M=None, k=0, dtype=None):
 
 def floor_divide(x1, x2):
     x1, x2, dtype = convert_to_tensors_of_same_dtype(x1, x2)
-    return cast(torch.floor_divide(x1, x2), dtype)
+    if dtype == "bool":
+        x1 = cast(x1, "int32")
+        x2 = cast(x2, "int32")
+    # Unlike `torch.floor_divide`, `torch.div` has a gradient.
+    return torch.div(x1, x2, rounding_mode="floor")
 
 
 def logical_xor(x1, x2):

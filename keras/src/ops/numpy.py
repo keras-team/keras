@@ -9141,13 +9141,18 @@ def _float_power(x1, x2):
         backend.ops.numpy, "float_power"
     ):
         return backend.ops.numpy.float_power(x1, x2)
-    x1 = backend.ops.convert_to_tensor(x1)
-    x2 = backend.ops.convert_to_tensor(x2)
+    if not isinstance(x1, (int, float)):
+        x1 = backend.ops.convert_to_tensor(x1)
+    if not isinstance(x2, (int, float)):
+        x2 = backend.ops.convert_to_tensor(x2)
     dtype = dtypes.promote_to_float_dtype(
-        dtypes.result_type(x1.dtype, x2.dtype)
+        dtypes.result_type(
+            getattr(x1, "dtype", type(x1)),
+            getattr(x2, "dtype", type(x2)),
+        )
     )
-    x1 = backend.ops.cast(x1, dtype)
-    x2 = backend.ops.cast(x2, dtype)
+    x1 = backend.ops.convert_to_tensor(x1, dtype)
+    x2 = backend.ops.convert_to_tensor(x2, dtype)
     return backend.ops.numpy.power(x1, x2)
 
 
@@ -9660,6 +9665,12 @@ def eye(N, M=None, k=0, dtype=None):
 
 class FloorDivide(ElementwiseBinaryOperation):
     call_fn = backend.ops.numpy.floor_divide
+
+    def compute_output_spec(self, x1, x2):
+        output = super().compute_output_spec(x1, x2)
+        if output.dtype == "bool":  # As in JAX, booleans give int32.
+            return KerasTensor(output.shape, "int32", ragged=output.ragged)
+        return output
 
 
 @keras_export(["keras.ops.floor_divide", "keras.ops.numpy.floor_divide"])

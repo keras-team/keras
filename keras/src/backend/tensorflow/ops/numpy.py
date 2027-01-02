@@ -91,6 +91,8 @@ def add(x1, x2):
     )
     x1 = convert_to_tensor(x1, dtype)
     x2 = convert_to_tensor(x2, dtype)
+    if dtype == "bool":  # `tf.add` has no bool kernel.
+        return tf.logical_or(x1, x2)
     if (
         x1.shape.rank is None
         or x2.shape.rank is None
@@ -669,6 +671,8 @@ def multiply(x1, x2):
     )
     x1 = convert_to_tensor(x1, dtype)
     x2 = convert_to_tensor(x2, dtype)
+    if dtype == "bool":  # `tf.multiply` has no bool kernel.
+        return tf.logical_and(x1, x2)
     return tf.multiply(x1, x2)
 
 
@@ -2158,6 +2162,8 @@ def maximum(x1, x2):
     )
     x1 = convert_to_tensor(x1, dtype)
     x2 = convert_to_tensor(x2, dtype)
+    if dtype == "bool":  # `tf.maximum` has no bool kernel.
+        return tf.logical_or(x1, x2)
     return tf.maximum(x1, x2)
 
 
@@ -2174,7 +2180,7 @@ def fmax(x1, x2):
     x2 = convert_to_tensor(x2, dtype)
 
     if "float" not in standardize_dtype(dtype):
-        return tf.maximum(x1, x2)
+        return maximum(x1, x2)
 
     nan_x1 = tf.math.is_nan(x1)
     nan_x2 = tf.math.is_nan(x2)
@@ -2237,6 +2243,8 @@ def minimum(x1, x2):
     )
     x1 = convert_to_tensor(x1, dtype)
     x2 = convert_to_tensor(x2, dtype)
+    if dtype == "bool":  # `tf.minimum` has no bool kernel.
+        return tf.logical_and(x1, x2)
     return tf.minimum(x1, x2)
 
 
@@ -2253,7 +2261,7 @@ def fmin(x1, x2):
     x2 = convert_to_tensor(x2, dtype)
 
     if "float" not in standardize_dtype(dtype):
-        return tf.minimum(x1, x2)
+        return minimum(x1, x2)
 
     nan_x1 = tf.math.is_nan(x1)
     nan_x2 = tf.math.is_nan(x2)
@@ -2267,30 +2275,39 @@ def fmin(x1, x2):
 
 
 def mod(x1, x2):
-    x1 = convert_to_tensor(x1)
-    x2 = convert_to_tensor(x2)
-    dtype = dtypes.result_type(x1.dtype, x2.dtype)
+    if not isinstance(x1, (int, float)):
+        x1 = convert_to_tensor(x1)
+    if not isinstance(x2, (int, float)):
+        x2 = convert_to_tensor(x2)
+    dtype = dtypes.result_type(
+        getattr(x1, "dtype", type(x1)),
+        getattr(x2, "dtype", type(x2)),
+    )
     if dtype == "bool":
         dtype = "int32"
-    x1 = tf.cast(x1, dtype)
-    x2 = tf.cast(x2, dtype)
+    x1 = convert_to_tensor(x1, dtype)
+    x2 = convert_to_tensor(x2, dtype)
     return tf.math.mod(x1, x2)
 
 
 def fmod(x1, x2):
-    x1 = convert_to_tensor(x1)
-    x2 = convert_to_tensor(x2)
-    dtype = dtypes.result_type(x1.dtype, x2.dtype)
+    if not isinstance(x1, (int, float)):
+        x1 = convert_to_tensor(x1)
+    if not isinstance(x2, (int, float)):
+        x2 = convert_to_tensor(x2)
+    dtype = dtypes.result_type(
+        getattr(x1, "dtype", type(x1)),
+        getattr(x2, "dtype", type(x2)),
+    )
     if dtype == "bool":
         dtype = "int32"
-    # tf.math.floormod does not support uint8/uint16; compute in int32
-    compute_dtype = dtype
-    if dtype in ("uint8", "uint16", "uint32"):
-        compute_dtype = "int32"
-    x1 = tf.cast(x1, compute_dtype)
-    x2 = tf.cast(x2, compute_dtype)
-    result = tf.sign(x1) * tf.math.floormod(tf.abs(x1), tf.abs(x2))
-    return tf.cast(result, dtype)
+    x1 = convert_to_tensor(x1, dtype)
+    x2 = convert_to_tensor(x2, dtype)
+    # `tf.sign` and `tf.abs` have no uint kernels, and fmod is floormod for
+    # non-negative values.
+    if "uint" in dtype:
+        return tf.math.floormod(x1, x2)
+    return tf.sign(x1) * tf.math.floormod(tf.abs(x1), tf.abs(x2))
 
 
 def moveaxis(x, source, destination):
@@ -2798,10 +2815,8 @@ def searchsorted(sorted_sequence, values, side="left"):
 def sign(x):
     x = convert_to_tensor(x)
     ori_dtype = standardize_dtype(x.dtype)
-    # TODO: tf.sign doesn't support uint8, uint16, uint32
-    if ori_dtype in ("uint8", "uint16", "uint32"):
-        x = tf.cast(x, "int32")
-        return tf.cast(tf.sign(x), ori_dtype)
+    if "uint" in ori_dtype:  # `tf.sign` has no uint kernel.
+        return tf.cast(tf.not_equal(x, 0), ori_dtype)
     return tf.sign(x)
 
 
@@ -3382,13 +3397,18 @@ def power(x1, x2):
 
 
 def float_power(x1, x2):
-    x1 = convert_to_tensor(x1)
-    x2 = convert_to_tensor(x2)
+    if not isinstance(x1, (int, float)):
+        x1 = convert_to_tensor(x1)
+    if not isinstance(x2, (int, float)):
+        x2 = convert_to_tensor(x2)
     dtype = dtypes.promote_to_float_dtype(
-        dtypes.result_type(x1.dtype, x2.dtype)
+        dtypes.result_type(
+            getattr(x1, "dtype", type(x1)),
+            getattr(x2, "dtype", type(x2)),
+        )
     )
-    x1 = tf.cast(x1, dtype)
-    x2 = tf.cast(x2, dtype)
+    x1 = convert_to_tensor(x1, dtype)
+    x2 = convert_to_tensor(x2, dtype)
     return tf.pow(x1, x2)
 
 
@@ -3609,6 +3629,8 @@ def floor_divide(x1, x2):
         getattr(x1, "dtype", type(x1)),
         getattr(x2, "dtype", type(x2)),
     )
+    if dtype == "bool":
+        dtype = "int32"
     x1 = convert_to_tensor(x1, dtype)
     x2 = convert_to_tensor(x2, dtype)
     if "float" not in dtype:

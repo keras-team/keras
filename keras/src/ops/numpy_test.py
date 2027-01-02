@@ -214,35 +214,10 @@ class NumpyTwoInputOpsDynamicShapeTest(testing.TestCase):
         y = KerasTensor((None, 3))
         self.assertEqual(knp.hypot(x, y).shape, (None, 3))
 
-    def test_subtract(self):
-        x = KerasTensor((None, 3))
-        y = KerasTensor((2, None))
-        self.assertEqual(knp.subtract(x, y).shape, (2, 3))
-
-    def test_multiply(self):
-        x = KerasTensor((None, 3))
-        y = KerasTensor((2, None))
-        self.assertEqual(knp.multiply(x, y).shape, (2, 3))
-
     def test_matmul(self):
         x = KerasTensor((None, 3, 4))
         y = KerasTensor((3, None, 4, 5))
         self.assertEqual(knp.matmul(x, y).shape, (3, None, 3, 5))
-
-    def test_float_power(self):
-        x = KerasTensor((None, 3))
-        y = KerasTensor((2, None))
-        self.assertEqual(knp.float_power(x, y).shape, (2, 3))
-
-    def test_divide_no_nan(self):
-        x = KerasTensor((None, 3))
-        y = KerasTensor((2, None))
-        self.assertEqual(knp.divide_no_nan(x, y).shape, (2, 3))
-
-    def test_true_divide(self):
-        x = KerasTensor((None, 3))
-        y = KerasTensor((2, None))
-        self.assertEqual(knp.true_divide(x, y).shape, (2, 3))
 
     def test_append(self):
         x = KerasTensor((None, 3))
@@ -439,36 +414,6 @@ class NumpyTwoInputOpsDynamicShapeTest(testing.TestCase):
             knp.logspace(start, stop, 10, axis=1).shape, (None, 10, 3)
         )
 
-    def test_maximum(self):
-        x = KerasTensor((None, 3))
-        y = KerasTensor((2, None))
-        self.assertEqual(knp.maximum(x, y).shape, (2, 3))
-
-    def test_fmax(self):
-        x = KerasTensor((None, 3))
-        y = KerasTensor((2, None))
-        self.assertEqual(knp.fmax(x, y).shape, (2, 3))
-
-    def test_minimum(self):
-        x = KerasTensor((None, 3))
-        y = KerasTensor((2, None))
-        self.assertEqual(knp.minimum(x, y).shape, (2, 3))
-
-    def test_fmin(self):
-        x = KerasTensor((None, 3))
-        y = KerasTensor((2, None))
-        self.assertEqual(knp.fmin(x, y).shape, (2, 3))
-
-    def test_mod(self):
-        x = KerasTensor((None, 3))
-        y = KerasTensor((2, None))
-        self.assertEqual(knp.mod(x, y).shape, (2, 3))
-
-    def test_fmod(self):
-        x = KerasTensor((None, 3))
-        y = KerasTensor((2, None))
-        self.assertEqual(knp.fmod(x, y).shape, (2, 3))
-
     def test_nanpercentile(self):
         x = KerasTensor((None, 3))
 
@@ -620,11 +565,6 @@ class NumpyTwoInputOpsDynamicShapeTest(testing.TestCase):
         self.assertEqual(knp.where(condition, x, y).shape, (2, None, 3))
         self.assertEqual(knp.where(condition).shape, (2, None, 1))
 
-    def test_floor_divide(self):
-        x = KerasTensor((None, 3))
-        y = KerasTensor((2, None))
-        self.assertEqual(knp.floor_divide(x, y).shape, (2, 3))
-
     def test_xor(self):
         x = KerasTensor((None, 3))
         y = KerasTensor((2, None))
@@ -749,32 +689,6 @@ class NumpyTwoInputOpsStaticShapeTest(testing.TestCase):
         y = KerasTensor((2, 3))
         self.assertEqual(knp.hypot(x, y).shape, (2, 3))
 
-    def test_subtract(self):
-        x = KerasTensor((2, 3))
-        y = KerasTensor((2, 3))
-        self.assertEqual(knp.subtract(x, y).shape, (2, 3))
-
-        x = KerasTensor((2, 3))
-        self.assertEqual(knp.subtract(x, 2).shape, (2, 3))
-
-        with self.assertRaises(ValueError):
-            x = KerasTensor((2, 3))
-            y = KerasTensor((2, 3, 4))
-            knp.subtract(x, y)
-
-    def test_multiply(self):
-        x = KerasTensor((2, 3))
-        y = KerasTensor((2, 3))
-        self.assertEqual(knp.multiply(x, y).shape, (2, 3))
-
-        x = KerasTensor((2, 3))
-        self.assertEqual(knp.multiply(x, 2).shape, (2, 3))
-
-        with self.assertRaises(ValueError):
-            x = KerasTensor((2, 3))
-            y = KerasTensor((2, 3, 4))
-            knp.multiply(x, y)
-
     def test_matmul(self):
         x = KerasTensor((2, 3))
         y = KerasTensor((3, 2))
@@ -819,41 +733,6 @@ class NumpyTwoInputOpsStaticShapeTest(testing.TestCase):
         result = knp.matmul(x, y)
         self.assertEqual(result.shape, (2, 2))
         self.assertTrue(result.sparse)
-
-    def test_float_power(self):
-        x = KerasTensor((2, 3))
-        y = KerasTensor((2, 3))
-        self.assertEqual(knp.float_power(x, y).shape, (2, 3))
-
-        x = KerasTensor((2, 3))
-        y = KerasTensor((1, 3))
-        self.assertEqual(knp.float_power(x, y).shape, (2, 3))
-
-    def test_divide_no_nan(self):
-        x = KerasTensor((2, 3))
-        y = KerasTensor((2, 3))
-        self.assertEqual(knp.divide_no_nan(x, y).shape, (2, 3))
-
-        x = KerasTensor((2, 3))
-        self.assertEqual(knp.divide_no_nan(x, 2).shape, (2, 3))
-
-        with self.assertRaises(ValueError):
-            x = KerasTensor((2, 3))
-            y = KerasTensor((2, 3, 4))
-            knp.divide_no_nan(x, y)
-
-    def test_true_divide(self):
-        x = KerasTensor((2, 3))
-        y = KerasTensor((2, 3))
-        self.assertEqual(knp.true_divide(x, y).shape, (2, 3))
-
-        x = KerasTensor((2, 3))
-        self.assertEqual(knp.true_divide(x, 2).shape, (2, 3))
-
-        with self.assertRaises(ValueError):
-            x = KerasTensor((2, 3))
-            y = KerasTensor((2, 3, 4))
-            knp.true_divide(x, y)
 
     def test_append(self):
         x = KerasTensor((2, 3))
@@ -1136,84 +1015,6 @@ class NumpyTwoInputOpsStaticShapeTest(testing.TestCase):
             stop = KerasTensor((2, 3, 4))
             knp.logspace(start, stop)
 
-    def test_maximum(self):
-        x = KerasTensor((2, 3))
-        y = KerasTensor((2, 3))
-        self.assertEqual(knp.maximum(x, y).shape, (2, 3))
-
-        x = KerasTensor((2, 3))
-        self.assertEqual(knp.maximum(x, 2).shape, (2, 3))
-
-        with self.assertRaises(ValueError):
-            x = KerasTensor((2, 3))
-            y = KerasTensor((2, 3, 4))
-            knp.maximum(x, y)
-
-    def test_fmax(self):
-        x = KerasTensor((2, 3))
-        y = KerasTensor((2, 3))
-        self.assertEqual(knp.fmax(x, y).shape, (2, 3))
-
-        x = KerasTensor((2, 3))
-        self.assertEqual(knp.fmax(x, 2).shape, (2, 3))
-
-        with self.assertRaises(ValueError):
-            x = KerasTensor((2, 3))
-            y = KerasTensor((2, 3, 4))
-            knp.fmax(x, y)
-
-    def test_minimum(self):
-        x = KerasTensor((2, 3))
-        y = KerasTensor((2, 3))
-        self.assertEqual(knp.minimum(x, y).shape, (2, 3))
-
-        x = KerasTensor((2, 3))
-        self.assertEqual(knp.minimum(x, 2).shape, (2, 3))
-
-        with self.assertRaises(ValueError):
-            x = KerasTensor((2, 3))
-            y = KerasTensor((2, 3, 4))
-            knp.minimum(x, y)
-
-    def test_fmin(self):
-        x = KerasTensor((2, 3))
-        y = KerasTensor((2, 3))
-        self.assertEqual(knp.fmin(x, y).shape, (2, 3))
-
-        x = KerasTensor((2, 3))
-        self.assertEqual(knp.fmin(x, 2).shape, (2, 3))
-
-        with self.assertRaises(ValueError):
-            x = KerasTensor((2, 3))
-            y = KerasTensor((2, 3, 4))
-            knp.fmin(x, y)
-
-    def test_mod(self):
-        x = KerasTensor((2, 3))
-        y = KerasTensor((2, 3))
-        self.assertEqual(knp.mod(x, y).shape, (2, 3))
-
-        x = KerasTensor((2, 3))
-        self.assertEqual(knp.mod(x, 2).shape, (2, 3))
-
-        with self.assertRaises(ValueError):
-            x = KerasTensor((2, 3))
-            y = KerasTensor((2, 3, 4))
-            knp.mod(x, y)
-
-    def test_fmod(self):
-        x = KerasTensor((2, 3))
-        y = KerasTensor((2, 3))
-        self.assertEqual(knp.fmod(x, y).shape, (2, 3))
-
-        x = KerasTensor((2, 3))
-        self.assertEqual(knp.fmod(x, 2).shape, (2, 3))
-
-        with self.assertRaises(ValueError):
-            x = KerasTensor((2, 3))
-            y = KerasTensor((2, 3, 4))
-            knp.fmod(x, y)
-
     def test_nanpercentile(self):
         x = KerasTensor((3, 3))
         q = KerasTensor(())
@@ -1387,16 +1188,6 @@ class NumpyTwoInputOpsStaticShapeTest(testing.TestCase):
         y = KerasTensor((2, 3))
         self.assertEqual(knp.where(condition, x, y).shape, (2, 3))
         self.assertEqual(knp.where(condition).shape, (2, 3))
-
-    def test_floor_divide(self):
-        x = KerasTensor((2, 3))
-        y = KerasTensor((2, 3))
-        self.assertEqual(knp.floor_divide(x, y).shape, (2, 3))
-
-        with self.assertRaises(ValueError):
-            x = KerasTensor((2, 3))
-            y = KerasTensor((2, 3, 4))
-            knp.floor_divide(x, y)
 
     def test_xor(self):
         x = KerasTensor((2, 3))
@@ -3537,26 +3328,6 @@ class NumpyTwoInputOpsCorrectnessTest(testing.TestCase):
                 ops.convert_to_numpy(dyy_all), x_np**2 / h_np**3
             )
 
-    def test_subtract(self):
-        x = np.array([[1, 2, 3], [3, 2, 1]])
-        y = np.array([[4, 5, 6], [3, 2, 1]])
-        z = np.array([[[1, 2, 3], [3, 2, 1]]])
-        self.assertAllClose(knp.subtract(x, y), np.subtract(x, y))
-        self.assertAllClose(knp.subtract(x, z), np.subtract(x, z))
-
-        self.assertAllClose(knp.Subtract()(x, y), np.subtract(x, y))
-        self.assertAllClose(knp.Subtract()(x, z), np.subtract(x, z))
-
-    def test_multiply(self):
-        x = np.array([[1, 2, 3], [3, 2, 1]])
-        y = np.array([[4, 5, 6], [3, 2, 1]])
-        z = np.array([[[1, 2, 3], [3, 2, 1]]])
-        self.assertAllClose(knp.multiply(x, y), np.multiply(x, y))
-        self.assertAllClose(knp.multiply(x, z), np.multiply(x, z))
-
-        self.assertAllClose(knp.Multiply()(x, y), np.multiply(x, y))
-        self.assertAllClose(knp.Multiply()(x, z), np.multiply(x, z))
-
     def test_matmul(self):
         x = np.ones([2, 3, 4, 5])
         y = np.ones([2, 3, 5, 6])
@@ -3712,57 +3483,6 @@ class NumpyTwoInputOpsCorrectnessTest(testing.TestCase):
             outputs = knp.einsum(equation, x, kernel)
             self.assertInt8Einsum(outputs, equation, x, kernel)
 
-    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
-    def test_float_power(self, backend_agnostic_ops):
-        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
-        self.addCleanup(config._set_use_backend_agnostic_ops, False)
-        x = np.array([[1, 2, 3], [3, 2, 1]])
-        y = np.array([[4, 5, 6], [3, 2, 1]])
-        self.assertAllClose(knp.float_power(x, y), np.float_power(x, y))
-        self.assertAllClose(knp.FloatPower()(x, y), np.float_power(x, y))
-
-        # Negative exponents, which integer `power` cannot represent.
-        y = np.array([[-1, -2, -3], [-1, -2, -3]])
-        self.assertAllClose(knp.float_power(x, y), np.float_power(x, y))
-        self.assertAllClose(knp.FloatPower()(x, y), np.float_power(x, y))
-
-    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
-    def test_divide_no_nan(self, backend_agnostic_ops):
-        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
-        self.addCleanup(config._set_use_backend_agnostic_ops, False)
-        x = np.array(
-            [[2, 1, 0], [np.inf, -np.inf, np.nan], [np.inf, -np.inf, np.nan]]
-        )
-        y = np.array([[2, 0, 0], [0, 0, 0], [3, 2, 1]])
-        expected_result = np.array(
-            [[1, 0, 0], [0, 0, 0], [np.inf, -np.inf, np.nan]]
-        )
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", RuntimeWarning)
-            self.assertAllClose(knp.divide_no_nan(x, y), expected_result)
-            self.assertAllClose(knp.DivideNoNan()(x, y), expected_result)
-
-    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
-    @pytest.mark.skipif(
-        not backend.SUPPORTS_GRADIENT,
-        reason="Backend does not support gradients.",
-    )
-    def test_divide_no_nan_gradients(self, backend_agnostic_ops):
-        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
-        self.addCleanup(config._set_use_backend_agnostic_ops, False)
-        expected_x1_grad = np.array([0.0, 0.5], dtype="float32")
-        expected_x2_grad = np.array([0.0, -0.5], dtype="float32")
-
-        def f(x1, x2):
-            return knp.divide_no_nan(x1, x2)
-
-        x1 = knp.array([1.0, 2.0])
-        x2 = knp.array([0.0, 2.0])
-        x1_grad, x2_grad = ops.grad(f, argnums=(0, 1))(x1, x2)
-
-        self.assertAllClose(ops.convert_to_numpy(x1_grad), expected_x1_grad)
-        self.assertAllClose(ops.convert_to_numpy(x2_grad), expected_x2_grad)
-
     @pytest.mark.skipif(
         not backend.SUPPORTS_GRADIENT,
         reason="Backend does not support gradients.",
@@ -3852,16 +3572,6 @@ class NumpyTwoInputOpsCorrectnessTest(testing.TestCase):
         xb2 = knp.array([0.0, 0.0, 5.0])
         g_xb1 = ops.grad(f_mixed, argnums=0)(xb1, xb2)
         self.assertTrue(np.isfinite(ops.convert_to_numpy(g_xb1)[0]))
-
-    def test_true_divide(self):
-        x = np.array([[1, 2, 3], [3, 2, 1]])
-        y = np.array([[4, 5, 6], [3, 2, 1]])
-        z = np.array([[[1, 2, 3], [3, 2, 1]]])
-        self.assertAllClose(knp.true_divide(x, y), np.true_divide(x, y))
-        self.assertAllClose(knp.true_divide(x, z), np.true_divide(x, z))
-
-        self.assertAllClose(knp.TrueDivide()(x, y), np.true_divide(x, y))
-        self.assertAllClose(knp.TrueDivide()(x, z), np.true_divide(x, z))
 
     def test_append(self):
         x = np.array([[1, 2, 3], [3, 2, 1]])
@@ -4658,93 +4368,6 @@ class NumpyTwoInputOpsCorrectnessTest(testing.TestCase):
         self.assertAllEqual(
             knp.logspace(start, stop, 3)[-1], knp.power(10, stop)
         )
-
-    def test_maximum(self):
-        x = np.array([[1, 2], [3, 4]])
-        y = np.array([[5, 6], [7, 8]])
-        self.assertAllClose(knp.maximum(x, y), np.maximum(x, y))
-        self.assertAllClose(knp.maximum(x, 1), np.maximum(x, 1))
-        self.assertAllClose(knp.maximum(1, x), np.maximum(1, x))
-
-        self.assertAllClose(knp.Maximum()(x, y), np.maximum(x, y))
-        self.assertAllClose(knp.Maximum()(x, 1), np.maximum(x, 1))
-        self.assertAllClose(knp.Maximum()(1, x), np.maximum(1, x))
-
-    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
-    def test_fmax(self, backend_agnostic_ops):
-        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
-        self.addCleanup(config._set_use_backend_agnostic_ops, False)
-        x = np.array([[1.0, np.nan], [3.0, np.nan]])
-        y = np.array([[5.0, 6.0], [np.nan, 8.0]])
-        self.assertAllClose(knp.fmax(x, y), np.fmax(x, y))
-        self.assertAllClose(knp.fmax(x, 1.0), np.fmax(x, 1.0))
-        self.assertAllClose(knp.fmax(1.0, x), np.fmax(1.0, x))
-
-        self.assertAllClose(knp.Fmax()(x, y), np.fmax(x, y))
-        self.assertAllClose(knp.Fmax()(x, 1.0), np.fmax(x, 1.0))
-        self.assertAllClose(knp.Fmax()(1.0, x), np.fmax(1.0, x))
-
-        xi = np.array([[1, 7], [3, 4]], dtype="int32")
-        yi = np.array([[5, 6], [2, 8]], dtype="int32")
-        self.assertAllClose(knp.fmax(xi, yi), np.fmax(xi, yi))
-        self.assertAllClose(knp.Fmax()(xi, yi), np.fmax(xi, yi))
-
-    def test_minimum(self):
-        x = np.array([[1, 2], [3, 4]])
-        y = np.array([[5, 6], [7, 8]])
-        self.assertAllClose(knp.minimum(x, y), np.minimum(x, y))
-        self.assertAllClose(knp.minimum(x, 1), np.minimum(x, 1))
-        self.assertAllClose(knp.minimum(1, x), np.minimum(1, x))
-
-        self.assertAllClose(knp.Minimum()(x, y), np.minimum(x, y))
-        self.assertAllClose(knp.Minimum()(x, 1), np.minimum(x, 1))
-        self.assertAllClose(knp.Minimum()(1, x), np.minimum(1, x))
-
-    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
-    def test_fmin(self, backend_agnostic_ops):
-        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
-        self.addCleanup(config._set_use_backend_agnostic_ops, False)
-        x = np.array([[1.0, np.nan], [3.0, 4.0]])
-        y = np.array([[5.0, 6.0], [np.nan, 8.0]])
-        self.assertAllClose(knp.fmin(x, y), np.fmin(x, y))
-        self.assertAllClose(knp.fmin(x, 1.0), np.fmin(x, 1.0))
-        self.assertAllClose(knp.fmin(1.0, x), np.fmin(1.0, x))
-
-        self.assertAllClose(knp.Fmin()(x, y), np.fmin(x, y))
-        self.assertAllClose(knp.Fmin()(x, 1.0), np.fmin(x, 1.0))
-        self.assertAllClose(knp.Fmin()(1.0, x), np.fmin(1.0, x))
-
-    def test_mod(self):
-        x = np.array([[1, 2], [3, 4]])
-        y = np.array([[5, 6], [7, 8]])
-        self.assertAllClose(knp.mod(x, y), np.mod(x, y))
-        self.assertAllClose(knp.mod(x, 1), np.mod(x, 1))
-        self.assertAllClose(knp.mod(1, x), np.mod(1, x))
-
-        self.assertAllClose(knp.Mod()(x, y), np.mod(x, y))
-        self.assertAllClose(knp.Mod()(x, 1), np.mod(x, 1))
-        self.assertAllClose(knp.Mod()(1, x), np.mod(1, x))
-
-    @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
-    def test_fmod(self, backend_agnostic_ops):
-        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
-        self.addCleanup(config._set_use_backend_agnostic_ops, False)
-        x = np.array([[-3, 7], [5, -2]])
-        y = np.array([[2, -3], [3, 4]])
-        self.assertAllClose(knp.fmod(x, y), np.fmod(x, y))
-        self.assertAllClose(knp.fmod(x, 2), np.fmod(x, 2))
-        self.assertAllClose(knp.fmod(1, x), np.fmod(1, x))
-
-        self.assertAllClose(knp.Fmod()(x, y), np.fmod(x, y))
-        self.assertAllClose(knp.Fmod()(x, 2), np.fmod(x, 2))
-        self.assertAllClose(knp.Fmod()(1, x), np.fmod(1, x))
-
-        xf = np.array([[-3.5, 7.25], [5.0, -2.0]], dtype="float32")
-        yf = np.array([[2.0, -3.0], [-3.0, 4.0]], dtype="float32")
-        self.assertAllClose(knp.fmod(xf, yf), np.fmod(xf, yf))
-        self.assertAllClose(knp.fmod(xf, 1.5), np.fmod(xf, 1.5))
-        self.assertAllClose(knp.Fmod()(xf, yf), np.fmod(xf, yf))
-        self.assertAllClose(knp.Fmod()(xf, 1.5), np.fmod(xf, 1.5))
 
     @parameterized.named_parameters(named_product(BACKEND_AGNOSTIC_OPS))
     def test_nanpercentile(self, backend_agnostic_ops):
@@ -7865,43 +7488,6 @@ class NumpyOneInputOpsCorrectnessTest(testing.TestCase):
         y = np.ones([2, 3, 5])
         self.assertAllClose(knp.dstack([x, y]), np.dstack([x, y]))
 
-    def test_floor_divide(self):
-        x = np.array([[1, 2, 3], [3, 2, 1]])
-        y = np.array([[4, 5, 6], [3, 2, 1]])
-        z = np.array([[[1, 2, 3], [3, 2, 1]]])
-        self.assertAllClose(knp.floor_divide(x, y), np.floor_divide(x, y))
-        self.assertAllClose(knp.floor_divide(x, z), np.floor_divide(x, z))
-
-        self.assertAllClose(knp.FloorDivide()(x, y), np.floor_divide(x, y))
-        self.assertAllClose(knp.FloorDivide()(x, z), np.floor_divide(x, z))
-
-    @parameterized.named_parameters(
-        named_product(dtype=["float16", "float32", "float64", "bfloat16"])
-    )
-    def test_floor_divide_float_quotient_rounding(self, dtype):
-        if testing.uses_tpu() and dtype in ["float32", "float64"]:
-            self.skipTest("TPUs use bfloat16 for division")
-
-        # In float32, 4.2 / 1.4 and 0.7 / 0.1 round up to the whole numbers 3
-        # and 7, which the exact quotients are just below.
-        x = ops.cast(np.array([4.2, 0.7, -1.0, 5.0, -5.0], "float32"), dtype)
-        y = ops.cast(np.array([1.4, 0.1, 0.1, -3.0, 3.0], "float32"), dtype)
-        result = knp.floor_divide(x, y)
-        # The exact floor division of the values the backend holds.
-        x_np = ops.convert_to_numpy(ops.cast(x, "float32")).astype("float64")
-        y_np = ops.convert_to_numpy(ops.cast(y, "float32")).astype("float64")
-        self.assertAllClose(
-            ops.cast(result, "float32"), np.floor_divide(x_np, y_np)
-        )
-        # `x == x // y * y + x % y`
-        self.assertAllClose(
-            ops.cast(
-                knp.add(knp.multiply(result, y), knp.mod(x, y)), "float32"
-            ),
-            x_np,
-            atol=1e-2,
-        )
-
     def test_xor(self):
         x = np.array([[True, False], [True, True]])
         y = np.array([[False, False], [True, False]])
@@ -9695,48 +9281,6 @@ class NumpyDtypeTest(testing.TestCase):
         )
 
     @parameterized.named_parameters(
-        named_product(dtypes=itertools.combinations(BINARY_DTYPES, 2))
-    )
-    def test_subtract(self, dtypes):
-        import jax.numpy as jnp
-
-        dtype1, dtype2 = dtypes
-        if dtype1 == "bool" and dtype2 == "bool":
-            self.skipTest("subtract does not support bool")
-
-        x1 = knp.ones((1,), dtype=dtype1)
-        x2 = knp.ones((1,), dtype=dtype2)
-        x1_jax = jnp.ones((1,), dtype=dtype1)
-        x2_jax = jnp.ones((1,), dtype=dtype2)
-        expected_dtype = standardize_dtype(jnp.subtract(x1_jax, x2_jax).dtype)
-
-        self.assertEqual(
-            standardize_dtype(knp.subtract(x1, x2).dtype), expected_dtype
-        )
-        self.assertEqual(
-            knp.Subtract().symbolic_call(x1, x2).dtype, expected_dtype
-        )
-
-    @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
-    def test_subtract_python_types(self, dtype):
-        import jax.numpy as jnp
-
-        x = knp.ones((1,), dtype=dtype)
-        x_jax = jnp.ones((1,), dtype=dtype)
-
-        # python int
-        expected_dtype = standardize_dtype(jnp.subtract(x_jax, 1).dtype)
-
-        self.assertDType(knp.subtract(x, 1), expected_dtype)
-        self.assertDType(knp.Subtract().symbolic_call(x, 1), expected_dtype)
-
-        # python float
-        expected_dtype = standardize_dtype(jnp.subtract(x_jax, 1.0).dtype)
-
-        self.assertDType(knp.subtract(x, 1.0), expected_dtype)
-        self.assertDType(knp.Subtract().symbolic_call(x, 1.0), expected_dtype)
-
-    @parameterized.named_parameters(
         named_product(
             dtypes=list(itertools.combinations(ALL_DTYPES, 2))
             + [("int8", "int8")]
@@ -9768,45 +9312,6 @@ class NumpyDtypeTest(testing.TestCase):
         self.assertEqual(
             knp.Matmul().symbolic_call(x1, x2).dtype, expected_dtype
         )
-
-    @parameterized.named_parameters(
-        named_product(dtypes=itertools.combinations(BINARY_DTYPES, 2))
-    )
-    def test_multiply(self, dtypes):
-        import jax.numpy as jnp
-
-        dtype1, dtype2 = dtypes
-        x1 = knp.ones((1,), dtype=dtype1)
-        x2 = knp.ones((1,), dtype=dtype2)
-        x1_jax = jnp.ones((1,), dtype=dtype1)
-        x2_jax = jnp.ones((1,), dtype=dtype2)
-        expected_dtype = standardize_dtype(jnp.multiply(x1_jax, x2_jax).dtype)
-
-        self.assertEqual(
-            standardize_dtype(knp.multiply(x1, x2).dtype), expected_dtype
-        )
-        self.assertEqual(
-            knp.Multiply().symbolic_call(x1, x2).dtype, expected_dtype
-        )
-
-    @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
-    def test_multiply_python_types(self, dtype):
-        import jax.numpy as jnp
-
-        x = knp.ones((1,), dtype=dtype)
-        x_jax = jnp.ones((1,), dtype=dtype)
-
-        # python int
-        expected_dtype = standardize_dtype(jnp.multiply(x_jax, 1).dtype)
-
-        self.assertDType(knp.multiply(x, 1), expected_dtype)
-        self.assertDType(knp.Multiply().symbolic_call(x, 1), expected_dtype)
-
-        # python float
-        expected_dtype = standardize_dtype(jnp.multiply(x_jax, 1.0).dtype)
-
-        self.assertDType(knp.multiply(x, 1.0), expected_dtype)
-        self.assertDType(knp.Multiply().symbolic_call(x, 1.0), expected_dtype)
 
     @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
     def test_max(self, dtype):
@@ -10641,29 +10146,6 @@ class NumpyDtypeTest(testing.TestCase):
         )
 
     @parameterized.named_parameters(
-        named_product(
-            BACKEND_AGNOSTIC_OPS,
-            dtypes=itertools.combinations(BINARY_DTYPES, 2),
-        )
-    )
-    def test_divide_no_nan(self, backend_agnostic_ops, dtypes):
-        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
-        self.addCleanup(config._set_use_backend_agnostic_ops, False)
-        import jax.numpy as jnp
-
-        dtype1, dtype2 = dtypes
-        x1 = knp.ones((1,), dtype=dtype1)
-        x2 = knp.ones((1,), dtype=dtype2)
-        x1_jax = jnp.ones((1,), dtype=dtype1)
-        x2_jax = jnp.ones((1,), dtype=dtype2)
-        expected_dtype = standardize_dtype(jnp.divide(x1_jax, x2_jax).dtype)
-
-        self.assertDType(knp.divide_no_nan(x1, x2), expected_dtype)
-        self.assertDType(
-            knp.DivideNoNan().symbolic_call(x1, x2), expected_dtype
-        )
-
-    @parameterized.named_parameters(
         named_product(dtypes=itertools.combinations(ALL_DTYPES, 2))
     )
     def test_dot(self, dtypes):
@@ -11037,50 +10519,6 @@ class NumpyDtypeTest(testing.TestCase):
         self.assertEqual(
             standardize_dtype(knp.Floor().symbolic_call(x).dtype),
             expected_dtype,
-        )
-
-    @parameterized.named_parameters(
-        named_product(dtypes=itertools.combinations(BINARY_DTYPES, 2))
-    )
-    def test_floor_divide(self, dtypes):
-        import jax.numpy as jnp
-
-        dtype1, dtype2 = dtypes
-        x1 = knp.ones((), dtype=dtype1)
-        x2 = knp.ones((), dtype=dtype2)
-        x1_jax = jnp.ones((), dtype=dtype1)
-        x2_jax = jnp.ones((), dtype=dtype2)
-        expected_dtype = standardize_dtype(
-            jnp.floor_divide(x1_jax, x2_jax).dtype
-        )
-
-        self.assertEqual(
-            standardize_dtype(knp.floor_divide(x1, x2).dtype), expected_dtype
-        )
-        self.assertEqual(
-            standardize_dtype(knp.FloorDivide().symbolic_call(x1, x2).dtype),
-            expected_dtype,
-        )
-
-    @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
-    def test_floor_divide_python_types(self, dtype):
-        import jax.numpy as jnp
-
-        x = knp.ones((), dtype=dtype)
-        x_jax = jnp.ones((), dtype=dtype)
-
-        # python int
-        expected_dtype = standardize_dtype(jnp.floor_divide(x_jax, 1).dtype)
-
-        self.assertDType(knp.floor_divide(x, 1), expected_dtype)
-        self.assertDType(knp.FloorDivide().symbolic_call(x, 1), expected_dtype)
-
-        # python float
-        expected_dtype = standardize_dtype(jnp.floor_divide(x_jax, 1.0).dtype)
-
-        self.assertDType(knp.floor_divide(x, 1.0), expected_dtype)
-        self.assertDType(
-            knp.FloorDivide().symbolic_call(x, 1.0), expected_dtype
         )
 
     @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
@@ -11830,72 +11268,6 @@ class NumpyDtypeTest(testing.TestCase):
             expected_dtype,
         )
 
-    @parameterized.named_parameters(
-        named_product(dtypes=itertools.combinations(BINARY_DTYPES, 2))
-    )
-    def test_maximum(self, dtypes):
-        import jax.numpy as jnp
-
-        dtype1, dtype2 = dtypes
-        x1 = knp.ones((), dtype=dtype1)
-        x2 = knp.ones((), dtype=dtype2)
-        x1_jax = jnp.ones((), dtype=dtype1)
-        x2_jax = jnp.ones((), dtype=dtype2)
-        expected_dtype = standardize_dtype(jnp.maximum(x1_jax, x2_jax).dtype)
-
-        self.assertEqual(
-            standardize_dtype(knp.maximum(x1, x2).dtype), expected_dtype
-        )
-        self.assertEqual(
-            standardize_dtype(knp.Maximum().symbolic_call(x1, x2).dtype),
-            expected_dtype,
-        )
-
-    @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
-    def test_maximum_python_types(self, dtype):
-        import jax.numpy as jnp
-
-        x = knp.ones((), dtype=dtype)
-        x_jax = jnp.ones((), dtype=dtype)
-
-        # python int
-        expected_dtype = standardize_dtype(jnp.maximum(x_jax, 1).dtype)
-
-        self.assertDType(knp.maximum(x, 1), expected_dtype)
-        self.assertDType(knp.Maximum().symbolic_call(x, 1), expected_dtype)
-
-        # python float
-        expected_dtype = standardize_dtype(jnp.maximum(x_jax, 1.0).dtype)
-
-        self.assertDType(knp.maximum(x, 1.0), expected_dtype)
-        self.assertDType(knp.Maximum().symbolic_call(x, 1.0), expected_dtype)
-
-    @parameterized.named_parameters(
-        named_product(
-            BACKEND_AGNOSTIC_OPS,
-            dtypes=itertools.combinations(BINARY_DTYPES, 2),
-        )
-    )
-    def test_fmax(self, backend_agnostic_ops, dtypes):
-        import jax.numpy as jnp
-
-        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
-        self.addCleanup(config._set_use_backend_agnostic_ops, False)
-        dtype1, dtype2 = dtypes
-        x1 = knp.ones((), dtype=dtype1)
-        x2 = knp.ones((), dtype=dtype2)
-        x1_jax = jnp.ones((), dtype=dtype1)
-        x2_jax = jnp.ones((), dtype=dtype2)
-        expected_dtype = standardize_dtype(jnp.fmax(x1_jax, x2_jax).dtype)
-
-        self.assertEqual(
-            standardize_dtype(knp.fmax(x1, x2).dtype), expected_dtype
-        )
-        self.assertEqual(
-            standardize_dtype(knp.Fmax().symbolic_call(x1, x2).dtype),
-            expected_dtype,
-        )
-
     @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
     def test_median(self, dtype):
         import jax.numpy as jnp
@@ -11961,119 +11333,6 @@ class NumpyDtypeTest(testing.TestCase):
         )
         self.assertEqual(
             knp.Min(initial=initial).symbolic_call(x).dtype, expected_dtype
-        )
-
-    @parameterized.named_parameters(
-        named_product(dtypes=itertools.combinations(BINARY_DTYPES, 2))
-    )
-    def test_minimum(self, dtypes):
-        import jax.numpy as jnp
-
-        dtype1, dtype2 = dtypes
-        x1 = knp.ones((), dtype=dtype1)
-        x2 = knp.ones((), dtype=dtype2)
-        x1_jax = jnp.ones((), dtype=dtype1)
-        x2_jax = jnp.ones((), dtype=dtype2)
-        expected_dtype = standardize_dtype(jnp.minimum(x1_jax, x2_jax).dtype)
-
-        self.assertEqual(
-            standardize_dtype(knp.minimum(x1, x2).dtype), expected_dtype
-        )
-        self.assertEqual(
-            standardize_dtype(knp.Minimum().symbolic_call(x1, x2).dtype),
-            expected_dtype,
-        )
-
-    @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
-    def test_minimum_python_types(self, dtype):
-        import jax.numpy as jnp
-
-        x = knp.ones((), dtype=dtype)
-        x_jax = jnp.ones((), dtype=dtype)
-
-        # python int
-        expected_dtype = standardize_dtype(jnp.minimum(x_jax, 1).dtype)
-
-        self.assertDType(knp.minimum(x, 1), expected_dtype)
-        self.assertDType(knp.Minimum().symbolic_call(x, 1), expected_dtype)
-
-        # python float
-        expected_dtype = standardize_dtype(jnp.minimum(x_jax, 1.0).dtype)
-
-        self.assertDType(knp.minimum(x, 1.0), expected_dtype)
-        self.assertDType(knp.Minimum().symbolic_call(x, 1.0), expected_dtype)
-
-    @parameterized.named_parameters(
-        named_product(
-            BACKEND_AGNOSTIC_OPS,
-            dtypes=itertools.combinations(BINARY_DTYPES, 2),
-        )
-    )
-    def test_fmin(self, backend_agnostic_ops, dtypes):
-        import jax.numpy as jnp
-
-        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
-        self.addCleanup(config._set_use_backend_agnostic_ops, False)
-        dtype1, dtype2 = dtypes
-        x1 = knp.ones((), dtype=dtype1)
-        x2 = knp.ones((), dtype=dtype2)
-        x1_jax = jnp.ones((), dtype=dtype1)
-        x2_jax = jnp.ones((), dtype=dtype2)
-        expected_dtype = standardize_dtype(jnp.fmin(x1_jax, x2_jax).dtype)
-
-        self.assertEqual(
-            standardize_dtype(knp.fmin(x1, x2).dtype), expected_dtype
-        )
-        self.assertEqual(
-            standardize_dtype(knp.Fmin().symbolic_call(x1, x2).dtype),
-            expected_dtype,
-        )
-
-    @parameterized.named_parameters(
-        named_product(dtypes=itertools.combinations(BINARY_DTYPES, 2))
-    )
-    def test_mod(self, dtypes):
-        import jax.numpy as jnp
-
-        dtype1, dtype2 = dtypes
-        x1 = knp.ones((), dtype=dtype1)
-        x2 = knp.ones((), dtype=dtype2)
-        x1_jax = jnp.ones((), dtype=dtype1)
-        x2_jax = jnp.ones((), dtype=dtype2)
-        expected_dtype = standardize_dtype(jnp.mod(x1_jax, x2_jax).dtype)
-
-        self.assertEqual(
-            standardize_dtype(knp.mod(x1, x2).dtype), expected_dtype
-        )
-        self.assertEqual(
-            standardize_dtype(knp.Mod().symbolic_call(x1, x2).dtype),
-            expected_dtype,
-        )
-
-    @parameterized.named_parameters(
-        named_product(
-            BACKEND_AGNOSTIC_OPS,
-            dtypes=itertools.combinations(BINARY_DTYPES, 2),
-        )
-    )
-    def test_fmod(self, backend_agnostic_ops, dtypes):
-        import jax.numpy as jnp
-
-        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
-        self.addCleanup(config._set_use_backend_agnostic_ops, False)
-        dtype1, dtype2 = dtypes
-        x1 = knp.ones((), dtype=dtype1)
-        x2 = knp.ones((), dtype=dtype2)
-        x1_jax = jnp.ones((), dtype=dtype1)
-        x2_jax = jnp.ones((), dtype=dtype2)
-        expected_dtype = standardize_dtype(jnp.fmod(x1_jax, x2_jax).dtype)
-
-        self.assertEqual(
-            standardize_dtype(knp.fmod(x1, x2).dtype), expected_dtype
-        )
-        self.assertEqual(
-            standardize_dtype(knp.Fmod().symbolic_call(x1, x2).dtype),
-            expected_dtype,
         )
 
     @parameterized.named_parameters(named_product(dtype=ALL_DTYPES))
@@ -12597,35 +11856,6 @@ class NumpyDtypeTest(testing.TestCase):
         )
         self.assertEqual(
             standardize_dtype(knp.Percentile().symbolic_call(x, 50).dtype),
-            expected_dtype,
-        )
-
-    @parameterized.named_parameters(
-        named_product(
-            BACKEND_AGNOSTIC_OPS,
-            dtypes=list(itertools.product(BINARY_DTYPES, BINARY_DTYPES)),
-        )
-    )
-    def test_float_power(self, backend_agnostic_ops, dtypes):
-        import jax.numpy as jnp
-
-        config._set_use_backend_agnostic_ops(backend_agnostic_ops)
-        self.addCleanup(config._set_use_backend_agnostic_ops, False)
-        dtype1, dtype2 = dtypes
-        x1 = knp.ones((), dtype=dtype1)
-        x2 = knp.ones((), dtype=dtype2)
-        x1_jax = jnp.ones((), dtype=dtype1)
-        x2_jax = jnp.ones((), dtype=dtype2)
-        expected_dtype = standardize_dtype(
-            jnp.float_power(x1_jax, x2_jax).dtype
-        )
-
-        self.assertEqual(
-            standardize_dtype(knp.float_power(x1, x2).dtype),
-            expected_dtype,
-        )
-        self.assertEqual(
-            standardize_dtype(knp.FloatPower().symbolic_call(x1, x2).dtype),
             expected_dtype,
         )
 
@@ -13314,24 +12544,6 @@ class NumpyDtypeTest(testing.TestCase):
         )
 
     @parameterized.named_parameters(
-        named_product(dtypes=itertools.combinations(BINARY_DTYPES, 2))
-    )
-    def test_true_divide(self, dtypes):
-        import jax.numpy as jnp
-
-        dtype1, dtype2 = dtypes
-        x1 = knp.ones((1,), dtype=dtype1)
-        x2 = knp.ones((1,), dtype=dtype2)
-        x1_jax = jnp.ones((1,), dtype=dtype1)
-        x2_jax = jnp.ones((1,), dtype=dtype2)
-        expected_dtype = standardize_dtype(
-            jnp.true_divide(x1_jax, x2_jax).dtype
-        )
-
-        self.assertDType(knp.true_divide(x1, x2), expected_dtype)
-        self.assertDType(knp.TrueDivide().symbolic_call(x1, x2), expected_dtype)
-
-    @parameterized.named_parameters(
         named_product(BACKEND_AGNOSTIC_OPS, dtype=ALL_DTYPES)
     )
     def test_trunc(self, backend_agnostic_ops, dtype):
@@ -13908,17 +13120,6 @@ class AddTest(BinaryOpTest):
     reference_fn, jax_fn = np.add, jnp.add
 
     @pytest.mark.skipif(
-        config.backend() == "tensorflow",
-        reason="TODO: `tf.add` has no bool kernel.",
-    )
-    def test_input_dtypes_bool_bool(self):
-        self.check_input_dtypes(("bool", "bool"))
-
-    def test_incompatible_shapes(self):
-        with self.assertRaises(ValueError):
-            knp.add(KerasTensor((2, 3)), KerasTensor((2, 3, 4)))
-
-    @pytest.mark.skipif(
         not backend.SUPPORTS_RAGGED_TENSORS,
         reason="Backend does not support ragged tensors.",
     )
@@ -13999,18 +13200,200 @@ class PowerTest(BinaryOpTest):
                 expected_dtypes = ["int64"]
             self.check_input_dtypes((dtype,), inputs, kwargs, expected_dtypes)
 
-    def test_incompatible_shapes(self):
-        with self.assertRaises(ValueError):
-            knp.power(KerasTensor((2, 3)), KerasTensor((2, 3, 4)))
-
 
 class DivideTest(BinaryOpTest):
     op, op_class = knp.divide, knp.Divide
     reference_fn, jax_fn = np.divide, jnp.divide
 
-    def test_incompatible_shapes(self):
-        with self.assertRaises(ValueError):
-            knp.divide(KerasTensor((2, 3)), KerasTensor((2, 3, 4)))
+
+class SubtractTest(BinaryOpTest):
+    op, op_class = knp.subtract, knp.Subtract
+    reference_fn, jax_fn = np.subtract, jnp.subtract
+
+    def test_input_dtypes_bool_bool(self):
+        self.skipTest("NumPy, JAX and PyTorch don't subtract booleans")
+
+
+class MultiplyTest(BinaryOpTest):
+    op, op_class = knp.multiply, knp.Multiply
+    reference_fn, jax_fn = np.multiply, jnp.multiply
+
+
+class TrueDivideTest(BinaryOpTest):
+    op, op_class = knp.true_divide, knp.TrueDivide
+    reference_fn, jax_fn = np.true_divide, jnp.true_divide
+
+
+class FloorDivideTest(BinaryOpTest):
+    op, op_class = knp.floor_divide, knp.FloorDivide
+    reference_fn, jax_fn = np.floor_divide, jnp.floor_divide
+
+    @parameterized.named_parameters(
+        named_product(dtype=["float16", "float32", "float64", "bfloat16"])
+    )
+    def test_float_quotient_rounding(self, dtype):
+        if testing.uses_tpu() and dtype in ["float32", "float64"]:
+            self.skipTest("TPUs use bfloat16 for division")
+
+        # In float32, 4.2 / 1.4 and 0.7 / 0.1 round up to the whole numbers 3
+        # and 7, which the exact quotients are just below.
+        x = ops.cast(np.array([4.2, 0.7, -1.0, 5.0, -5.0], "float32"), dtype)
+        y = ops.cast(np.array([1.4, 0.1, 0.1, -3.0, 3.0], "float32"), dtype)
+        result = knp.floor_divide(x, y)
+        # The exact floor division of the values the backend holds.
+        x_np = ops.convert_to_numpy(ops.cast(x, "float32")).astype("float64")
+        y_np = ops.convert_to_numpy(ops.cast(y, "float32")).astype("float64")
+        self.assertAllClose(
+            ops.cast(result, "float32"), np.floor_divide(x_np, y_np)
+        )
+        # `x == x // y * y + x % y`
+        self.assertAllClose(
+            ops.cast(
+                knp.add(knp.multiply(result, y), knp.mod(x, y)), "float32"
+            ),
+            x_np,
+            atol=1e-2,
+        )
+
+
+def _np_divide_no_nan(x1, x2):
+    """NumPy reference of `divide_no_nan`: 0 where `x2` is 0."""
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.where(np.equal(x2, 0), 0, np.true_divide(x1, x2))
+
+
+def _jnp_divide_no_nan(x1, x2):
+    """JAX reference of `divide_no_nan`, for its output dtypes."""
+    return jnp.where(jnp.equal(x2, 0), 0, jnp.true_divide(x1, x2))
+
+
+class DivideNoNanTest(BinaryOpTest):
+    op, op_class = knp.divide_no_nan, knp.DivideNoNan
+    reference_fn, jax_fn = _np_divide_no_nan, _jnp_divide_no_nan
+    has_backend_agnostic = True
+    cases = {
+        **BinaryOpTest.cases,
+        "zero_divisor": (
+            (
+                np.array(
+                    [
+                        [2, 1, 0],
+                        [np.inf, -np.inf, np.nan],
+                        [np.inf, -np.inf, np.nan],
+                    ],
+                    "float32",
+                ),
+                np.array([[2, 0, 0], [0, 0, 0], [3, 2, 1]], "float32"),
+            ),
+            {},
+        ),
+    }
+
+    def test_zero_divisor_warns_nothing(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            self.check_eager(
+                self.op, self.reference_fn, *self.cases["zero_divisor"]
+            )
+
+    @pytest.mark.skipif(
+        not backend.SUPPORTS_GRADIENT,
+        reason="Backend does not support gradients.",
+    )
+    def test_gradients_at_zero_divisor(self):
+        x1, x2 = knp.array([1.0, 2.0]), knp.array([0.0, 2.0])
+        x1_grad, x2_grad = ops.grad(knp.divide_no_nan, argnums=(0, 1))(x1, x2)
+        self.assertAllClose(x1_grad, np.array([0.0, 0.5], "float32"))
+        self.assertAllClose(x2_grad, np.array([0.0, -0.5], "float32"))
+
+
+class ModTest(BinaryOpTest):
+    op, op_class = knp.mod, knp.Mod
+    reference_fn, jax_fn = np.mod, jnp.mod
+
+
+class FmodTest(BinaryOpTest):
+    op, op_class = knp.fmod, knp.Fmod
+    reference_fn, jax_fn = np.fmod, jnp.fmod
+    has_backend_agnostic = True
+    cases = {
+        **BinaryOpTest.cases,
+        "negative": (
+            (
+                np.array([[-3, 7], [5, -2]], "int32"),
+                np.array([[2, -3], [3, 4]], "int32"),
+            ),
+            {},
+        ),
+        "negative_float": (
+            (
+                np.array([[-3.5, 7.25], [5.0, -2.0]], "float32"),
+                np.array([[2.0, -3.0], [-3.0, 4.0]], "float32"),
+            ),
+            {},
+        ),
+    }
+
+
+class MaximumTest(BinaryOpTest):
+    op, op_class = knp.maximum, knp.Maximum
+    reference_fn, jax_fn = np.maximum, jnp.maximum
+
+
+class MinimumTest(BinaryOpTest):
+    op, op_class = knp.minimum, knp.Minimum
+    reference_fn, jax_fn = np.minimum, jnp.minimum
+
+
+class FmaxTest(BinaryOpTest):
+    op, op_class = knp.fmax, knp.Fmax
+    reference_fn, jax_fn = np.fmax, jnp.fmax
+    has_backend_agnostic = True
+    cases = {
+        **BinaryOpTest.cases,
+        "nan": (
+            (
+                np.array([[1.0, np.nan], [3.0, np.nan]], "float32"),
+                np.array([[5.0, 6.0], [np.nan, 8.0]], "float32"),
+            ),
+            {},
+        ),
+    }
+
+
+class FminTest(BinaryOpTest):
+    op, op_class = knp.fmin, knp.Fmin
+    reference_fn, jax_fn = np.fmin, jnp.fmin
+    has_backend_agnostic = True
+    cases = {
+        **BinaryOpTest.cases,
+        "nan": (
+            (
+                np.array([[1.0, np.nan], [3.0, 4.0]], "float32"),
+                np.array([[5.0, 6.0], [np.nan, 8.0]], "float32"),
+            ),
+            {},
+        ),
+    }
+
+
+class FloatPowerTest(BinaryOpTest):
+    op, op_class = knp.float_power, knp.FloatPower
+    reference_fn, jax_fn = np.float_power, jnp.float_power
+    has_backend_agnostic = True
+    cases = {
+        **BinaryOpTest.cases,
+        # Negative exponents, which integer `power` cannot represent.
+        "negative_exponent": (
+            (X, np.array([[-1, -2, -3], [-1, -2, -3]], "int32")),
+            {},
+        ),
+    }
+
+    # Base and exponent play different roles: test every order.
+    @parameterized.named_parameters(named_dtype_combinations(2, ordered=True))
+    def test_input_dtypes(self, dtypes):
+        self.check_input_dtypes(dtypes)
 
 
 class LdexpTest(OpTest):
@@ -14222,3 +13605,6 @@ class KronTest(BinaryOpTest):
 
     def test_input_dtypes_bool_bool(self):
         self.skipTest("`jnp.kron` does not support bool inputs.")
+
+    def test_incompatible_shapes(self):
+        self.skipTest("`kron` takes inputs of any shapes")
