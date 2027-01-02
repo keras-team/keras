@@ -998,24 +998,34 @@ def fmin(x1, x2):
 
 
 def mod(x1, x2):
-    x1 = convert_to_tensor(x1)
-    x2 = convert_to_tensor(x2)
-    dtype = dtypes.result_type(x1.dtype, x2.dtype)
+    if not isinstance(x1, (int, float)):
+        x1 = convert_to_tensor(x1)
+    if not isinstance(x2, (int, float)):
+        x2 = convert_to_tensor(x2)
+    dtype = dtypes.result_type(
+        getattr(x1, "dtype", type(x1)),
+        getattr(x2, "dtype", type(x2)),
+    )
     if dtype == "bool":
         dtype = "int32"
-    x1 = x1.astype(dtype)
-    x2 = x2.astype(dtype)
+    x1 = convert_to_tensor(x1, dtype)
+    x2 = convert_to_tensor(x2, dtype)
     return np.mod(x1, x2)
 
 
 def fmod(x1, x2):
-    x1 = convert_to_tensor(x1)
-    x2 = convert_to_tensor(x2)
-    dtype = dtypes.result_type(x1.dtype, x2.dtype)
+    if not isinstance(x1, (int, float)):
+        x1 = convert_to_tensor(x1)
+    if not isinstance(x2, (int, float)):
+        x2 = convert_to_tensor(x2)
+    dtype = dtypes.result_type(
+        getattr(x1, "dtype", type(x1)),
+        getattr(x2, "dtype", type(x2)),
+    )
     if dtype == "bool":
         dtype = "int32"
-    x1 = x1.astype(dtype)
-    x2 = x2.astype(dtype)
+    x1 = convert_to_tensor(x1, dtype)
+    x2 = convert_to_tensor(x2, dtype)
     return np.fmod(x1, x2)
 
 
@@ -1529,10 +1539,15 @@ def power(x1, x2):
 
 
 def float_power(x1, x2):
-    x1 = convert_to_tensor(x1)
-    x2 = convert_to_tensor(x2)
+    if not isinstance(x1, (int, float)):
+        x1 = convert_to_tensor(x1)
+    if not isinstance(x2, (int, float)):
+        x2 = convert_to_tensor(x2)
     dtype = dtypes.promote_to_float_dtype(
-        dtypes.result_type(x1.dtype, x2.dtype)
+        dtypes.result_type(
+            getattr(x1, "dtype", type(x1)),
+            getattr(x2, "dtype", type(x2)),
+        )
     )
     return np.float_power(x1, x2).astype(dtype)
 
@@ -1622,6 +1637,8 @@ def floor_divide(x1, x2):
     dtype = dtypes.result_type(
         getattr(x1, "dtype", type(x1)), getattr(x2, "dtype", type(x2))
     )
+    if dtype == "bool":
+        dtype = "int32"
     x1 = convert_to_tensor(x1, dtype)
     x2 = convert_to_tensor(x2, dtype)
     return np.floor_divide(x1, x2)

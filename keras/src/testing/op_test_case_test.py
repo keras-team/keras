@@ -207,6 +207,7 @@ class OpTestTest(testing.TestCase):
         )
         self.assertIn("test_python_scalar_types_int8_left", names)
         self.assertIn("test_floatx_python_float_bfloat16", names)
+        self.assertIn("test_incompatible_shapes", names)
 
         class Sum(op_test_case.ReductionOpTest):
             op, reference_fn, jax_fn = ops.sum, np.sum, jnp.sum

@@ -17,6 +17,7 @@ from keras.src.backend.common import KerasTensor
 from keras.src.backend.common import is_float_dtype
 from keras.src.backend.common import is_int_dtype
 from keras.src.backend.common import standardize_dtype
+from keras.src.backend.common.dtypes import canonicalize_dtype
 from keras.src.models.model import model_from_json
 from keras.src.testing.test_case import TestCase
 from keras.src.testing.test_utils import jax_x64_scope
@@ -132,7 +133,9 @@ class OpTest(TestCase):
     `dtypes`, the eager outputs equal `reference_fn`'s, their dtypes equal
     `jax_fn`'s and the symbolic output dtypes equal the eager ones.
     `BinaryOpTest` adds `test_python_scalar_types_<dtype>_<side>` and
-    `test_floatx_python_float_<floatx>` for a Python scalar operand.
+    `test_floatx_python_float_<floatx>` for a Python scalar operand, and
+    `test_incompatible_shapes`: operands that don't broadcast raise a
+    `ValueError`.
     `CreationOpTest`, for an op without array inputs, adds one
     `test_input_dtypes` that checks every case. `IntxOpTest` adds `test_intx`
     for an op whose integer outputs use `keras.config.intx()`.
@@ -301,9 +304,13 @@ class OpTest(TestCase):
             )
 
     def check_eager(self, op, reference_fn, inputs, kwargs):
-        """Checks the structure and values of the eager outputs."""
+        """Checks the structure and values of the eager outputs.
+
+        `reference_fn` gets the arrays in the dtypes the op computes in, e.g.
+        uint64 as uint32 in `"off"`, so both wrap around alike.
+        """
         outputs = op(*_map_arrays(_to_tensor_with_dtype, inputs), **kwargs)
-        expected = reference_fn(*inputs, **kwargs)
+        expected = reference_fn(*_map_arrays(_as_computed, inputs), **kwargs)
         self.assertOutputsClose(
             outputs,
             expected,
@@ -564,6 +571,10 @@ class BinaryOpTest(OpTest):
         for inputs in ((x, 1.0), (1.0, x)):
             self.check_floatx(floatx, inputs, kwargs)
 
+    def test_incompatible_shapes(self):
+        with self.assertRaises(ValueError):
+            self.op(KerasTensor((2, 3)), KerasTensor((2, 3, 4)))
+
 
 class ReductionOpTest(UnaryOpTest):
     """`OpTest` of a reduction over `axis`, with and without `keepdims`."""
@@ -648,6 +659,11 @@ def _map_arrays(fn, inputs):
 def _to_tensor_with_dtype(x):
     """`x` as a tensor of its own dtype, named so JAX keeps 64 bits."""
     return ops.convert_to_tensor(x, dtype=standardize_dtype(x.dtype))
+
+
+def _as_computed(x):
+    """`x` in the dtype ops compute it in, e.g. uint32 for uint64 in `off`."""
+    return x.astype(canonicalize_dtype(x.dtype))
 
 
 def _to_jax_array_with_dtype(x):
