@@ -1,5 +1,6 @@
 import keras
 from keras.src import testing
+from keras.src.backend.common import global_state
 from keras.src.saving import object_registration
 from keras.src.saving import serialization_lib
 
@@ -31,6 +32,41 @@ class TestObjectRegistration(testing.TestCase):
                 checked_thread = self.checkedThread(check_get_in_thread)
                 checked_thread.start()
                 checked_thread.join()
+
+    def test_nested_custom_object_scope_merges_outer_objects(self):
+        class Outer:
+            pass
+
+        class Inner:
+            pass
+
+        class SharedOuter:
+            pass
+
+        class SharedInner:
+            pass
+
+        outer_shared = SharedOuter
+        inner_shared = SharedInner
+
+        with object_registration.custom_object_scope(
+            {"Outer": Outer, "Shared": outer_shared}
+        ):
+            with object_registration.custom_object_scope(
+                {"Inner": Inner, "Shared": inner_shared}
+            ):
+                scope = global_state.get_global_attribute(
+                    "custom_objects_scope_dict", {}
+                )
+                self.assertIs(scope.get("Outer"), Outer)
+                self.assertIs(scope.get("Inner"), Inner)
+                self.assertIs(scope.get("Shared"), inner_shared)
+            scope = global_state.get_global_attribute(
+                "custom_objects_scope_dict", {}
+            )
+            self.assertIs(scope.get("Outer"), Outer)
+            self.assertIn("Shared", scope)
+            self.assertNotIn("Inner", scope)
 
     def test_serialize_custom_class_with_default_name(self):
         @object_registration.register_keras_serializable()
