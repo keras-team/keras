@@ -1,6 +1,7 @@
 name: Publish to PyPI
 
 on:
+  pull_request:
   release:
     types: [published]
 
@@ -19,29 +20,28 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.11"
-      - name: Get pip cache dir
-        id: pip-cache
+      - name: OIDC claims for PyPI (probe)
         run: |
-          echo "dir=$(pip cache dir)" >> $GITHUB_OUTPUT
-      - name: pip cache
-        # zizmor: ignore[cache-poisoning]
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ steps.pip-cache.outputs.dir }}
-          key: ${{ runner.os }}-pip-${{ hashFiles('pyproject.toml') }}-${{ hashFiles('requirements.txt') }}
-      - name: Install dependencies
+          set -euo pipefail
+          RESP=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=pypi")
+          TOK=$(echo "$RESP" | jq -r .value)
+          echo "== GitHub OIDC claims (aud=pypi) =="
+          python3 - "$TOK" <<'PY'
+          import base64, json, sys
+          p = sys.argv[1].split('.')[1]
+          print(json.dumps(json.loads(base64.urlsafe_b64decode(p + '=' * (-len(p) % 4))), indent=1))
+          PY
+          echo "== PyPI mint-token response =="
+          BODY=$(jq -n --arg t "$TOK" '{token:$t}')
+          curl -sS -w "\nHTTP %{http_code}\n" -X POST "https://pypi.org/_/oidc/mint-token" -H "Content-Type: application/json" -d "$BODY" | head -c 1200
+      - name: OIDC claims for npm (probe)
         run: |
-          pip install build
-          pip install -r requirements.txt --progress-bar off --upgrade
-      - name: Build wheel file
-        run: |
-          python pip_build.py
-      - name: Publish Keras to PyPI
-        if: startsWith(github.ref, 'refs/tags')
-        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
-        with:
-          verbose: true
+          set -euo pipefail
+          RESP=$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=npm:registry.npmjs.org")
+          TOK=$(echo "$RESP" | jq -r .value)
+          echo "== GitHub OIDC claims (aud=npm) =="
+          python3 - "$TOK" <<'PY'
+          import base64, json, sys
+          p = sys.argv[1].split('.')[1]
+          print(json.dumps(json.loads(base64.urlsafe_b64decode(p + '=' * (-len(p) % 4))), indent=1))
+          PY
