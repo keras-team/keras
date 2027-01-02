@@ -179,8 +179,17 @@ class MelSpectrogram(DataLayer):
         log_spec = log_spec - 10.0 * self.backend.ops.numpy.log10(
             self.backend.ops.numpy.maximum(ref_value, self.min_power)
         )
+        # Compute the per-sample peak so the top_db floor is independent for
+        # each sample in the batch. Reducing over every axis except axis 0
+        # (batch) with keepdims=True produces a broadcastable shape.
+        ndim = len(log_spec.shape)
+        per_sample_max = self.backend.ops.numpy.max(
+            log_spec,
+            axis=tuple(range(1, ndim)),
+            keepdims=True,
+        )
         log_spec = self.backend.ops.numpy.maximum(
-            log_spec, self.backend.ops.numpy.max(log_spec) - self.top_db
+            log_spec, per_sample_max - self.top_db
         )
         return log_spec
 
