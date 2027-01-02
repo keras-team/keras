@@ -40,11 +40,14 @@ class TestObjectRegistration(testing.TestCase):
         class Inner:
             pass
 
-        class Shared:
+        class SharedOuter:
             pass
 
-        outer_shared = Shared
-        inner_shared = Shared
+        class SharedInner:
+            pass
+
+        outer_shared = SharedOuter
+        inner_shared = SharedInner
 
         with object_registration.custom_object_scope(
             {"Outer": Outer, "Shared": outer_shared}
